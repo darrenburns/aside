@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -14,25 +15,16 @@ const (
 	reviewSplitID      = "aside-review-split"
 )
 
-// Refresh from the current file in handlers, preserving identity rather than
-// row position when another client adds, removes, or replaces comments.
+// The navigator lists every comment in the review, not only the current
+// file's. Refresh it in handlers, preserving identity rather than row position
+// when another client adds, removes, or replaces comments.
 func (a *Aside) syncReviewNavigator() {
-	previous, _ := a.reviewList.SelectedItem()
-	fileChanged := a.reviewListFile != a.active
-	items := []ReviewThread{}
-	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path == a.active {
-			items = append(items, thread)
-		}
-	}
+	previous, hadPrevious := a.reviewList.SelectedItem()
+	items := a.navigatorThreads()
 	a.reviewList.SetItems(items)
-	a.reviewListFile = a.active
-	if fileChanged {
-		a.reviewListScroll.Offset.Set(0)
-	}
 	index, activeFound := 0, false
 	for i, thread := range items {
-		if !fileChanged && thread.ID == previous.ID {
+		if hadPrevious && thread.ID == previous.ID {
 			index = i
 		}
 		if thread.ID == a.activeThread {
@@ -48,9 +40,53 @@ func (a *Aside) syncReviewNavigator() {
 	}
 }
 
+// fileRank orders files as the sidebar lists them; files it does not show
+// (filtered out) follow the rest.
+func (a *Aside) fileRank(path string) int {
+	for i, p := range a.paths {
+		if p == path {
+			return i
+		}
+	}
+	return len(a.paths)
+}
+
+// navigatorThreads orders every thread by file, as the sidebar lists files,
+// then by position within the file. [ and ] follow the same order.
+func (a *Aside) navigatorThreads() []ReviewThread {
+	threads := append([]ReviewThread(nil), a.review.Threads...)
+	line := func(anchor ReviewAnchor) int {
+		old, new := anchor.Ranges()
+		if new.valid() {
+			return new.Start
+		}
+		return old.Start
+	}
+	sort.SliceStable(threads, func(i, j int) bool {
+		x, y := threads[i].Anchor, threads[j].Anchor
+		if rx, ry := a.fileRank(x.Path), a.fileRank(y.Path); rx != ry {
+			return rx < ry
+		}
+		if x.Path != y.Path {
+			return x.Path < y.Path
+		}
+		return line(x) < line(y)
+	})
+	return threads
+}
+
+// selectReviewEntry shows a comment beside its code, opening its file first
+// (and clearing a file filter that hides it) when it belongs to another file.
 func (a *Aside) selectReviewEntry(thread ReviewThread) {
-	if a.editing.Peek() || thread.Anchor.Path != a.active {
+	if a.editing.Peek() {
 		return
+	}
+	if thread.Anchor.Path != a.active {
+		if _, visible := a.treePaths[thread.Anchor.Path]; !visible {
+			a.filter.SetText("")
+			a.rebuildFiles()
+		}
+		a.selectFile(thread.Anchor.Path)
 	}
 	a.focusComment(thread.ID)
 }
@@ -64,7 +100,7 @@ func (a *Aside) focusReviewNavigator() {
 		a.selectReviewEntry(thread)
 		t.RequestFocus(reviewListID)
 	} else {
-		a.status.Set("No comments in this file")
+		a.status.Set("No comments in this review")
 	}
 }
 
@@ -139,6 +175,15 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		Style: t.Style{Width: t.Flex(1)},
 	}
 	focused := ctx.IsFocused(list)
+	// Comments are grouped by file: the first comment of each file carries a
+	// header naming it, emphasised for the file on screen.
+	firstOfFile, perFile := map[string]bool{}, map[string]int{}
+	for _, thread := range items {
+		if perFile[thread.Anchor.Path] == 0 {
+			firstOfFile[thread.ID] = true
+		}
+		perFile[thread.Anchor.Path]++
+	}
 	// Entries follow the file list above: dense rows, the same cursor colours,
 	// and a coloured status where the file list shows its change counts.
 	list.RenderItem = func(thread ReviewThread, cursor, _ bool) t.Widget {
@@ -172,9 +217,9 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				t.RequestFocus(reviewListID)
 			}
 		}
-		return t.Column{
+		entry := t.Column{
 			ID: "review-entry-" + thread.ID, Click: selectEntry,
-			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}, BackgroundColor: bg},
+			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
 			Children: []t.Widget{
 				t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 					ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(reviewEntryRange(thread.Anchor), label)}, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
@@ -184,6 +229,20 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
 			},
 		}
+		if !firstOfFile[thread.ID] {
+			return entry
+		}
+		path := singleLine(thread.Anchor.Path)
+		fileColor := theme.TextMuted
+		if thread.Anchor.Path == a.active {
+			fileColor = theme.Text
+		}
+		header := t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}}, Children: []t.Widget{
+			viewerPathText{Text: t.Text{Content: path, Click: selectEntry, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: fileColor}}, FullPath: path, EllipsisColor: theme.TextMuted},
+			t.Spacer{Width: t.Cells(1)},
+			t.Text{Content: fmt.Sprint(perFile[thread.Anchor.Path]), Style: t.Style{ForegroundColor: theme.TextMuted}},
+		}}
+		return t.Column{Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{header, entry}}
 	}
 	drafts := 0
 	for _, thread := range items {
