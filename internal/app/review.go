@@ -48,6 +48,9 @@ type ReviewThread struct {
 	Submitted bool            `json:"submitted"`
 	Messages  []ReviewMessage `json:"messages"`
 	Revision  int             `json:"revision"`
+	// UpdatedBy names who made the latest change, so waiting agents can tell
+	// the user's feedback from their own replies and status updates.
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
 type Review struct {
 	Version   int                       `json:"version"`
@@ -296,7 +299,7 @@ func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, s
 			if err != nil {
 				return err
 			}
-			thread := ReviewThread{ID: digest(author + "\x00" + input.Key), Anchor: anchor, Kind: input.Kind, Status: "open", Submitted: submitted, Messages: []ReviewMessage{{Author: author, Body: strings.TrimSpace(input.Body)}}, Revision: r.Revision + 1}
+			thread := ReviewThread{ID: digest(author + "\x00" + input.Key), Anchor: anchor, Kind: input.Kind, Status: "open", Submitted: submitted, Messages: []ReviewMessage{{Author: author, Body: strings.TrimSpace(input.Body)}}, Revision: r.Revision + 1, UpdatedBy: author}
 			exists := false
 			for _, old := range r.Threads {
 				if old.ID != thread.ID {
@@ -324,13 +327,14 @@ func (s ReviewStore) Reply(id, threadID, author, body string) (*Review, error) {
 			if r.Threads[i].ID == threadID {
 				r.Threads[i].Messages = append(r.Threads[i].Messages, ReviewMessage{Author: author, Body: strings.TrimSpace(body)})
 				r.Threads[i].Revision = r.Revision + 1
+				r.Threads[i].UpdatedBy = author
 				return nil
 			}
 		}
 		return errors.New("thread not found")
 	})
 }
-func (s ReviewStore) SetStatus(id, threadID, status string) (*Review, error) {
+func (s ReviewStore) SetStatus(id, threadID, status, actor string) (*Review, error) {
 	if status != "open" && status != "addressed" && status != "resolved" {
 		return nil, errors.New("invalid thread status")
 	}
@@ -339,6 +343,7 @@ func (s ReviewStore) SetStatus(id, threadID, status string) (*Review, error) {
 			if r.Threads[i].ID == threadID {
 				r.Threads[i].Status = status
 				r.Threads[i].Revision = r.Revision + 1
+				r.Threads[i].UpdatedBy = actor
 				return nil
 			}
 		}
@@ -351,6 +356,7 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 			if !r.Threads[i].Submitted {
 				r.Threads[i].Submitted = true
 				r.Threads[i].Revision = r.Revision + 1
+				r.Threads[i].UpdatedBy = localUser
 			}
 		}
 		return nil
@@ -359,7 +365,7 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 // Drafts are private to the Aside user until submission, so they can be
 // rewritten or removed. Submitted messages are immutable: an agent may have read them.
 func (s ReviewStore) EditDraft(id, threadID, body string) (*Review, error) {
-	if err := validMessage("you", body); err != nil {
+	if err := validMessage(localUser, body); err != nil {
 		return nil, err
 	}
 	return s.Update(id, nil, func(r *Review) error {
@@ -370,6 +376,7 @@ func (s ReviewStore) EditDraft(id, threadID, body string) (*Review, error) {
 		messages := r.Threads[i].Messages
 		messages[len(messages)-1].Body = strings.TrimSpace(body)
 		r.Threads[i].Revision = r.Revision + 1
+		r.Threads[i].UpdatedBy = localUser
 		return nil
 	})
 }
@@ -396,12 +403,18 @@ func draftIndex(r *Review, threadID string) (int, error) {
 	return 0, errors.New("draft not found; it may have been discarded elsewhere")
 }
 func feedbackMarkdown(r *Review, after int) string {
+	threads := []ReviewThread{}
+	for _, thread := range r.Threads {
+		if thread.Submitted && thread.Revision > after && thread.Status != "resolved" {
+			threads = append(threads, thread)
+		}
+	}
+	return feedbackMarkdownFor(r, threads)
+}
+func feedbackMarkdownFor(r *Review, threads []ReviewThread) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Aside feedback: %s\n\nReview: %s\nRepository: %s\nCurrent snapshot: %s\nRevision: %d\n", r.Title, r.ID, r.Repo, r.Current, r.Revision)
-	for _, thread := range r.Threads {
-		if !thread.Submitted || thread.Revision <= after || thread.Status == "resolved" {
-			continue
-		}
+	for _, thread := range threads {
 		a := thread.Anchor
 		outdated := ""
 		if a.Snapshot != r.Current {

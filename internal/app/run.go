@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/adrg/xdg"
 	t "github.com/darrenburns/terma"
@@ -20,9 +22,23 @@ var version = "dev"
 func Main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "aside:", err)
-		os.Exit(1)
+		code := 1
+		var exit exitError
+		if errors.As(err, &exit) {
+			code = exit.code
+		}
+		os.Exit(code)
 	}
 }
+
+// exitError carries a distinct process status, such as a wait timeout.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e exitError) Error() string { return e.err.Error() }
+func (e exitError) Unwrap() error { return e.err }
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	store := defaultReviewStore()
 	if len(args) > 0 && args[0] == "review" {
@@ -59,7 +75,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, c comment, f submit/copy feedback, [/] comments,\n      e reply or edit a draft, x resolve or discard a draft,\n      v layout, w wrap, b sidebar, i intraline, y copy code/path,\n      m seen, M clear seen, / filter, a all/changed files, r refresh, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, c comment, f submit/copy feedback, [/] comments,\n      e reply or edit a draft, x resolve or discard a draft,\n      v layout, w wrap, b sidebar, i intraline, y copy code/path,\n      m seen, M clear seen, / filter, a all/changed files, r refresh, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -120,6 +136,8 @@ type ReviewRequest struct {
 	Body        string            `json:"body,omitempty"`
 	Status      string            `json:"status,omitempty"`
 	Since       int               `json:"since,omitempty"`
+	// Timeout bounds an MCP wait, in seconds.
+	Timeout int `json:"timeout,omitempty"`
 }
 
 func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequest) (result any, err error) {
@@ -172,7 +190,10 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		}
 		return store.Reply(input.ID, input.Thread, input.Author, input.Body)
 	case "status":
-		return store.SetStatus(input.ID, input.Thread, input.Status)
+		if input.Author == "" {
+			input.Author = "agent"
+		}
+		return store.SetStatus(input.ID, input.Thread, input.Status, input.Author)
 	case "feedback":
 		if input.Since < 0 {
 			return nil, fmt.Errorf("since must be nonnegative")
@@ -183,19 +204,14 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 				threads = append(threads, thread)
 			}
 		}
-		return struct {
-			ID       string         `json:"id"`
-			Revision int            `json:"revision"`
-			Threads  []ReviewThread `json:"threads"`
-			Markdown string         `json:"markdown"`
-		}{r.ID, r.Revision, threads, feedbackMarkdown(r, input.Since)}, nil
+		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdown(r, input.Since)}, nil
 	default:
 		return nil, fmt.Errorf("unknown review operation %q", operation)
 	}
 }
 func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: aside review <open|list|read|publish|feedback|reply|status> [options]")
+		return fmt.Errorf("usage: aside review <open|list|read|publish|feedback|wait|reply|status> [options]")
 	}
 	op := args[0]
 	flags := flag.NewFlagSet("aside review "+op, flag.ContinueOnError)
@@ -210,9 +226,10 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	flags.StringVar(&req.Body, "body", "", "reply body")
 	flags.StringVar(&req.Status, "status", "addressed", "open, addressed, or resolved")
 	flags.IntVar(&req.Since, "since", 0, "feedback revision cursor")
+	timeout := flags.Duration("timeout", 30*time.Minute, "wait: give up after this long (0 waits indefinitely)")
 	repo := flags.String("repo", ".", "repository")
 	input := flags.String("input", "-", "JSON request file for publish (- reads stdin)")
-	format := flags.String("format", "json", "json or markdown (feedback)")
+	format := flags.String("format", "json", "json or markdown (feedback and wait)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -246,9 +263,12 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	if req.Since < 0 {
 		return fmt.Errorf("since must be nonnegative")
 	}
+	if op == "wait" {
+		return runWaitCLI(store, root, req, *timeout, *format, out)
+	}
 	if *format == "markdown" {
 		if op != "feedback" {
-			return fmt.Errorf("markdown is only available for feedback")
+			return fmt.Errorf("markdown is only available for feedback and wait")
 		}
 		r, err := store.Read(req.ID)
 		if err != nil {

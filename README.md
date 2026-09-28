@@ -91,9 +91,17 @@ Copy `skills/aside-review` into the target project's `.claude/skills/aside-revie
 
 This setup follows Claude Code's [local MCP server documentation](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server) and [skills documentation](https://code.claude.com/docs/en/skills). The package does not change your global Claude configuration.
 
-Tools: `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_reply`, `aside_status`. The server is bound to one repository. Publishing validates the whole batch and uses stable annotation keys to make retries idempotent. Agents can mark threads **addressed**; MCP reserves **resolved** for the user. The UI notices stored updates automatically, deferring them while you compose or select code. Press Escape to clear a selection and receive pending updates.
+Tools: `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_wait`, `aside_reply`, `aside_status`. The server is bound to one repository. Publishing validates the whole batch and uses stable annotation keys to make retries idempotent. Agents can mark threads **addressed**; MCP reserves **resolved** for the user. The UI notices stored updates automatically, deferring them while you compose or select code. Press Escape to clear a selection and receive pending updates.
 
-This is a pull workflow: ordinary MCP tools do not wake an idle agent. Submit feedback, then prompt the agent to read it. Ordered walkthrough chapters and automatic agent wake-up are future features; inline explanations are supported now.
+An agent can sleep until you respond instead of polling or stopping:
+
+```sh
+aside review wait --repo /path/to/project --id REVIEW_ID --since REVISION --format markdown
+```
+
+It exits 0 as soon as you submit feedback, reply to a thread, or reopen one in Aside, printing just those threads (JSON by default). It exits 2 after `--timeout` (default 30m, `0` for no limit) and 130 if interrupted. The agent's own replies and status changes, drafts, and resolved threads never end the wait. Omit `--since` to return immediately when submitted feedback is still unanswered. Claude Code can run it as a background command and is notified when it exits; MCP clients can call `aside_wait`, which blocks for up to `timeout` seconds and reports `timed_out` instead of failing.
+
+Without a running wait, submit feedback and then prompt the agent to read it. Ordered walkthrough chapters are a future feature; inline explanations are supported now.
 
 See [the agent skill](skills/aside-review/SKILL.md) for command examples and the publication schema.
 
