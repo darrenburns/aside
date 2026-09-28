@@ -46,12 +46,15 @@ For example: `aside --theme garnet`. See [theme previews and verification](docs/
 | `y` | Copy selected code, or the active file path when no text is selected |
 | `m` / `M` | Mark a file seen / clear seen marks |
 | `n` / `p` or `Ctrl+J` / `Ctrl+K` | Next / previous file |
+| `j` / `k` or Down / Up | Jump to the next / previous hunk; move the line cursor in line mode |
+| Enter / Escape | Switch between hunk and line cursor modes |
+| Shift+Down / Shift+Up | Extend the line cursor |
 | `J` / `K` | Scroll ten lines down / up |
 | `o` | Focus the current file’s review navigator |
 
 The sidebar shows coloured change totals and seen-file progress. Seen marks and per-file scroll positions last for the current session. A file's seen mark stops applying when its captured content changes. Scroll positions are remembered separately for unified/split and wrapped/unwrapped views. File filtering is fuzzy and highlights matching filename characters; Escape clears a retained filter.
 
-When the current file has comments, the bottom of the sidebar becomes a review navigator. Each entry shows its old/new line range, comment type, a short preview, and any draft, outdated, or resolved status. Click anywhere on an entry, or press `o` and use Up/Down (or `j`/`k`), to show that comment beside its highlighted code. Enter returns focus to the diff. The navigator follows `[`/`]` comment navigation too.
+When the current file has comments, the bottom of the sidebar becomes a review navigator, styled like the file list above it. Its header counts open comments and drafts. Each entry shows its line range with a status coloured like the comment card's badge, then the comment type and a one-line preview, marked when outdated. Click anywhere on an entry, or press `o` and use Up/Down (or `j`/`k`), to show that comment beside its highlighted code. Enter returns focus to the diff. The navigator follows `[`/`]` comment navigation too.
 
 Drag the horizontal divider to allocate space between files and comments; each pane scrolls independently. For keyboard resizing, choose **Resize review navigator** from Ctrl+P, use Up/Down, then Escape. Files without comments use the full sidebar height. The divider position lasts for the session.
 
@@ -59,7 +62,12 @@ See the [dvdev comparison and polish verification](docs/polish-verification.md) 
 
 ## Inline feedback
 
-1. Click or drag across code, then press `c`. The editor opens immediately below the selected lines. In split view, select the old or new side. A selection spanning a unified replacement is rejected as ambiguous.
+1. Select lines, then press `c`. The editor opens immediately below the selected lines. Select in any of three ways:
+   - drag across code to select text on one side;
+   - drag in the line-number gutter to select whole lines, across both panes in split view;
+   - use the keyboard: the diff has focus on launch, `j`/`k` select whole hunks, and Enter switches to a line cursor that Shift+Up/Down extends.
+
+   A selection that includes both removed and added lines anchors **both sides of the change** (shown as `OLD 4 → NEW 4–5`), so an explanation or finding can discuss the change itself. Selections of only removed (or only added) lines, with any context, anchor one side as before.
 2. Save with Ctrl+S or **Save draft**. Escape or **Cancel** closes the editor. Drafts persist locally and remain hidden from the agent interfaces.
 3. Press `f` or **Submit feedback** to submit drafts and copy the open conversations with their exact code references and quoted lines. Paste into your agent, or ask it to read Aside feedback.
 4. Use **Reply**, or `[`/`]` then `e`, to reply inside a thread. Replies to submitted threads are immediately available to the agent. **Resolve** / `x` resolves or reopens a thread.
@@ -70,7 +78,7 @@ Native clipboard helpers are used where available. Remote terminals fall back to
 ./aside review feedback --repo /path/to/project --id REVIEW_ID --format markdown
 ```
 
-Comments are attached to a captured snapshot, a repository-relative path, a side, and inclusive line numbers. Refreshing changed code marks earlier comments **OUTDATED** and retains their original code quote. Aside does not silently move comments to different lines. Binary files have no line comments. Select ranges within one uninterrupted code section; existing comment cards divide sections.
+Comments are attached to a captured snapshot, a repository-relative path, and inclusive line numbers on the old side, the new side, or both sides of one hunk. A two-sided comment quotes its stretch of the hunk with ` `, `-`, and `+` markers. Refreshing changed code marks earlier comments **OUTDATED** and retains their original code quote. Aside does not silently move comments to different lines. Binary files have no line comments. Select ranges within one uninterrupted code section; existing comment cards divide sections.
 
 ## Claude Code and other agents
 

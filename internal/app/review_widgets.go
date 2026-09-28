@@ -11,6 +11,7 @@ import (
 // widgets. Review text never enters the source-line or selection model.
 type reviewSection struct {
 	Code     *DiffViewState
+	Start    int // first file row of a code section
 	Thread   *ReviewThread
 	Composer bool
 }
@@ -21,29 +22,45 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		count = len(split.Rows)
 	}
 	positionFor := func(anchor ReviewAnchor) int {
-		if anchor.Snapshot == review.Current {
-			for row := 0; row < count; row++ {
-				number := 0
-				if mode == DiffLayoutUnified {
-					number = unified.Lines[row].NewLine
+		if anchor.Snapshot != review.Current {
+			return count
+		}
+		// A card follows the last row its anchor covers.
+		last := -1
+		for row := 0; row < count; row++ {
+			covered := false
+			if mode == DiffLayoutUnified {
+				line := unified.Lines[row]
+				covered = anchor.Covers("old", line.OldLine) || anchor.Covers("new", line.NewLine)
+				if anchor.Side != "both" {
+					number := line.NewLine
 					if anchor.Side == "old" {
-						number = unified.Lines[row].OldLine
+						number = line.OldLine
 					}
-				} else {
-					cell := split.Rows[row].Right
-					if anchor.Side == "old" {
-						cell = split.Rows[row].Left
-					}
-					if cell != nil {
-						number = cell.LineNumber
-					}
+					covered = number == anchor.End
 				}
-				if number == anchor.End {
-					return row + 1
+			} else {
+				left, right := split.Rows[row].Left, split.Rows[row].Right
+				covered = (left != nil && anchor.Covers("old", left.LineNumber)) || (right != nil && anchor.Covers("new", right.LineNumber))
+				if anchor.Side != "both" {
+					cell := right
+					if anchor.Side == "old" {
+						cell = left
+					}
+					covered = cell != nil && cell.LineNumber == anchor.End
+				}
+			}
+			if covered {
+				last = row
+				if anchor.Side != "both" {
+					break
 				}
 			}
 		}
-		return count
+		if last < 0 {
+			return count
+		}
+		return last + 1
 	}
 	after := map[int][]reviewSection{}
 	// A new comment editor sits immediately after its selected code, before
@@ -92,7 +109,7 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		}
 		state := NewDiffViewState(&u)
 		state.SetRenderedPair(&u, &s)
-		sections = append(sections, reviewSection{Code: state})
+		sections = append(sections, reviewSection{Code: state, Start: start})
 		sections = append(sections, after[end]...)
 		start = end
 	}
@@ -106,6 +123,14 @@ type reviewContent struct {
 
 func (c reviewContent) Build(t.BuildContext) t.Widget { return c }
 func (c reviewContent) ChildWidgets() []t.Widget      { return c.Children }
+
+// The review content, not its scroll container, takes keyboard focus, so its
+// hunk and line keys run before the container's plain scrolling. Keys it does
+// not bind (paging, g/G, h/l) still bubble up to the container.
+func (c reviewContent) WidgetID() string      { return viewerScrollID }
+func (c reviewContent) IsFocusable() bool     { return true }
+func (c reviewContent) OnKey(t.KeyEvent) bool { return false }
+func (c reviewContent) Keybinds() []t.Keybind { return c.app.cursorKeybinds() }
 func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	a := c.app
 	a.threadBounds = map[string]t.Rect{}
@@ -127,6 +152,7 @@ func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 		}
 	}
 	a.revealPendingComment()
+	a.revealCursor()
 }
 func (a *Aside) buildReviewContent() t.Widget {
 	ranges := a.commentRanges()
@@ -145,7 +171,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		children = append(children, DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.selectCode(state) }, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto})
+		children = append(children, DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.cursor = nil; a.selectCode(state) }, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto})
 	}
 	return reviewContent{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: children}, app: a}
 }
@@ -194,10 +220,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if thread.Kind == "explanation" {
 		kind = "Explanation"
 	}
-	rangeLabel := fmt.Sprintf("· %s %d", strings.ToUpper(a.Side), a.Start)
-	if a.End != a.Start {
-		rangeLabel += fmt.Sprintf("–%d", a.End)
-	}
+	rangeLabel := "· " + a.Label()
 	children := []t.Widget{
 		t.Row{Spacing: 1, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 			t.Text{Content: kind, Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
@@ -269,7 +292,7 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	a, theme := c.app, ctx.Theme()
 	label, saveLabel := "Reply", "Send reply"
 	if c.standalone {
-		label = fmt.Sprintf("New comment · %s %d–%d", a.pending.Side, a.pending.Start, a.pending.End)
+		label = "New comment · " + a.pending.Label()
 		saveLabel = "Save draft"
 	}
 	content := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{

@@ -27,15 +27,80 @@ type ReviewSnapshot struct {
 	Head  string   `json:"head"`
 	Files []string `json:"files,omitempty"`
 }
-type ReviewAnchor struct {
-	ID       string `json:"id"`
-	Snapshot string `json:"snapshot"`
-	Path     string `json:"path"`
-	Side     string `json:"side"`
-	Start    int    `json:"start"`
-	End      int    `json:"end"`
-	Quote    string `json:"quote"`
+
+// LineRange is an inclusive range of source lines on one diff side. The zero
+// value means the anchor has no lines on that side.
+type LineRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
 }
+
+func (r LineRange) valid() bool         { return r.Start >= 1 && r.End >= r.Start }
+func (r LineRange) contains(n int) bool { return r.valid() && n >= r.Start && n <= r.End }
+func (r LineRange) label(side string) string {
+	if r.Start == r.End {
+		return fmt.Sprintf("%s %d", side, r.Start)
+	}
+	return fmt.Sprintf("%s %d–%d", side, r.Start, r.End)
+}
+
+// A one-sided anchor keeps the original side/start/end form, so reviews that
+// never use two-sided comments stay readable by earlier versions. A "both"
+// anchor names one range on each side of a single hunk: the change itself.
+type ReviewAnchor struct {
+	ID       string    `json:"id"`
+	Snapshot string    `json:"snapshot"`
+	Path     string    `json:"path"`
+	Side     string    `json:"side"`
+	Start    int       `json:"start,omitempty"`
+	End      int       `json:"end,omitempty"`
+	Old      LineRange `json:"old,omitzero"`
+	New      LineRange `json:"new,omitzero"`
+	Quote    string    `json:"quote"`
+}
+
+// Ranges returns the anchored lines on each side; a zero range is absent.
+func (a ReviewAnchor) Ranges() (old, new LineRange) {
+	switch a.Side {
+	case "old":
+		return LineRange{a.Start, a.End}, LineRange{}
+	case "new":
+		return LineRange{}, LineRange{a.Start, a.End}
+	}
+	return a.Old, a.New
+}
+
+// Covers reports whether a source line on one side belongs to the anchor.
+func (a ReviewAnchor) Covers(side string, number int) bool {
+	old, new := a.Ranges()
+	if side == "old" {
+		return old.contains(number)
+	}
+	return new.contains(number)
+}
+
+// Label names the anchored lines for people, e.g. "NEW 6–7" or "OLD 4 → NEW 4–5".
+func (a ReviewAnchor) Label() string {
+	old, new := a.Ranges()
+	switch {
+	case old.valid() && new.valid():
+		return old.label("OLD") + " → " + new.label("NEW")
+	case old.valid():
+		return old.label("OLD")
+	}
+	return new.label("NEW")
+}
+
+func (a ReviewAnchor) wellFormed() bool {
+	switch a.Side {
+	case "old", "new":
+		return a.Start >= 1 && a.End >= a.Start && a.Old == (LineRange{}) && a.New == (LineRange{})
+	case "both":
+		return a.Start == 0 && a.End == 0 && a.Old.valid() && a.New.valid()
+	}
+	return false
+}
+
 type ReviewMessage struct {
 	Author string `json:"author"`
 	Body   string `json:"body"`
@@ -106,7 +171,7 @@ func (s ReviewStore) Read(id string) (*Review, error) {
 	for _, thread := range r.Threads {
 		a := thread.Anchor
 		_, snapshotExists := r.Snapshots[a.Snapshot]
-		if !reviewIDPattern.MatchString(thread.ID) || seen[thread.ID] || !snapshotExists || !reviewIDPattern.MatchString(a.ID) || a.Path == "" || (a.Side != "old" && a.Side != "new") || a.Start < 1 || a.End < a.Start || len(thread.Messages) == 0 {
+		if !reviewIDPattern.MatchString(thread.ID) || seen[thread.ID] || !snapshotExists || !reviewIDPattern.MatchString(a.ID) || a.Path == "" || !a.wellFormed() || len(thread.Messages) == 0 {
 			return nil, errors.New("invalid review thread data")
 		}
 		seen[thread.ID] = true
@@ -251,6 +316,78 @@ func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int) (Revi
 	a.ID = digest(fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", a.Snapshot, path, side, start, end))
 	return a, nil
 }
+
+// anchorForRanges anchors any lines of a diff. A range on only one side is an
+// ordinary one-sided anchor; ranges on both sides must lie in one hunk, and the
+// quote is that stretch of the hunk with its " ", "-" and "+" markers.
+func anchorForRanges(snapshot ReviewSnapshot, path string, old, new LineRange) (ReviewAnchor, error) {
+	switch {
+	case old.valid() && new == (LineRange{}):
+		return anchorFor(snapshot, path, "old", old.Start, old.End)
+	case new.valid() && old == (LineRange{}):
+		return anchorFor(snapshot, path, "new", new.Start, new.End)
+	case !old.valid() || !new.valid():
+		return ReviewAnchor{}, errors.New("invalid line range")
+	case old.End-old.Start > 500 || new.End-new.Start > 500:
+		return ReviewAnchor{}, errors.New("invalid line range (maximum 501 lines per side)")
+	}
+	doc, err := snapshotDocument(snapshot)
+	if err != nil {
+		return ReviewAnchor{}, err
+	}
+	for _, file := range doc.Files {
+		if file.DisplayPath != path {
+			continue
+		}
+		if file.IsBinary {
+			return ReviewAnchor{}, errors.New("binary files cannot have line comments")
+		}
+		for _, hunk := range file.Hunks {
+			oldSeen, newSeen := map[int]bool{}, map[int]bool{}
+			first, last := -1, -1
+			for i, line := range hunk.Lines {
+				oldSeen[line.OldLine], newSeen[line.NewLine] = true, true
+				if old.contains(line.OldLine) || new.contains(line.NewLine) {
+					if first < 0 {
+						first = i
+					}
+					last = i
+				}
+			}
+			if first < 0 {
+				continue
+			}
+			for n := old.Start; n <= old.End; n++ {
+				if !oldSeen[n] {
+					return ReviewAnchor{}, fmt.Errorf("old line %d is not in the same hunk as the rest of the range", n)
+				}
+			}
+			for n := new.Start; n <= new.End; n++ {
+				if !newSeen[n] {
+					return ReviewAnchor{}, fmt.Errorf("new line %d is not in the same hunk as the rest of the range", n)
+				}
+			}
+			var quote []string
+			for _, line := range hunk.Lines[first : last+1] {
+				quote = append(quote, diffLineMarker(line.Kind)+line.Content)
+			}
+			a := ReviewAnchor{Snapshot: snapshot.ID, Path: path, Side: "both", Old: old, New: new, Quote: strings.Join(quote, "\n")}
+			a.ID = digest(fmt.Sprintf("%s\x00%s\x00both\x00%d\x00%d\x00%d\x00%d", a.Snapshot, path, old.Start, old.End, new.Start, new.End))
+			return a, nil
+		}
+	}
+	return ReviewAnchor{}, fmt.Errorf("old lines %d–%d and new lines %d–%d are outside this diff snapshot", old.Start, old.End, new.Start, new.End)
+}
+
+func diffLineMarker(kind DiffLineKind) string {
+	switch kind {
+	case DiffLineAdd:
+		return "+"
+	case DiffLineRemove:
+		return "-"
+	}
+	return " "
+}
 func validMessage(author, body string) error {
 	if strings.TrimSpace(author) == "" || len(author) > 100 || strings.ContainsAny(author, "\r\n\x1b") {
 		return errors.New("author must be 1–100 characters on one line")
@@ -266,11 +403,44 @@ type AnnotationInput struct {
 	Key      string `json:"key"`
 	Snapshot string `json:"snapshot"`
 	Path     string `json:"path"`
-	Side     string `json:"side"`
-	Start    int    `json:"start"`
-	End      int    `json:"end"`
-	Kind     string `json:"kind"`
-	Body     string `json:"body"`
+	// Either side/start/end for one side, or old and/or new ranges. Giving both
+	// old and new anchors the change across both sides of one hunk.
+	Side  string     `json:"side,omitempty"`
+	Start int        `json:"start,omitempty"`
+	End   int        `json:"end,omitempty"`
+	Old   *LineRange `json:"old,omitempty"`
+	New   *LineRange `json:"new,omitempty"`
+	Kind  string     `json:"kind"`
+	Body  string     `json:"body"`
+}
+
+func (in AnnotationInput) anchor(snapshot ReviewSnapshot) (ReviewAnchor, error) {
+	if in.Old == nil && in.New == nil {
+		return anchorFor(snapshot, in.Path, in.Side, in.Start, in.End)
+	}
+	if in.Start != 0 || in.End != 0 || (in.Side != "" && in.Side != "both") {
+		return ReviewAnchor{}, errors.New("give either side/start/end or old/new ranges, not both")
+	}
+	var old, new LineRange
+	if in.Old != nil {
+		old = *in.Old
+	}
+	if in.New != nil {
+		new = *in.New
+	}
+	return anchorForRanges(snapshot, in.Path, old, new)
+}
+
+// annotationFor describes an existing anchor in the input form that recreates it.
+func annotationFor(anchor ReviewAnchor) AnnotationInput {
+	in := AnnotationInput{Snapshot: anchor.Snapshot, Path: anchor.Path}
+	if anchor.Side == "both" {
+		old, new := anchor.Old, anchor.New
+		in.Old, in.New = &old, &new
+		return in
+	}
+	in.Side, in.Start, in.End = anchor.Side, anchor.Start, anchor.End
+	return in
 }
 
 func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, submitted bool) (*Review, error) {
@@ -292,7 +462,7 @@ func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, s
 			if !ok {
 				return errors.New("unknown snapshot; read the review before commenting")
 			}
-			anchor, err := anchorFor(snap, input.Path, input.Side, input.Start, input.End)
+			anchor, err := input.anchor(snap)
 			if err != nil {
 				return err
 			}
@@ -368,7 +538,11 @@ func feedbackMarkdown(r *Review, after int) string {
 		if a.Snapshot != r.Current {
 			outdated = " — OUTDATED; inspect original snapshot"
 		}
-		fmt.Fprintf(&b, "\n## %s — %s lines %d–%d [%s]%s\n\nThread: %s\nSnapshot: %s\n\n", a.Path, a.Side, a.Start, a.End, thread.Status, outdated, thread.ID, a.Snapshot)
+		lines := fmt.Sprintf("%s lines %d–%d", a.Side, a.Start, a.End)
+		if a.Side == "both" {
+			lines = fmt.Sprintf("old lines %d–%d → new lines %d–%d (the change across both sides)", a.Old.Start, a.Old.End, a.New.Start, a.New.End)
+		}
+		fmt.Fprintf(&b, "\n## %s — %s [%s]%s\n\nThread: %s\nSnapshot: %s\n\n", a.Path, lines, thread.Status, outdated, thread.ID, a.Snapshot)
 		for _, line := range strings.Split(a.Quote, "\n") {
 			fmt.Fprintf(&b, "    %s\n", line)
 		}

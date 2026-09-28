@@ -82,8 +82,8 @@ func (a *Aside) sourceRangeBounds(anchor ReviewAnchor) (t.Rect, bool) {
 		if !ok {
 			continue
 		}
-		visit := func(number, y, rows int) {
-			if number < anchor.Start || number > anchor.End || number <= 0 {
+		visit := func(covered bool, y, rows int) {
+			if !covered {
 				return
 			}
 			start, end := bounds.Y+y, bounds.Y+y+rows
@@ -104,13 +104,7 @@ func (a *Aside) sourceRangeBounds(anchor ReviewAnchor) (t.Rect, bool) {
 				if a.hardWrap.Peek() {
 					rows = wrappedSideRowCount(row, panes, bounds.Width)
 				}
-				cell := row.Right
-				if anchor.Side == "old" {
-					cell = row.Left
-				}
-				if cell != nil {
-					visit(cell.LineNumber, y, rows)
-				}
+				visit((row.Left != nil && anchor.Covers("old", row.Left.LineNumber)) || (row.Right != nil && anchor.Covers("new", row.Right.LineNumber)), y, rows)
 				y += rows
 			}
 		} else {
@@ -121,11 +115,7 @@ func (a *Aside) sourceRangeBounds(anchor ReviewAnchor) (t.Rect, bool) {
 				if a.hardWrap.Peek() {
 					rows = wrappedLineRowCount(line, width)
 				}
-				number := line.NewLine
-				if anchor.Side == "old" {
-					number = line.OldLine
-				}
-				visit(number, y, rows)
+				visit(anchor.Covers("old", line.OldLine) || anchor.Covers("new", line.NewLine), y, rows)
 				y += rows
 			}
 		}

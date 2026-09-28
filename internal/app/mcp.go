@@ -13,7 +13,7 @@ func newMCPServer(store ReviewStore, repo string) *mcp.Server {
 		"open":     "Open a local working-tree, branch, or PR review. Captures an immutable diff snapshot; does not change the checkout. Return its ID to the user to open with aside --review ID.",
 		"list":     "List saved reviews for this repository.",
 		"read":     "Read a review's diff snapshots and inline threads. Use exact snapshot ID, path, old/new side, and line numbers from this data when publishing.",
-		"publish":  "Publish 1–100 inline findings or explanations atomically. Each annotation needs a stable key for safe retries and an exact snapshot/path/side/start/end. Only writes local review data.",
+		"publish":  "Publish 1–100 inline findings or explanations atomically. Each annotation needs a stable key for safe retries, an exact snapshot and path, and lines: side/start/end for one side, or old and new ranges ({start,end}) in one hunk to anchor a change across both sides. Only writes local review data.",
 		"feedback": "Read submitted user feedback and agent threads since a revision cursor. Drafts are excluded. Does not wake an idle agent.",
 		"reply":    "Reply to a review thread; preserve its original code anchor.",
 		"status":   "Mark a thread open or addressed. Reserve resolved for the user after verification.",

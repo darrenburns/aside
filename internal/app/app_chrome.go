@@ -9,8 +9,13 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	_ = a.version.Get()
 	theme := ctx.Theme()
 	content := a.buildReviewContent()
+	// The scrollbar keeps its focused colour while the diff content has focus.
+	var thumb t.Color
+	if id, ok := ctx.Focused().(t.Identifiable); ok && id.WidgetID() == viewerScrollID {
+		thumb = theme.Primary
+	}
 	right := t.Dock{Top: []t.Widget{a.viewerTitle(theme)}, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
-		t.Scrollable{ID: viewerScrollID, State: a.scroll, Focusable: true, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
+		t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
 		viewerEmptySpaceHatch{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Foreground: t.NewGradient(theme.Background, theme.PrimaryBg).WithAngle(0)},
 	}}, app: a}}
 	var body t.Widget = right

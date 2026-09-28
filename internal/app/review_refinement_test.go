@@ -27,7 +27,7 @@ func TestFocusedCommentCoversWholeGutter(tt *testing.T) {
 			a.mode.Set(mode)
 			a.renderActive(false)
 			theme, _ := t.GetTheme(t.ThemeNameObsidianTide)
-			view := DiffView{State: a.view, LayoutMode: mode, Palette: NewThemePalette(theme), commentTheme: theme, CommentRanges: []DiffCommentRange{{Side: "new", Start: 4, End: 5, Focused: true}}}
+			view := DiffView{State: a.view, LayoutMode: mode, Palette: NewThemePalette(theme), commentTheme: theme, CommentRanges: []DiffCommentRange{{New: LineRange{4, 5}, Focused: true}}}
 			b := uv.NewBuffer(100, 30)
 			view.Render(t.NewRenderContext(b, 100, 30, nil, nil, t.BuildContext{}, nil))
 			x, gutter, row := 0, renderedGutterWidth(a.view.Rendered.Peek(), false), 0
@@ -76,7 +76,7 @@ func TestOldCommentRailCrossesInsertedRows(tt *testing.T) {
 	a.mode.Set(DiffLayoutSideBySide)
 	a.renderActive(false)
 	theme, _ := t.GetTheme(t.ThemeNameObsidianTide)
-	view := DiffView{State: a.view, LayoutMode: DiffLayoutSideBySide, Palette: NewThemePalette(theme), commentTheme: theme, CommentRanges: []DiffCommentRange{{Side: "old", Start: 2, End: 3, Focused: true}}}
+	view := DiffView{State: a.view, LayoutMode: DiffLayoutSideBySide, Palette: NewThemePalette(theme), commentTheme: theme, CommentRanges: []DiffCommentRange{{Old: LineRange{2, 3}, Focused: true}}}
 	b := uv.NewBuffer(100, 30)
 	view.Render(t.NewRenderContext(b, 100, 30, nil, nil, t.BuildContext{}, nil))
 	split := a.view.SideBySide.Peek()

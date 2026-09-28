@@ -75,6 +75,7 @@ func (a *Aside) escape() {
 		a.clearFilter()
 		return
 	}
+	a.cursor = nil
 	a.clearSelection()
 }
 func (a *Aside) copySelectionOrPath() {
