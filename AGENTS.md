@@ -20,11 +20,11 @@ For rendering, layout, focus, keyboard, or mouse changes:
 
    ```sh
    go build -o /tmp/aside ./cmd/aside
-   (cd ../terma && go build -o /tmp/terma-browser ./cmd/terma-browser)
+   GOBIN=/tmp go install github.com/darrenburns/terma/cmd/terma-browser@v0.7.0
    ASIDE_DATA_DIR=/tmp/aside-test-reviews /tmp/terma-browser -- /tmp/aside --repo /path/to/fixture --no-config
    ```
 
-2. Read [Terma's browser testing guide](../terma/docs/browser-testing.md) for sizing and computer-use details. Open the printed URL including its token fragment. Exercise the changed workflow with keyboard and mouse, including relevant selection, scrolling, focus, persistence, and narrow layouts. Inspect the resulting accessible text and screenshots. A launch alone is not verification.
+2. Read [Terma's browser testing guide](https://github.com/darrenburns/terma/blob/v0.7.0/docs/browser-testing.md) for sizing and computer-use details. Open the printed URL including its token fragment. Exercise the changed workflow with keyboard and mouse, including relevant selection, scrolling, focus, persistence, and narrow layouts. Inspect the resulting accessible text and screenshots. A launch alone is not verification.
 3. Save key screenshots in `snapshot-output/evidence/`. Record actions, expected/observed results, automated checks, and remaining uncertainty in a digestible report. Embed relevant screenshots in the final response so the user can assess the implementation.
 4. Run the full Go suite and relevant snapshot tests. Regenerate intentional goldens with `UPDATE_SNAPSHOTS=1`; visually inspect them before accepting. Run race tests when changing shared state or persistence.
 5. Close temporary tabs and stop test launchers when finished.

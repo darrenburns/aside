@@ -6,15 +6,10 @@ Aside reads your repository. Feedback, captured diffs, and agent findings live i
 
 ## Build and run
 
-This development branch uses the sibling Terma checkout through `replace github.com/darrenburns/terma => ../terma`. Use Go 1.25.5 or newer with this layout:
-
-```text
-code/
-  aside/     # this branch
-  terma/     # ad4d7cd2de162b98a133bd0e727af279ae9ba254 or compatible
-```
+Aside needs Go 1.25.5 or newer. Its UI toolkit, [Terma](https://github.com/darrenburns/terma), is an ordinary module dependency (v0.7.0), so no sibling checkout is required:
 
 ```sh
+go install github.com/darrenburns/aside/cmd/aside@latest   # or, from a clone:
 go build -o aside ./cmd/aside
 ./aside --repo /path/to/project
 ./aside --repo /path/to/project --base main --head feature
@@ -130,7 +125,7 @@ Run `go test ./...`, `go test -race ./...`, and `go vet ./...`. Visual goldens a
 Browser verification runs the real native app through a PTY:
 
 ```sh
-(cd ../terma && go build -o /tmp/terma-browser ./cmd/terma-browser)
+GOBIN=/tmp go install github.com/darrenburns/terma/cmd/terma-browser@v0.7.0
 go build -o /tmp/aside ./cmd/aside
 ASIDE_DATA_DIR=/tmp/aside-test-reviews /tmp/terma-browser -- /tmp/aside --repo /path/to/disposable-fixture --no-config
 ```
