@@ -54,11 +54,12 @@ const (
 )
 
 const (
-	filesTreeID    = "aside-files"
-	viewerID       = "aside-diff"
-	viewerScrollID = "aside-scroll"
-	editorID       = "aside-comment"
-	filterID       = "aside-filter"
+	filesTreeID        = "aside-files"
+	viewerID           = "aside-diff"
+	viewerScrollID     = "aside-scroll"
+	viewerScrollViewID = "aside-scroll-view"
+	editorID           = "aside-comment"
+	filterID           = "aside-filter"
 )
 
 type Aside struct {
@@ -109,6 +110,13 @@ type Aside struct {
 	codeBounds    map[*DiffViewState]t.Rect
 	pendingScroll string
 
+	// Keyboard navigation over the whole active file (see diff_cursor.go).
+	cursor              *diffCursor
+	lineCursor          bool
+	pendingCursorReveal bool
+	fileUnified         *RenderedFile
+	fileSplit           *SideBySideRenderedFile
+
 	reviewList          *t.ListState[ReviewThread]
 	reviewListScroll    *t.ScrollState
 	reviewListFile      string
@@ -121,7 +129,7 @@ type Aside struct {
 }
 
 func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
-	a := &Aside{store: store, review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), split: t.NewSplitPaneState(.25), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("Select code, then c to comment"), editing: t.NewSignal(false), filtering: t.NewSignal(false), allFiles: t.NewSignal(false), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5)}
+	a := &Aside{store: store, review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), split: t.NewSplitPaneState(.25), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("j/k hunks · Enter lines · select, then c to comment"), editing: t.NewSignal(false), filtering: t.NewSignal(false), allFiles: t.NewSignal(false), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5)}
 
 	a.reviewList = t.NewListState[ReviewThread](nil)
 	a.reviewListScroll = t.NewScrollState()
@@ -300,71 +308,72 @@ func (a *Aside) Keybinds() []t.Keybind {
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	track, start, end, ok := a.view.normalizedSelection()
 	if !ok {
-		return ReviewAnchor{}, fmt.Errorf("Select a code line or range with the mouse first")
-	}
-	side := "new"
-	if track == DiffSelectionTrackLeft {
-		side = "old"
-	}
-	var oldNums, newNums []int
-	add := func(old, new int) {
-		if old > 0 {
-			oldNums = append(oldNums, old)
-		}
-		if new > 0 {
-			newNums = append(newNums, new)
-		}
+		return ReviewAnchor{}, fmt.Errorf("Select lines with the mouse or keyboard first")
 	}
 	// Ending at column zero excludes the last line, except for a single click.
 	last := end.Row
-	if last > start.Row && end.Grapheme == 0 {
+	if track != DiffSelectionTrackLines && last > start.Row && end.Grapheme == 0 {
 		last--
 	}
-	if track == DiffSelectionTrackUnified {
+	var old, new LineRange
+	removed, added := false, false
+	include := func(r *LineRange, number int) {
+		if number <= 0 {
+			return
+		}
+		if r.Start == 0 || number < r.Start {
+			r.Start = number
+		}
+		if number > r.End {
+			r.End = number
+		}
+	}
+	unified := track == DiffSelectionTrackUnified || (track == DiffSelectionTrackLines && a.mode.Peek() == DiffLayoutUnified)
+	if unified {
 		r := a.view.Rendered.Peek()
 		for i := start.Row; i <= last && i < len(r.Lines); i++ {
 			line := r.Lines[i]
-			add(line.OldLine, line.NewLine)
+			include(&old, line.OldLine)
+			include(&new, line.NewLine)
+			removed = removed || line.Kind == RenderedLineRemove
+			added = added || line.Kind == RenderedLineAdd
 		}
 	} else {
 		r := a.view.SideBySide.Peek()
 		for i := start.Row; i <= last && i < len(r.Rows); i++ {
 			row := r.Rows[i]
-			if row.Left != nil {
-				add(row.Left.LineNumber, 0)
+			if row.Left != nil && track != DiffSelectionTrackRight {
+				include(&old, row.Left.LineNumber)
+				removed = removed || row.Left.Kind == RenderedLineRemove
 			}
-			if row.Right != nil {
-				add(0, row.Right.LineNumber)
+			if row.Right != nil && track != DiffSelectionTrackLeft {
+				include(&new, row.Right.LineNumber)
+				added = added || row.Right.Kind == RenderedLineAdd
 			}
 		}
 	}
-	nums := newNums
-	if side == "old" {
-		nums = oldNums
+	snapshot := a.review.Snapshots[a.review.Current]
+	text := func(side string) ([]string, error) {
+		file := a.sideText(a.review.Current, a.active, side)
+		return file.lines, file.err
 	}
-	if track == DiffSelectionTrackUnified && len(newNums) == 0 {
-		side = "old"
-		nums = oldNums
-	}
-	if len(nums) == 0 {
+	switch {
+	case !old.valid() && !new.valid():
 		return ReviewAnchor{}, fmt.Errorf("Select code, rather than a header or comment")
-	}
-	if track == DiffSelectionTrackUnified && len(oldNums) > 0 && len(newNums) > 0 {
-		// A replacement spans both sides; ask for an unambiguous side.
-		r := a.view.Rendered.Peek()
-		for i := start.Row; i <= last && i < len(r.Lines); i++ {
-			if r.Lines[i].Kind == RenderedLineRemove {
-				return ReviewAnchor{}, fmt.Errorf("Select only one diff side; use split view for replacements")
-			}
+	case a.compareFrom != "":
+		// The old side here is an earlier snapshot, not this review's base.
+		if !new.valid() {
+			return ReviewAnchor{}, fmt.Errorf("Comments attach to the current version; select the new side")
 		}
+		return anchorFor(snapshot, a.active, "new", new.Start, new.End, fileText(text).side("new"))
+	case removed && added:
+		// The selection spans a change: anchor both sides of it.
+		return anchorForRanges(snapshot, a.active, old, new, text)
+	case removed || !new.valid():
+		// Removed and context lines all exist on the old side.
+		return anchorFor(snapshot, a.active, "old", old.Start, old.End, fileText(text).side("old"))
 	}
-	if a.compareFrom != "" && side == "old" {
-		return ReviewAnchor{}, fmt.Errorf("Comments attach to the current version; select the new side")
-	}
-	return anchorFor(a.review.Snapshots[a.review.Current], a.active, side, nums[0], nums[len(nums)-1], func() ([]string, error) {
-		text := a.sideText(a.review.Current, a.active, side)
-		return text.lines, text.err
-	})
+	return anchorFor(snapshot, a.active, "new", new.Start, new.End, fileText(text).side("new"))
 }
 func (a *Aside) beginComment() {
 	anchor, err := a.selectionAnchor()
@@ -407,8 +416,9 @@ func (a *Aside) saveComment() {
 		}
 		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
 	default:
-		p := a.pending
-		r, err = a.store.Publish(a.review.ID, localUser, []AnnotationInput{{Key: fmt.Sprintf("draft-%d", time.Now().UnixNano()), Snapshot: p.Snapshot, Path: p.Path, Side: p.Side, Start: p.Start, End: p.End, Kind: "feedback", Body: a.editor.GetText()}}, false)
+		input := annotationFor(a.pending)
+		input.Key, input.Kind, input.Body = fmt.Sprintf("draft-%d", time.Now().UnixNano()), "feedback", a.editor.GetText()
+		r, err = a.store.Publish(a.review.ID, localUser, []AnnotationInput{input}, false)
 	}
 	if err != nil {
 		a.status.Set(err.Error())
@@ -474,6 +484,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 	if a.editing.Peek() && a.compose == composeNew {
 		pending = &a.pending
 	}
+	a.fileUnified, a.fileSplit = unified, split
 	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread, a.displayAnchor)
 	a.threadBounds = nil
 	a.syncReviewNavigator()
@@ -489,6 +500,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 			break
 		}
 	}
+	a.applyCursor()
 }
 
 func (a *Aside) threadData(id string) (ReviewThread, bool) {
@@ -672,8 +684,19 @@ func (a *Aside) Watch(ctx context.Context) {
 // Defer incoming updates until the user finishes a selection or composition.
 // Polling offers the same revision again, so no update is lost.
 func (a *Aside) receiveReview(r *Review) {
-	if r.Revision > a.review.Revision && !a.editing.Peek() && a.view.selectionAnchor.Peek() == nil {
-		a.apply(r)
-		a.status.Set("Review updated by another client")
+	if r.Revision <= a.review.Revision || a.editing.Peek() {
+		return
 	}
+	// A whole-line selection is restored from the cursor after the update; a
+	// character selection still defers it.
+	if a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines {
+		return
+	}
+	if !a.cursorValid() {
+		if anchor, head, ok := a.cursorRows(); ok {
+			a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.mode.Peek(), Anchor: anchor, Head: head}
+		}
+	}
+	a.apply(r)
+	a.status.Set("Review updated by another client")
 }

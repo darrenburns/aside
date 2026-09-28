@@ -75,7 +75,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, c comment, f submit/copy feedback, [/] comments,\n      e reply or edit a draft, x resolve or discard a draft,\n      v layout, w wrap, b sidebar, i intraline, y copy code/path,\n      m seen, M clear seen, / filter, a all/changed files, r refresh,\n      z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -121,6 +121,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	app.Watch(ctx)
+	// Start in the diff so j/k move between hunks straight away.
+	t.RequestFocus(viewerScrollID)
 	go func() { <-ctx.Done(); t.Quit() }()
 	return t.Run(app)
 }

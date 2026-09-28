@@ -22,6 +22,9 @@ const (
 	DiffSelectionTrackLeft
 	DiffSelectionTrackRight
 	DiffSelectionTrackShared
+	// DiffSelectionTrackLines selects whole diff rows on both sides, from the
+	// gutter or the keyboard cursor, rather than characters on one side.
+	DiffSelectionTrackLines
 )
 
 type DiffSelectionLane int
@@ -32,6 +35,7 @@ const (
 	DiffSelectionLaneShared
 	DiffSelectionLaneLeft
 	DiffSelectionLaneRight
+	DiffSelectionLaneLines
 )
 
 type DiffSelectionPoint struct {
@@ -420,6 +424,35 @@ func (s *DiffViewState) UpdateSelection(point DiffSelectionPoint) bool {
 	return true
 }
 
+// SelectLines selects whole rows start..end (inclusive) without a drag.
+func (s *DiffViewState) SelectLines(start, end int) {
+	if s == nil || start < 0 || end < 0 {
+		return
+	}
+	anchor := DiffSelectionPoint{Row: start, Lane: DiffSelectionLaneLines}
+	cursor := DiffSelectionPoint{Row: end, Lane: DiffSelectionLaneLines}
+	s.selectionTrack.Set(DiffSelectionTrackLines)
+	s.selectionAnchor.Set(&anchor)
+	s.selectionCursor.Set(&cursor)
+	s.selectionDragging.Set(false)
+	s.stopSelectionAutoscrollTimer()
+}
+
+// LineSelected reports whether a row is inside a whole-line selection.
+func (s *DiffViewState) LineSelected(row int) bool {
+	track, start, end, ok := s.normalizedSelection()
+	return ok && track == DiffSelectionTrackLines && row >= start.Row && row <= end.Row
+}
+
+// SelectedRows returns the rows of a whole-line selection.
+func (s *DiffViewState) SelectedRows() (start, end int, ok bool) {
+	track, from, to, ok := s.normalizedSelection()
+	if !ok || track != DiffSelectionTrackLines {
+		return 0, 0, false
+	}
+	return from.Row, to.Row, true
+}
+
 func (s *DiffViewState) StopSelectionDrag() {
 	if s == nil {
 		return
@@ -503,12 +536,15 @@ func (s *DiffViewState) SelectionTrack() DiffSelectionTrack {
 }
 
 func (s *DiffViewState) HasSelection() bool {
-	_, start, end, ok := s.normalizedSelection()
-	return ok && compareDiffSelectionPoints(start, end) != 0
+	track, start, end, ok := s.normalizedSelection()
+	return ok && (track == DiffSelectionTrackLines || compareDiffSelectionPoints(start, end) != 0)
 }
 
 func (s *DiffViewState) SelectedText() string {
 	track, start, end, ok := s.normalizedSelection()
+	if ok && track == DiffSelectionTrackLines {
+		return s.selectedLinesText(start.Row, end.Row)
+	}
 	if !ok || compareDiffSelectionPoints(start, end) == 0 {
 		return ""
 	}
@@ -523,6 +559,31 @@ func (s *DiffViewState) SelectedText() string {
 	}
 }
 
+// selectedLinesText copies whole selected rows: the unified text, or in split
+// view the new side of each row (the old side where a row has no new line).
+func (s *DiffViewState) selectedLinesText(start, end int) string {
+	var parts []string
+	if rendered := s.Rendered.Peek(); rendered != nil && len(rendered.Lines) > 0 {
+		for i := max(0, start); i <= end && i < len(rendered.Lines); i++ {
+			if line := rendered.Lines[i]; line.OldLine > 0 || line.NewLine > 0 {
+				parts = append(parts, lineText(line))
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	if split := s.SideBySide.Peek(); split != nil {
+		for i := max(0, start); i <= end && i < len(split.Rows); i++ {
+			row := split.Rows[i]
+			if row.Right != nil {
+				parts = append(parts, diffCellText(row.Right))
+			} else if row.Left != nil {
+				parts = append(parts, diffCellText(row.Left))
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 func (s *DiffViewState) SelectionRangeForUnifiedLine(lineIdx int) (start, end int, ok bool) {
 	track, selectionStart, selectionEnd, ok := s.normalizedSelection()
 	if !ok || track != DiffSelectionTrackUnified {
@@ -534,7 +595,7 @@ func (s *DiffViewState) SelectionRangeForUnifiedLine(lineIdx int) (start, end in
 
 func (s *DiffViewState) SelectionRangeForSideRow(rowIdx int, lane DiffSelectionLane) (start, end int, ok bool) {
 	track, selectionStart, selectionEnd, ok := s.normalizedSelection()
-	if !ok || track == DiffSelectionTrackUnified || track == DiffSelectionTrackNone {
+	if !ok || track == DiffSelectionTrackUnified || track == DiffSelectionTrackNone || track == DiffSelectionTrackLines {
 		return 0, 0, false
 	}
 	switch track {
@@ -685,6 +746,8 @@ func selectionPointCompatible(track DiffSelectionTrack, point DiffSelectionPoint
 		return point.Lane == DiffSelectionLaneRight || point.Lane == DiffSelectionLaneShared
 	case DiffSelectionTrackShared:
 		return point.Lane == DiffSelectionLaneShared
+	case DiffSelectionTrackLines:
+		return point.Lane == DiffSelectionLaneLines
 	default:
 		return false
 	}

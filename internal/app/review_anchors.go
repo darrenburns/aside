@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -11,9 +10,19 @@ import (
 // DiffCommentRange decorates source gutters without changing source rows,
 // code selection, horizontal scrolling, or the width available to the code.
 type DiffCommentRange struct {
-	Side       string
-	Start, End int
-	Focused    bool
+	Old, New LineRange
+	Focused  bool
+}
+
+func (r DiffCommentRange) side(side string) LineRange {
+	if side == "old" {
+		return r.Old
+	}
+	return r.New
+}
+func (r DiffCommentRange) both() bool { return r.Old.valid() && r.New.valid() }
+func (r DiffCommentRange) coversLine(line RenderedDiffLine) bool {
+	return r.Old.contains(line.OldLine) || r.New.contains(line.NewLine)
 }
 
 func sideName(left bool) string {
@@ -32,12 +41,13 @@ func (a *Aside) commentRanges() []DiffCommentRange {
 	var ranges []DiffCommentRange
 	for _, thread := range a.review.Threads {
 		if anchor, ok := a.displayAnchor(thread.Anchor); ok && anchor.Path == a.active {
-			ranges = append(ranges, DiffCommentRange{anchor.Side, anchor.Start, anchor.End, thread.ID == a.activeThread && !(a.editing.Get() && a.compose == composeNew)})
+			old, new := anchor.Ranges()
+			ranges = append(ranges, DiffCommentRange{old, new, thread.ID == a.activeThread && !(a.editing.Get() && a.compose == composeNew)})
 		}
 	}
 	if a.editing.Get() && a.compose == composeNew {
-		anchor := a.pending
-		ranges = append(ranges, DiffCommentRange{anchor.Side, anchor.Start, anchor.End, true})
+		old, new := a.pending.Ranges()
+		ranges = append(ranges, DiffCommentRange{old, new, true})
 	}
 	return ranges
 }
@@ -45,7 +55,7 @@ func (d DiffView) commentRange(side string, number int) (DiffCommentRange, bool)
 	var found DiffCommentRange
 	ok := false
 	for _, anchor := range d.CommentRanges {
-		if number > 0 && anchor.Side == side && number >= anchor.Start && number <= anchor.End {
+		if number > 0 && anchor.side(side).contains(number) {
 			if !ok || anchor.Focused {
 				found, ok = anchor, true
 			}
@@ -83,8 +93,8 @@ func commentGutterStyle(theme t.ThemeData, focused bool) t.Style {
 	}
 	return t.Style{ForegroundColor: fg, BackgroundColor: bg, Bold: true}
 }
-func commentRail(anchor DiffCommentRange, number int, continuation bool) string {
-	if number == anchor.Start && !continuation {
+func commentRail(first, continuation bool) string {
+	if first && !continuation {
 		return "╭"
 	}
 	return "│"
@@ -98,9 +108,61 @@ func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int
 	if continuation {
 		label = strings.Repeat(" ", numWidth)
 	}
-	ctx.DrawStyledText(x, row, label+commentRail(anchor, number, continuation), commentGutterStyle(d.commentTheme, anchor.Focused))
+	ctx.DrawStyledText(x, row, label+commentRail(number == anchor.side(side).Start, continuation), commentGutterStyle(d.commentTheme, anchor.Focused))
 }
-func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *RenderedFile, row int, line RenderedDiffLine, continuation bool) {
+
+// bothRange finds a two-sided range covering a unified row, preferring the
+// focused one. Such a range is the change itself, so it owns the whole gutter.
+func (d DiffView) bothRange(line RenderedDiffLine) (DiffCommentRange, bool) {
+	var found DiffCommentRange
+	ok := false
+	for _, anchor := range d.CommentRanges {
+		if anchor.both() && anchor.coversLine(line) {
+			if !ok || anchor.Focused {
+				found, ok = anchor, true
+			}
+			if anchor.Focused {
+				break
+			}
+		}
+	}
+	return found, ok
+}
+
+// firstBothRows marks the unified row where each two-sided range begins, so its
+// rail opens there however the removed and added lines interleave.
+func (d DiffView) firstBothRows(lines []RenderedDiffLine) map[int]bool {
+	first := map[int]bool{}
+	for _, anchor := range d.CommentRanges {
+		if !anchor.both() {
+			continue
+		}
+		for i, line := range lines {
+			if anchor.coversLine(line) {
+				first[i] = true
+				break
+			}
+		}
+	}
+	return first
+}
+func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *RenderedFile, row int, line RenderedDiffLine, continuation, first bool) {
+	if anchor, ok := d.bothRange(line); ok {
+		// One rail beside the new numbers, whichever side each row belongs to.
+		oldNumber, newNumber := line.OldLine, line.NewLine
+		prefix := displayLinePrefix(line, d.HideChangeSigns)
+		if continuation {
+			oldNumber, newNumber, prefix = 0, 0, " "
+		}
+		text := lineNumberText(oldNumber, rendered.OldNumWidth) + " " + lineNumberText(newNumber, rendered.NewNumWidth) + " "
+		if !d.HideChangeSigns {
+			text += prefix + " "
+		}
+		cells := []rune(text)
+		cells[rendered.OldNumWidth+1+rendered.NewNumWidth] = []rune(commentRail(first, continuation))[0]
+		ctx.DrawStyledText(0, row, string(cells), commentGutterStyle(d.commentTheme, anchor.Focused))
+		return
+	}
 	// Mark either source column, but fill the entire gutter for the active range.
 	for _, side := range []string{"old", "new"} {
 		number, x, width := line.OldLine, 0, rendered.OldNumWidth
@@ -128,7 +190,7 @@ func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *Ren
 			text += prefix + " "
 		}
 		cells := []rune(text)
-		cells[railX] = []rune(commentRail(anchor, number, continuation))[0]
+		cells[railX] = []rune(commentRail(number == anchor.side(side).Start, continuation))[0]
 		ctx.DrawStyledText(0, row, string(cells), commentGutterStyle(d.commentTheme, true))
 		break
 	}
@@ -146,7 +208,7 @@ func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth
 	if continuation {
 		number, prefix = 0, " "
 	}
-	text := lineNumberText(number, numWidth) + commentRail(anchor, cell.LineNumber, continuation)
+	text := lineNumberText(number, numWidth) + commentRail(cell.LineNumber == anchor.side(side).Start, continuation)
 	if !d.HideChangeSigns {
 		text += displayLinePrefix(RenderedDiffLine{Kind: cell.Kind, Prefix: prefix}, false) + " "
 	}
@@ -156,7 +218,8 @@ func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth
 // Missing cells inside an anchored range are alignment gaps, not breaks in the
 // range. Carry only the rail across them; do not highlight nonexistent code.
 // A negative number is a hunk/header boundary and must interrupt the rail.
-func (d DiffView) commentGapRails(side string, numbers []int) map[int]DiffCommentRange {
+// Unified two-sided ranges draw their own single rail, so they can be skipped.
+func (d DiffView) commentGapRails(side string, numbers []int, skipBoth bool) map[int]DiffCommentRange {
 	marks := map[int]DiffCommentRange{}
 	prev := -1
 	for i, number := range numbers {
@@ -171,7 +234,8 @@ func (d DiffView) commentGapRails(side string, numbers []int) map[int]DiffCommen
 			var mark DiffCommentRange
 			found := false
 			for _, anchor := range d.CommentRanges {
-				if anchor.Side == side && numbers[prev] >= anchor.Start && number <= anchor.End {
+				r := anchor.side(side)
+				if (!skipBoth || !anchor.both()) && r.valid() && numbers[prev] >= r.Start && number <= r.End {
 					if !found || anchor.Focused {
 						mark, found = anchor, true
 					}
@@ -225,6 +289,9 @@ func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
 			return false
 		}
 		line := lines[len(lines)-1]
+		if anchor.Side == "both" {
+			return anchor.Covers("old", line.OldLine) || anchor.Covers("new", line.NewLine)
+		}
 		if anchor.Side == "old" {
 			return line.OldLine == anchor.End
 		}
@@ -234,9 +301,13 @@ func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
 	if len(rows) == 0 {
 		return false
 	}
-	cell := rows[len(rows)-1].Right
+	last := rows[len(rows)-1]
+	if anchor.Side == "both" {
+		return (last.Left != nil && anchor.Covers("old", last.Left.LineNumber)) || (last.Right != nil && anchor.Covers("new", last.Right.LineNumber))
+	}
+	cell := last.Right
 	if anchor.Side == "old" {
-		cell = rows[len(rows)-1].Left
+		cell = last.Left
 	}
 	return cell != nil && cell.LineNumber == anchor.End
 }
@@ -267,13 +338,13 @@ func (c commentAnchorConnector) Render(ctx *t.RenderContext) {
 		split := state.SideBySide.Get()
 		panes := sideBySidePaneLayout(ctx.Width, split, c.app.hideSigns.Get(), c.app.diffRatio.Get())
 		x, end = panes.LeftPaneX+max(1, split.LeftNumWidth), panes.DividerX
-		if c.anchor.Side == "new" {
+		if c.anchor.Side != "old" {
 			x, end = panes.RightPaneX+max(1, split.RightNumWidth), ctx.Width
 		}
 	} else {
 		rendered := state.Rendered.Get()
 		x = rendered.OldNumWidth
-		if c.anchor.Side == "new" {
+		if c.anchor.Side != "old" {
 			x += 1 + rendered.NewNumWidth
 		}
 	}
@@ -284,10 +355,7 @@ func (c commentAnchorConnector) Render(ctx *t.RenderContext) {
 	}
 	style := t.Style{ForegroundColor: commentAnchorColor(c.theme, c.focused), BackgroundColor: c.theme.Background, Bold: true}
 	ctx.DrawStyledText(x, 0, "╰"+strings.Repeat("─", target-x-1)+"▼", style)
-	label := fmt.Sprintf(" %s %d–%d", strings.ToUpper(c.label.Side), c.label.Start, c.label.End)
-	if c.label.Start == c.label.End {
-		label = fmt.Sprintf(" %s %d", strings.ToUpper(c.label.Side), c.label.Start)
-	}
+	label := " " + c.label.Label()
 	if c.label.Snapshot != c.app.review.Current {
 		label += " · earlier snapshot"
 	}

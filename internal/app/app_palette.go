@@ -92,6 +92,12 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	add("Filter files", "/", a.openFilter)
 	add("Next file", "n", func() { a.nextFile(1) })
 	add("Previous file", "p", func() { a.nextFile(-1) })
+	inDiff := func(action func()) func() {
+		return func() { a.palette.SetNextFocusIDOnClose(viewerScrollID); action() }
+	}
+	add("Next hunk", "j", inDiff(func() { a.moveCursor(1, false) }))
+	add("Previous hunk", "k", inDiff(func() { a.moveCursor(-1, false) }))
+	add("Toggle hunk / line cursor", "Enter", inDiff(a.toggleCursorMode))
 	add("Toggle all / changed files", "a", a.toggleAllFiles)
 	add("Toggle file seen", "m", a.markSeen)
 	add("Clear all seen marks", "M", a.clearSeen)

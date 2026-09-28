@@ -24,7 +24,11 @@ func TestCommentRangeDecorationsPreserveSourceAndSelection(tt *testing.T) {
 				return b
 			}
 			before := render()
-			view.CommentRanges = []DiffCommentRange{{Side: side, Start: 4, End: 4, Focused: true}}
+			focused := DiffCommentRange{New: LineRange{4, 4}, Focused: true}
+			if side == "old" {
+				focused = DiffCommentRange{Old: LineRange{4, 4}, Focused: true}
+			}
+			view.CommentRanges = []DiffCommentRange{focused}
 			after := render()
 			split := a.view.SideBySide.Peek()
 			panes := sideBySidePaneLayout(width, split, false, .5)
