@@ -80,6 +80,9 @@ func (a *Aside) resizeReviewNavigator() {
 
 func reviewEntrySummary(thread ReviewThread) string {
 	if len(thread.Messages) > 0 {
+		if line := strings.Join(strings.Fields(safeText(markdownSummary(thread.Messages[0].Body))), " "); line != "" {
+			return ansi.Truncate(line, 160, "…")
+		}
 		for _, line := range strings.Split(thread.Messages[0].Body, "\n") {
 			if line = strings.Join(strings.Fields(safeText(line)), " "); line != "" {
 				return ansi.Truncate(line, 160, "…")
