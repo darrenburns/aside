@@ -17,18 +17,20 @@ type DiffView struct {
 	commentTheme     t.ThemeData
 	Embedded         bool // The parent owns scrolling and positions this code section.
 	OnSelectionStart func()
-	ID               string
-	DisableFocus     bool
-	State            *DiffViewState
-	VerticalScroll   *t.ScrollState
-	LayoutMode       DiffLayoutMode
-	HardWrap         bool
-	HideChangeSigns  bool
-	IntralineStyle   IntralineStyleMode
-	Palette          ThemePalette
-	Width            t.Dimension
-	Height           t.Dimension
-	Style            t.Style
+	// OnExpandGap receives the hidden unchanged run whose header was clicked.
+	OnExpandGap     func(gap int)
+	ID              string
+	DisableFocus    bool
+	State           *DiffViewState
+	VerticalScroll  *t.ScrollState
+	LayoutMode      DiffLayoutMode
+	HardWrap        bool
+	HideChangeSigns bool
+	IntralineStyle  IntralineStyleMode
+	Palette         ThemePalette
+	Width           t.Dimension
+	Height          t.Dimension
+	Style           t.Style
 }
 
 const selectionAutoScrollInset = 1
@@ -70,6 +72,10 @@ func (d DiffView) OnMouseDown(event t.MouseEvent) {
 	event = d.viewportSelectionEvent(event)
 
 	if d.LayoutMode == DiffLayoutSideBySide && d.startSideDividerDrag(event) {
+		return
+	}
+	if gap, ok := d.gapHeaderAt(event); ok && d.OnExpandGap != nil {
+		d.OnExpandGap(gap)
 		return
 	}
 
@@ -117,6 +123,32 @@ func (d DiffView) OnMouseUp(event t.MouseEvent) {
 		d.State.MarkSideDividerResized()
 	}
 	d.State.StopSelectionDrag()
+}
+
+func (d DiffView) gapHeaderAt(event t.MouseEvent) (int, bool) {
+	var line RenderedDiffLine
+	if d.LayoutMode == DiffLayoutSideBySide {
+		sideBySide := d.currentSideBySide()
+		if sideBySide == nil {
+			return 0, false
+		}
+		panes := sideBySidePaneLayout(d.State.ViewportWidth(), sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
+		_, row, _, ok := d.sideBySideRowAtMouseRow(event.LocalY, panes)
+		if !ok || row.Shared == nil {
+			return 0, false
+		}
+		line = *row.Shared
+	} else {
+		_, found, _, ok := d.unifiedLineAtMouseRow(event.LocalY)
+		if !ok {
+			return 0, false
+		}
+		line = found
+	}
+	if line.Kind != RenderedLineHunkHeader || line.Gap == 0 {
+		return 0, false
+	}
+	return line.Gap - 1, true
 }
 
 func (d DiffView) startSideDividerDrag(event t.MouseEvent) bool {

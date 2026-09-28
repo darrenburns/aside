@@ -26,6 +26,11 @@ type DiffHunk struct {
 	NewStart int
 	NewCount int
 	Lines    []DiffLine
+	// Display-only: Hidden unchanged lines precede this hunk (or, when
+	// Trailing, end the file); Gap is 1 + the index of the run they belong to.
+	Hidden   int
+	Gap      int
+	Trailing bool
 }
 
 // DiffFile is a parsed diff for a single file.
@@ -38,6 +43,9 @@ type DiffFile struct {
 	IsBinary    bool
 	Additions   int
 	Deletions   int
+	// Note replaces the file's contents with an explanation, such as why two
+	// snapshots cannot be compared.
+	Note string
 }
 
 // DiffDocument is the parsed representation of a full git diff output.

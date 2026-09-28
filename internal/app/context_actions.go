@@ -1,0 +1,165 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	t "github.com/darrenburns/terma"
+)
+
+func (a *Aside) expandGap(gap int) {
+	if a.editing.Peek() {
+		return
+	}
+	key := a.viewKey(a.active)
+	if a.openGaps[key] == nil {
+		a.openGaps[key] = map[int]bool{}
+	}
+	a.openGaps[key][gap] = true
+	a.renderActive(true)
+	a.bump()
+}
+
+// toggleWholeFile switches between the whole file and only the changes (plus
+// any context a comment needs). Collapsing also closes individually opened gaps.
+func (a *Aside) toggleWholeFile() {
+	if a.editing.Peek() {
+		return
+	}
+	file := a.files[a.active]
+	if file == nil {
+		return
+	}
+	if !a.wholeFile[a.active] {
+		if _, _, err := a.displayTexts(file); err != nil || file.IsBinary || file.Note != "" {
+			reason := "binary file"
+			if err != nil {
+				reason = strings.TrimPrefix(err.Error(), "full text unavailable: ")
+				if a.review.Source == "worktree" && strings.Contains(reason, "predates") {
+					reason += " · r recaptures"
+				}
+			} else if file.Note != "" {
+				reason = file.Note
+			}
+			a.status.Set("Whole file unavailable · " + reason)
+			return
+		}
+		a.wholeFile[a.active] = true
+		a.status.Set("Showing the whole file · z shows only the changes")
+	} else {
+		delete(a.wholeFile, a.active)
+		delete(a.openGaps, a.viewKey(a.active))
+		a.status.Set("Showing the changes · z shows the whole file")
+		a.resetScroll()
+	}
+	a.renderActive(true)
+	a.bump()
+}
+
+// resetScroll is for a document that got shorter or was replaced: the old
+// offset may be past its end. Start at the top, or at the active comment.
+func (a *Aside) resetScroll() {
+	a.scroll.Offset.Set(0)
+	if a.activeThread != "" {
+		a.scrollToThread(a.activeThread)
+	}
+}
+
+// comparison diffs the earlier snapshot against the current one, once.
+func (a *Aside) comparison() (*DiffDocument, error) {
+	key := a.compareFrom + ">" + a.review.Current
+	if doc, ok := a.comparisons[key]; ok {
+		return doc, nil
+	}
+	doc, err := compareSnapshots(a.store, a.review, a.compareFrom, a.review.Current)
+	if err != nil {
+		return nil, err
+	}
+	a.comparisons[key] = doc
+	return doc, nil
+}
+
+func (a *Aside) toggleCompare() {
+	if a.editing.Peek() {
+		return
+	}
+	if a.compareFrom != "" {
+		a.compareFrom = ""
+		a.resetScroll()
+		a.rebuildFiles()
+		a.status.Set("Showing the whole review again")
+		a.bump()
+		return
+	}
+	previous := previousSnapshot(a.review)
+	if previous == "" {
+		a.status.Set("No earlier snapshot yet · press r after changes to capture one")
+		return
+	}
+	a.compareWith(previous)
+}
+
+func (a *Aside) compareWith(id string) {
+	if id == a.review.Current {
+		return
+	}
+	a.compareFrom = id
+	a.resetScroll()
+	a.rebuildFiles()
+	if a.compareFrom == "" {
+		return // rebuildFiles reported why the comparison failed
+	}
+	count := len(a.paths)
+	files := fmt.Sprintf("%d changed files", count)
+	if count == 1 {
+		files = "1 changed file"
+	}
+	a.status.Set(fmt.Sprintf("Changes since %s · %s · s returns to the review", snapshotLabel(a.review.Snapshots[id]), files))
+	if count == 0 {
+		a.status.Set(fmt.Sprintf("No changes since %s · s returns to the review", snapshotLabel(a.review.Snapshots[id])))
+	}
+	a.bump()
+}
+
+// snapshotLabel names a snapshot by its ID prefix and capture time.
+func snapshotLabel(snap ReviewSnapshot) string {
+	if when := capturedTime(snap); when != "" {
+		return "snapshot " + shortID(snap.ID) + " (" + when + ")"
+	}
+	return "snapshot " + shortID(snap.ID)
+}
+func capturedTime(snap ReviewSnapshot) string {
+	captured, err := time.Parse(time.RFC3339, snap.Captured)
+	if err != nil {
+		return ""
+	}
+	local := captured.Local()
+	if y, m, d := local.Date(); y == time.Now().Year() && m == time.Now().Month() && d == time.Now().Day() {
+		return local.Format("15:04")
+	}
+	return local.Format("Jan 2 15:04")
+}
+
+func (a *Aside) snapshotItems() []t.CommandPaletteItem {
+	var items []t.CommandPaletteItem
+	for _, id := range earlierSnapshots(a.review) {
+		snap := a.review.Snapshots[id]
+		comments := 0
+		for _, thread := range a.review.Threads {
+			if thread.Anchor.Snapshot == id {
+				comments++
+			}
+		}
+		// Everything goes in the label: Terma's palette clips labels that share
+		// a row with a hint.
+		label := "snapshot " + shortID(id)
+		if when := capturedTime(snap); when != "" {
+			label += " · " + when
+		}
+		label += " · " + commentCountLabel(comments)
+		id := id
+		items = append(items, t.CommandPaletteItem{Label: label, FilterText: id + " " + label, Action: a.paletteAction(func() { a.compareWith(id) })})
+	}
+	return items
+}

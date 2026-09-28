@@ -54,6 +54,8 @@ For example: `aside --theme garnet`. See [theme previews and verification](docs/
 | `n` / `p` or `Ctrl+J` / `Ctrl+K` | Next / previous file |
 | `J` / `K` | Scroll ten lines down / up |
 | `o` | Focus the current file’s review navigator |
+| `z` | Show the whole file / only the changes |
+| `s` | Compare with the previous snapshot / stop comparing |
 
 The sidebar shows coloured change totals and seen-file progress. Seen marks and per-file scroll positions last for the current session. A file's seen mark stops applying when its captured content changes. Scroll positions are remembered separately for unified/split and wrapped/unwrapped views. File filtering is fuzzy and highlights matching filename characters; Escape clears a retained filter.
 
@@ -78,6 +80,14 @@ Native clipboard helpers are used where available. Remote terminals fall back to
 ```
 
 Comments are attached to a captured snapshot, a repository-relative path, a side, and inclusive line numbers. Refreshing changed code marks earlier comments **OUTDATED** and retains their original code quote. Aside does not silently move comments to different lines. Binary files have no line comments. Select ranges within one uninterrupted code section; existing comment cards divide sections.
+
+## Context and snapshot comparison
+
+Each snapshot stores the full text of both sides of every changed file, so the review never depends on the working tree staying put. Unchanged lines between hunks appear as **↕ Show N lines** headers: click one to open that gap, or press `z` for the whole file. You (and agents) can comment on any line of a captured file, including unchanged context and unchanged files; a comment in a hidden run keeps two lines around it visible. With `a`, unchanged files show their text instead of “No text changes”.
+
+After an agent responds and you press `r`, press `s` to see only what changed since the previous snapshot. The earlier snapshot is the old side, so comments written against it appear beside the code they were about, and comments you add attach to the current version. **Compare with an earlier snapshot…** in Ctrl+P picks any earlier round.
+
+Text is checked against the diff when captured; a file edited mid-capture, a binary file, a symlink, or a file over 2 MiB stays diff-only and says why. PR reviews use the PR’s commits when they exist in your clone (Aside never fetches). Reviews captured by earlier versions stay diff-only until you press `r` on working changes.
 
 ## Claude Code and other agents
 
@@ -107,7 +117,7 @@ See [the agent skill](skills/aside-review/SKILL.md) for command examples and the
 
 ## Storage and configuration
 
-Reviews use the XDG data directory under `aside/reviews` (on macOS, usually `~/Library/Application Support/aside/reviews`). `ASIDE_DATA_DIR` overrides this location. The UI, CLI, and MCP process must use the same data directory. Review JSON is written atomically under an advisory lock; invalid batches and corrupt files are not overwritten. Draft privacy applies to the agent interfaces, not to another program with access to your account's files.
+Reviews use the XDG data directory under `aside/reviews` (on macOS, usually `~/Library/Application Support/aside/reviews`). `ASIDE_DATA_DIR` overrides this location. The UI, CLI, and MCP process must use the same data directory. Review JSON is written atomically under an advisory lock; invalid batches and corrupt files are not overwritten. Captured file text lives beside the reviews in `blobs/`, named by its SHA-256 and verified on every read. Draft privacy applies to the agent interfaces, not to another program with access to your account's files.
 
 Configuration lives in the XDG config directory under `aside/config.yaml`. Supported keys are `view`, `theme`, `intraline-style`, `sidebar`, `show-symbols`, and `wrap`. The corresponding flags override these values. Use `--no-config` for repeatable tests. Run `./aside --help` for options.
 

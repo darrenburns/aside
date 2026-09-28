@@ -1,0 +1,184 @@
+{
+  "feature": "File contents in snapshots",
+  "failures": 0,
+  "scenarios": [
+    {
+      "title": "Expand hidden context between hunks",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Open working changes to a file with two separate edits",
+          "expected": "Snapshot stores both sides of inventory.go; view is the captured diff with “↕ Show N lines” headers for hidden context",
+          "observed": "stored contents: inventory.go old=8a6abaa9 new=5cbac956; headers: ↕ Show 23 lines | ↕ Show 33 lines | ↕ Show 6 lines to the end of the file",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/01-collapsed.jpg"
+        },
+        {
+          "action": "Click the “↕ Show 33 lines” header",
+          "expected": "Only that gap opens: the helper functions between the two edits appear; the leading gap stays hidden",
+          "observed": "helper3 visible: true; leading gap still hidden: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/02-gap-opened.jpg"
+        },
+        {
+          "action": "Press z",
+          "expected": "Whole file: starts at line 1, no hidden-line headers, status explains how to go back",
+          "observed": "line 1 visible: true; any ↕ header: false; status: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/03-whole-file.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Comment on lines outside the diff",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "In the whole-file view, select unchanged line 21 and press c, then Ctrl+S",
+          "expected": "Draft anchored to NEW 21 with the quoted line, although it is outside every hunk",
+          "observed": "anchor new 21–21; quote \"func NewStore() *Store {\"",
+          "pass": true
+        },
+        {
+          "action": "Save a second comment on the added line 28, press z to collapse, then [ to jump to the first comment",
+          "expected": "The gap around line 21 stays partly open (lines 19–23) so its card sits beside its code",
+          "observed": "NewStore visible: true; line 17 hidden: true; card: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/04-comment-in-gap.jpg"
+        },
+        {
+          "action": "Agent publishes an explanation on total.go lines 6–8 (a file with no changes) via the CLI",
+          "expected": "Accepted with a quote taken from the snapshot’s commit",
+          "observed": "ok=true; quote: \"\\tfor _, item := range s.items {\\n\\t\\ttotal += item.Count\\n\\t}\"",
+          "pass": true
+        },
+        {
+          "action": "Agent publishes past the end of total.go, and on a file that does not exist",
+          "expected": "Both rejected with clear errors; nothing is stored",
+          "observed": "past end: aside: new line 11 is outside this diff snapshot; missing file: aside: new line 1 is outside the diff and nope.go is not in this snapshot",
+          "pass": true
+        },
+        {
+          "action": "Open total.go from the sidebar (it appears because it has a comment)",
+          "expected": "Full text of the unchanged file, with the agent’s explanation after lines 6–8",
+          "observed": "header: true; explanation card: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/05-unchanged-file-comment.jpg"
+        },
+        {
+          "action": "Press a (all files) and open README.md, which has no changes",
+          "expected": "Shows the file’s text rather than “No text changes”",
+          "observed": "text shown: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/06-all-files-unchanged.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Compare with the previous snapshot after the agent’s next round",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "The agent edits inventory.go again; press r",
+          "expected": "New snapshot captured; the status suggests s to see what changed",
+          "observed": "status mentions s: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/07-refreshed.jpg"
+        },
+        {
+          "action": "Press s",
+          "expected": "Only the second round is shown (panic instead of clamping, a new count check); SINCE badge in the header; earlier comment beside the removed line it criticised",
+          "observed": "SINCE badge: true; panic added: true; first-round lines not shown as changes: true; earlier comment visible: true; label: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/08-compare.jpg"
+        },
+        {
+          "action": "Select the removed (earlier) line and press c",
+          "expected": "Refused: comments attach to the current version",
+          "observed": "status: Comments attach to the current version; select the new side",
+          "pass": true
+        },
+        {
+          "action": "Select the new panic line in the comparison and comment",
+          "expected": "Saved against the current snapshot’s new side",
+          "observed": "snapshot is current: true; new 28: \"panic(\"negative stock for \" + item.SKU)\"",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/09-comment-in-compare.jpg"
+        },
+        {
+          "action": "Ctrl+P → “Compare with an earlier snapshot…”",
+          "expected": "Lists earlier snapshots with capture time and comment count",
+          "observed": "entry: \"snapshot 14a71749 · 02:29 · 3 comments\"",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/10-snapshot-picker.jpg"
+        },
+        {
+          "action": "Press s again",
+          "expected": "Back to the full review; the earlier comment is marked OUTDATED",
+          "observed": "badge gone: true; status: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/11-compare-off.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Split view",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Switch to split view, jump to a comment, and click the “↕ Show” header on screen",
+          "expected": "That gap opens in split view too",
+          "observed": "clicked \"inventory.go            +9 │↕ Show 23 li…\"; headers on screen 3 → 0",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/12-split-expanded.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Snapshots captured before this change",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Open a review whose snapshot has no stored contents (as written by earlier builds) and press z",
+          "expected": "Diff still shown; z explains the whole file is unavailable",
+          "observed": "status: BROWSE  Whole file unavailable · snapshot predates stored text · r recaptures     c comment  / filter  Ctrl+P ",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/13-legacy-snapshot.jpg"
+        },
+        {
+          "action": "Press r (re-capture the same working changes), then z",
+          "expected": "Re-capturing fills in the missing text for the same snapshot; the whole file now shows",
+          "observed": "line 1 visible: true; status: true; contents stored: 2",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/13a-legacy-refilled.jpg"
+        },
+        {
+          "action": "Open the changed binary file and press z",
+          "expected": "Binary message; whole file unavailable",
+          "observed": "binary message: true; status: true",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Branch review and a narrow terminal",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Review a committed branch (main → feature) at 72 columns",
+          "expected": "Contents come from the two commits; gap headers wrap within the narrow view",
+          "observed": "header present: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/14-branch-narrow.jpg"
+        },
+        {
+          "action": "Click the wrapped header",
+          "expected": "Gap opens (package clause visible)",
+          "observed": "package visible: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/contents/15-branch-expanded.jpg"
+        }
+      ]
+    }
+  ]
+}

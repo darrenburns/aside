@@ -15,13 +15,15 @@ type reviewSection struct {
 	Composer bool
 }
 
-func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review *Review, path string, mode DiffLayoutMode, pending *ReviewAnchor, activeThread string) []reviewSection {
+// place maps an anchor to the displayed document; anchors without a place go
+// after the file's code.
+func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review *Review, path string, mode DiffLayoutMode, pending *ReviewAnchor, activeThread string, place func(ReviewAnchor) (ReviewAnchor, bool)) []reviewSection {
 	count := len(unified.Lines)
 	if mode == DiffLayoutSideBySide {
 		count = len(split.Rows)
 	}
 	positionFor := func(anchor ReviewAnchor) int {
-		if anchor.Snapshot == review.Current {
+		if anchor, ok := place(anchor); ok {
 			for row := 0; row < count; row++ {
 				number := 0
 				if mode == DiffLayoutUnified {
@@ -145,7 +147,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		children = append(children, DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.selectCode(state) }, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto})
+		children = append(children, DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.selectCode(state) }, OnExpandGap: a.expandGap, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto})
 	}
 	return reviewContent{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: children}, app: a}
 }

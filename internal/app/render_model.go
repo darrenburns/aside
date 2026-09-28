@@ -83,6 +83,8 @@ type RenderedDiffLine struct {
 	Prefix       string
 	Segments     []RenderedSegment
 	ContentWidth int
+	// Gap is 1 + the index of the hidden unchanged run a hunk header expands.
+	Gap int
 }
 
 // RenderedFile is the display model for one file diff.
@@ -258,13 +260,15 @@ func buildSideBySideFromRendered(rendered *RenderedFile) *SideBySideRenderedFile
 func buildRenderLines(file *DiffFile, lexer chroma.Lexer, intralineEnabled bool) []RenderedDiffLine {
 	lines := make([]RenderedDiffLine, 0, len(file.Headers)+len(file.Hunks)*8)
 	for _, hunk := range file.Hunks {
-		lines = append(lines, newRenderedLine(
+		header := newRenderedLine(
 			RenderedLineHunkHeader,
 			0,
 			0,
 			" ",
 			[]RenderedSegment{{Text: hunk.Header, Role: TokenRoleDiffHunkHeader}},
-		))
+		)
+		header.Gap = hunk.Gap
+		lines = append(lines, header)
 		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled)
 		for _, block := range blocks {
 			if block.Shared != nil {
@@ -302,6 +306,7 @@ func buildSideBySideRows(file *DiffFile, lexer chroma.Lexer, intralineEnabled bo
 			" ",
 			[]RenderedSegment{{Text: hunk.Header, Role: TokenRoleDiffHunkHeader}},
 		)
+		header.Gap = hunk.Gap
 		rows = append(rows, SideBySideRenderedRow{Shared: &header})
 		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled)
 		for _, block := range blocks {

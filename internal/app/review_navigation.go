@@ -70,7 +70,8 @@ func (a *Aside) revealPendingComment() {
 }
 
 func (a *Aside) sourceRangeBounds(anchor ReviewAnchor) (t.Rect, bool) {
-	if anchor.Snapshot != a.review.Current || anchor.Path != a.active {
+	anchor, placed := a.displayAnchor(anchor)
+	if !placed || anchor.Path != a.active {
 		return t.Rect{}, false
 	}
 	first, last, found := 0, 0, false

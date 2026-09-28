@@ -97,7 +97,18 @@ func captureWorkingTree(repo string) (ReviewSnapshot, error) {
 		}
 	}
 	sort.Strings(paths)
-	return ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree", Files: paths}, nil
+	snapshot := ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree", Files: paths}
+	return withContents(ctx, repo, snapshot, contentSource{rev: head}, contentSource{worktree: true})
+}
+
+// withContents captures the full text behind a diff; see captureContents.
+func withContents(ctx context.Context, repo string, snapshot ReviewSnapshot, oldSide, newSide contentSource) (ReviewSnapshot, error) {
+	doc, err := snapshotDocument(snapshot)
+	if err != nil {
+		return ReviewSnapshot{}, err
+	}
+	snapshot.Contents, snapshot.blobs = captureContents(ctx, repo, doc, oldSide, newSide)
+	return snapshot, nil
 }
 func captureRange(repo, base, head string) (ReviewSnapshot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -120,7 +131,10 @@ func captureRange(repo, base, head string) (ReviewSnapshot, error) {
 	}
 	b = strings.TrimSpace(b)
 	diff, err := runGit(ctx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", b, h, "--")
-	return ReviewSnapshot{Diff: diff, Base: b, Head: h}, err
+	if err != nil {
+		return ReviewSnapshot{}, err
+	}
+	return withContents(ctx, repo, ReviewSnapshot{Diff: diff, Base: b, Head: h}, contentSource{rev: b}, contentSource{rev: h})
 }
 func openReview(store ReviewStore, dir, base, head, pr string) (*Review, error) {
 	if pr != "" && base != "" {
@@ -200,5 +214,14 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, string, error) {
 	if before.BaseRefOid != after.BaseRefOid || before.HeadRefOid != after.HeadRefOid {
 		return ReviewSnapshot{}, "", "", errors.New("PR changed while reading; retry to capture a consistent review")
 	}
-	return ReviewSnapshot{Diff: string(diff), Base: before.BaseRefOid, Head: before.HeadRefOid}, before.Title, before.URL, nil
+	snapshot := ReviewSnapshot{Diff: string(diff), Base: before.BaseRefOid, Head: before.HeadRefOid}
+	// Full text needs the PR's commits locally. Aside never fetches, so a clone
+	// without them keeps the diff-only view and says why.
+	oldSide := contentSource{missing: "the PR's commits are not in this clone; fetch the PR branch to see whole files"}
+	newSide := oldSide
+	if mergeBase, err := runGit(ctx, repo, "merge-base", before.BaseRefOid, before.HeadRefOid); err == nil {
+		oldSide, newSide = contentSource{rev: strings.TrimSpace(mergeBase)}, contentSource{rev: before.HeadRefOid}
+	}
+	snapshot, err = withContents(ctx, repo, snapshot, oldSide, newSide)
+	return snapshot, before.Title, before.URL, err
 }

@@ -70,10 +70,10 @@ func TestCaptureUnbornAndDeleted(t *testing.T) {
 	snap, err = captureWorkingTree(repo)
 	require.NoError(t, err)
 	snap.ID = "test"
-	anchor, err := anchorFor(snap, "main.go", "old", 4, 4)
+	anchor, err := anchorFor(snap, "main.go", "old", 4, 4, nil)
 	require.NoError(t, err)
 	require.Contains(t, anchor.Quote, "Hello")
-	_, err = anchorFor(snap, "main.go", "new", 4, 4)
+	_, err = anchorFor(snap, "main.go", "new", 4, 4, nil)
 	require.Error(t, err)
 }
 func TestCaptureRangeIsPinnedWithoutCheckout(t *testing.T) {
@@ -151,8 +151,40 @@ fi
 			require.Equal(t, reviewFixture, snap.Diff)
 			require.Equal(t, "Fixture PR", title)
 			require.Equal(t, "https://example.test/pr/1", source)
+			require.Contains(t, snap.Contents[0].Missing, "not in this clone", "Aside never fetches; the diff-only view explains why")
 		})
 	}
+}
+
+func TestCapturePRUsesLocalCommitsForFullText(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	repo := fixtureRepo(t)
+	base := testGit(t, repo, "rev-parse", "HEAD")
+	testGit(t, repo, "commit", "-qam", "pr change")
+	head := testGit(t, repo, "rev-parse", "HEAD")
+	diff := testGit(t, repo, "diff", base, head) + "\n"
+	dir := t.TempDir()
+	script := `#!/bin/sh
+if [ "$2" = view ]; then
+  printf '{"baseRefOid":"%s","headRefOid":"%s","title":"Local PR","url":"https://example.test/pr/2"}\n' "$ASIDE_BASE" "$ASIDE_HEAD"
+else
+  cat "$ASIDE_GH_DIFF"
+fi
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "diff"), []byte(diff), 0600))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ASIDE_BASE", base)
+	t.Setenv("ASIDE_HEAD", head)
+	t.Setenv("ASIDE_GH_DIFF", filepath.Join(dir, "diff"))
+	snap, _, _, err := capturePR(repo, "2")
+	require.NoError(t, err)
+	require.Len(t, snap.Contents, 1)
+	require.Empty(t, snap.Contents[0].Missing)
+	require.NotEmpty(t, snap.Contents[0].Old)
+	require.NotEmpty(t, snap.Contents[0].New)
 }
 func TestCaptureRenameAndSymlink(t *testing.T) {
 	repo := fixtureRepo(t)
