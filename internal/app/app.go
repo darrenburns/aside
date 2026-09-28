@@ -94,12 +94,19 @@ type Aside struct {
 	pending            ReviewAnchor
 	compose            composeMode
 	discarding         string
-	intra              IntralineStyleMode
-	copyFeedback       func(string) error
-	sections           []reviewSection
-	threadBounds       map[string]t.Rect
-	codeBounds         map[*DiffViewState]t.Rect
-	pendingScroll      string
+
+	// Full-file context and snapshot comparison (see context_view.go).
+	texts         map[string]textResult
+	wholeFile     map[string]bool
+	openGaps      map[string]map[int]bool
+	compareFrom   string
+	comparisons   map[string]*DiffDocument
+	intra         IntralineStyleMode
+	copyFeedback  func(string) error
+	sections      []reviewSection
+	threadBounds  map[string]t.Rect
+	codeBounds    map[*DiffViewState]t.Rect
+	pendingScroll string
 
 	reviewList          *t.ListState[ReviewThread]
 	reviewListScroll    *t.ScrollState
@@ -124,6 +131,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.sidebarVisible = t.NewSignal(!initial.HideSidebar)
 	a.dividerActive, a.dividerHovered = t.NewSignal(false), t.NewSignal(false)
 	a.positions, a.seen = map[browsePositionKey]browsePosition{}, map[string]string{}
+	a.texts, a.wholeFile, a.openGaps, a.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	a.palette = t.NewCommandPaletteState("Commands", nil)
 	a.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
 	a.scroll.OnScrollRight = a.scrollHorizontal
@@ -155,6 +163,15 @@ func (a *Aside) rebuildFiles() {
 	if err != nil {
 		a.status.Set(err.Error())
 		return
+	}
+	if a.compareFrom != "" {
+		compared, err := a.comparison()
+		if err != nil {
+			a.compareFrom = ""
+			a.status.Set(err.Error())
+		} else {
+			doc = compared
+		}
 	}
 	a.files = map[string]*DiffFile{}
 	for _, file := range doc.Files {
@@ -206,14 +223,13 @@ func (a *Aside) renderActive(preserve bool) {
 		a.setSections(u, buildSideBySideFromRendered(u))
 		return
 	}
-	unified := buildRenderedFileWithIntraline(file, true)
-	split := buildSideBySideRenderedFile(file)
-	if len(file.Hunks) == 0 {
-		message := "No text changes in this snapshot."
-		if file.IsBinary {
-			message = "Binary file changed. Line comments are unavailable."
-		}
-		unified = buildMetaRenderedFile(file.DisplayPath, []string{message})
+	var unified *RenderedFile
+	var split *SideBySideRenderedFile
+	if view, message := a.viewFile(file); view != nil {
+		unified = buildRenderedFileWithIntraline(view, true)
+		split = buildSideBySideRenderedFile(view)
+	} else {
+		unified = buildMetaRenderedFile(file.DisplayPath, message)
 		split = buildSideBySideFromRendered(unified)
 	}
 	a.setSections(unified, split)
@@ -276,6 +292,8 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "o", Name: "Review navigator", Hidden: true, Action: a.focusReviewNavigator},
 		{Key: "e", Name: "Reply or edit draft", Hidden: true, Action: a.replyOrEdit},
 		{Key: "x", Name: "Resolve or discard draft", Hidden: true, Action: a.resolveOrDiscard},
+		{Key: "z", Name: "Whole file", Hidden: true, Action: a.toggleWholeFile},
+		{Key: "s", Name: "Compare with previous snapshot", Hidden: true, Action: a.toggleCompare},
 	}...)
 }
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
@@ -339,7 +357,13 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 			}
 		}
 	}
-	return anchorFor(a.review.Snapshots[a.review.Current], a.active, side, nums[0], nums[len(nums)-1])
+	if a.compareFrom != "" && side == "old" {
+		return ReviewAnchor{}, fmt.Errorf("Comments attach to the current version; select the new side")
+	}
+	return anchorFor(a.review.Snapshots[a.review.Current], a.active, side, nums[0], nums[len(nums)-1], func() ([]string, error) {
+		text := a.sideText(a.review.Current, a.active, side)
+		return text.lines, text.err
+	})
 }
 func (a *Aside) beginComment() {
 	anchor, err := a.selectionAnchor()
@@ -449,7 +473,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 	if a.editing.Peek() && a.compose == composeNew {
 		pending = &a.pending
 	}
-	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread)
+	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread, a.displayAnchor)
 	a.threadBounds = nil
 	a.syncReviewNavigator()
 	for _, section := range a.sections {
@@ -591,6 +615,7 @@ func (a *Aside) refresh() {
 		a.status.Set("Review reloaded (pinned snapshot)")
 		return
 	}
+	previous := a.review.Current
 	r, err := openReview(a.store, a.review.Repo, "", "", "")
 	if err != nil {
 		a.status.Set(err.Error())
@@ -598,6 +623,9 @@ func (a *Aside) refresh() {
 	}
 	a.apply(r)
 	a.status.Set("Refreshed · comments on earlier snapshots are marked outdated")
+	if r.Current != previous && a.compareFrom == "" {
+		a.status.Set("Refreshed · s shows what changed since the previous snapshot")
+	}
 }
 
 // Store polling reads in the background; every UI mutation runs on Terma's

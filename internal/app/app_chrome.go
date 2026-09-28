@@ -46,6 +46,7 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: t.NewGradient(theme.Surface, theme.Background, theme.SecondaryBg).WithAngle(90)}, Spacing: 1, Children: []t.Widget{
 		t.Label("ASIDE", t.LabelPrimary, theme),
 		t.Text{Content: singleLine(a.review.Title), Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
+		a.compareBadge(theme),
 		t.Text{Content: commentCountLabel(len(a.review.Threads)), Style: t.Style{ForegroundColor: theme.Secondary}},
 		t.Text{Content: mode, Style: t.Style{ForegroundColor: theme.Accent}},
 		shortcutButton{Button: t.Button{ID: "aside-theme", Label: themeDisplayName(t.CurrentThemeName()), DisableFocus: true, OnPress: a.openThemes, Click: func(t.MouseEvent) { a.openThemes() }, Style: t.Style{ForegroundColor: theme.SecondaryText}}, Shortcut: "t", Key: "t"},
@@ -116,6 +117,9 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	if a.allFiles.Get() {
 		mode = "Files"
 	}
+	if a.compareFrom != "" {
+		mode = "Since " + shortID(a.compareFrom)
+	}
 	top := []t.Widget{t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
 		t.Text{Content: fmt.Sprintf("%s · %d", mode, len(a.paths)), Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}}, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: changeStatSpans(add, del, theme)},
 	}}}
@@ -153,6 +157,14 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 		viewerPathText{Text: t.Text{Content: singleLine(a.active), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: singleLine(a.active), EllipsisColor: theme.TextMuted},
 		t.Spacer{Width: t.Cells(1)}, t.Text{Spans: meta},
 	}}
+}
+
+// compareBadge keeps a comparison visible in the header while it is active.
+func (a *Aside) compareBadge(theme t.ThemeData) t.Widget {
+	if a.compareFrom == "" {
+		return t.Spacer{Width: t.Cells(0)}
+	}
+	return t.Text{Content: " SINCE " + shortID(a.compareFrom) + " ", Style: t.Style{Bold: true, ForegroundColor: theme.Background, BackgroundColor: theme.Warning}}
 }
 
 func commentCountLabel(count int) string {

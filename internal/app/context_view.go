@@ -1,0 +1,253 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Context around hunks comes from each snapshot's captured text. Hidden runs of
+// unchanged lines become clickable “↕ Show N lines” headers; z shows the whole
+// file. Comments anchored in a hidden run keep a few lines visible around them.
+const anchorContextLines = 2
+
+type textResult struct {
+	lines  []string
+	exists bool
+	err    error
+}
+
+// sideText reads (and caches) one side of a file in a snapshot. Snapshots are
+// immutable, so a cached result never goes stale.
+func (a *Aside) sideText(snapshotID, path, side string) textResult {
+	key := snapshotID + "\x00" + path + "\x00" + side
+	if cached, ok := a.texts[key]; ok {
+		return cached
+	}
+	lines, exists, inDiff, err := a.store.snapshotText(a.review, snapshotID, path, side)
+	if err == nil && !exists && !inDiff {
+		err = fmt.Errorf("%s is not in this snapshot", path)
+	}
+	result := textResult{lines, exists, err}
+	// Failures are not cached: refreshing can fill in text for a snapshot
+	// captured by an older build.
+	if err == nil {
+		a.texts[key] = result
+	}
+	return result
+}
+
+// displayTexts returns the text shown on each side of the active document.
+// When comparing, the old side is the earlier snapshot's version of the file.
+func (a *Aside) displayTexts(file *DiffFile) (oldLines, newLines []string, err error) {
+	current := a.review.Current
+	if a.compareFrom != "" {
+		newText := a.sideText(current, file.DisplayPath, "new")
+		if newText.err != nil && file.NewPath != "" {
+			return nil, nil, newText.err
+		}
+		if file.OldPath == "" {
+			return []string{}, newText.lines, nil
+		}
+		oldText := a.sideText(a.compareFrom, file.DisplayPath, "new")
+		return oldText.lines, newText.lines, oldText.err
+	}
+	newText := a.sideText(current, file.DisplayPath, "new")
+	if newText.err != nil {
+		return nil, nil, newText.err
+	}
+	if len(file.Hunks) == 0 && file.OldPath == file.NewPath {
+		return newText.lines, newText.lines, nil
+	}
+	oldText := a.sideText(current, file.DisplayPath, "old")
+	return oldText.lines, newText.lines, oldText.err
+}
+
+// displayAnchor places an anchor in the document on screen. Normally only the
+// current snapshot's anchors have a position. When comparing, the earlier
+// snapshot's new-side text is the old side, so its comments sit beside the code
+// they were written about.
+func (a *Aside) displayAnchor(anchor ReviewAnchor) (ReviewAnchor, bool) {
+	if a.compareFrom == "" {
+		return anchor, anchor.Snapshot == a.review.Current
+	}
+	if anchor.Side != "new" {
+		return anchor, false
+	}
+	switch anchor.Snapshot {
+	case a.review.Current:
+		return anchor, true
+	case a.compareFrom:
+		anchor.Side = "old"
+		return anchor, true
+	}
+	return anchor, false
+}
+
+func (a *Aside) viewKey(path string) string {
+	return a.compareFrom + ">" + a.review.Current + "|" + path
+}
+
+// viewFile turns a captured (or compared) file into the document to render,
+// or returns a message when there is nothing to draw.
+func (a *Aside) viewFile(file *DiffFile) (*DiffFile, []string) {
+	if file.Note != "" {
+		return nil, []string{file.Note}
+	}
+	if file.IsBinary {
+		return nil, []string{"Binary file changed. Line comments are unavailable."}
+	}
+	oldLines, newLines, err := a.displayTexts(file)
+	if len(file.Hunks) == 0 {
+		if err != nil {
+			return nil, []string{"No text changes in this snapshot.", err.Error()}
+		}
+		return unchangedView(file, newLines, a.compareFrom != ""), nil
+	}
+	if err != nil {
+		return file, nil
+	}
+	segments, ok := alignSegments(file, oldLines, newLines, file.OldPath != "", file.NewPath != "")
+	if !ok {
+		return file, nil
+	}
+	keep := a.keptLines(file.DisplayPath)
+	opened := a.openGaps[a.viewKey(file.DisplayPath)]
+	return expandedView(file, segments, a.wholeFile[file.DisplayPath], func(gap int) bool { return opened[gap] }, keep), nil
+}
+
+// keptLines are unchanged lines that must stay visible because a comment (or
+// the comment being written) is attached to them.
+func (a *Aside) keptLines(path string) func(DiffLine) bool {
+	var ranges []ReviewAnchor
+	for _, thread := range a.review.Threads {
+		if anchor, ok := a.displayAnchor(thread.Anchor); ok && anchor.Path == path {
+			ranges = append(ranges, anchor)
+		}
+	}
+	if a.editing.Peek() && a.compose == composeNew && a.pending.Path == path {
+		ranges = append(ranges, a.pending)
+	}
+	return func(line DiffLine) bool {
+		for _, anchor := range ranges {
+			number := line.NewLine
+			if anchor.Side == "old" {
+				number = line.OldLine
+			}
+			if number >= anchor.Start-anchorContextLines && number <= anchor.End+anchorContextLines {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func unchangedView(file *DiffFile, lines []string, comparing bool) *DiffFile {
+	header := fmt.Sprintf("No changes in this snapshot · %s", lineCount(len(lines)))
+	if comparing {
+		header = fmt.Sprintf("No changes since the earlier snapshot · %s", lineCount(len(lines)))
+	}
+	hunk := DiffHunk{Header: header, OldStart: 1, OldCount: len(lines), NewStart: 1, NewCount: len(lines)}
+	for i, line := range lines {
+		hunk.Lines = append(hunk.Lines, DiffLine{Kind: DiffLineContext, Content: line, OldLine: i + 1, NewLine: i + 1})
+	}
+	view := *file
+	view.Hunks = []DiffHunk{hunk}
+	return &view
+}
+func lineCount(n int) string {
+	switch n {
+	case 0:
+		return "empty file"
+	case 1:
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
+}
+
+// expandedView regroups aligned lines into display hunks. Every line of the
+// diff's own hunks is visible; an unchanged line outside them is visible when
+// its gap is open, the whole file is shown, or a comment is attached near it.
+// With nothing expanded, the view is exactly the captured diff.
+func expandedView(file *DiffFile, segments []alignedSegment, whole bool, open func(int) bool, keep func(DiffLine) bool) *DiffFile {
+	view := *file
+	view.Hunks = nil
+	var current *DiffHunk
+	origHeader, origLen := "", 0
+	hidden, hiddenGap, lastOld, lastNew := 0, 0, 0, 0
+	flush := func() {
+		if current == nil {
+			return
+		}
+		if origHeader == "" || len(current.Lines) != origLen {
+			current.Header = fmt.Sprintf("@@ -%d,%d +%d,%d @@%s", current.OldStart, current.OldCount, current.NewStart, current.NewCount, hunkSection(origHeader))
+		} else {
+			current.Header = origHeader
+		}
+		view.Hunks = append(view.Hunks, *current)
+		current = nil
+	}
+	add := func(line DiffLine) {
+		if current == nil {
+			current = &DiffHunk{OldStart: max(line.OldLine, lastOld), NewStart: max(line.NewLine, lastNew)}
+			if hidden > 0 {
+				current.Gap, current.Hidden = hiddenGap+1, hidden
+			}
+			hidden, origHeader, origLen = 0, "", 0
+		}
+		current.Lines = append(current.Lines, line)
+		if line.OldLine > 0 {
+			current.OldCount++
+			lastOld = line.OldLine
+		}
+		if line.NewLine > 0 {
+			current.NewCount++
+			lastNew = line.NewLine
+		}
+	}
+	for _, segment := range segments {
+		if segment.Gap < 0 {
+			for i, line := range segment.Lines {
+				starts := current == nil && i == 0
+				add(line)
+				if starts {
+					origHeader, origLen = segment.Header, len(segment.Lines)
+				}
+			}
+			continue
+		}
+		for _, line := range segment.Lines {
+			if whole || open(segment.Gap) || keep(line) {
+				add(line)
+				continue
+			}
+			flush()
+			hidden++
+			hiddenGap = segment.Gap
+			lastOld, lastNew = line.OldLine, line.NewLine
+		}
+	}
+	flush()
+	if hidden > 0 {
+		view.Hunks = append(view.Hunks, DiffHunk{Gap: hiddenGap + 1, Hidden: hidden, Trailing: true})
+	}
+	for i, hunk := range view.Hunks {
+		if hunk.Hidden == 0 {
+			continue
+		}
+		show := fmt.Sprintf("↕ Show %s", lineCount(hunk.Hidden))
+		if hunk.Trailing {
+			view.Hunks[i].Header = show + " to the end of the file"
+		} else {
+			view.Hunks[i].Header = show + " · " + hunk.Header
+		}
+	}
+	return &view
+}
+
+// hunkSection is the enclosing-function text Git appends after a hunk range.
+func hunkSection(header string) string {
+	if i := strings.Index(header, " @@"); strings.HasPrefix(header, "@@ ") && i >= 0 {
+		return header[i+3:]
+	}
+	return ""
+}

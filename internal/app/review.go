@@ -21,11 +21,15 @@ import (
 // Snapshots and anchors are immutable. Line coordinates always name a side of
 // an exact snapshot, never a rendered row or the current working file.
 type ReviewSnapshot struct {
-	ID    string   `json:"id"`
-	Diff  string   `json:"diff"`
-	Base  string   `json:"base"`
-	Head  string   `json:"head"`
-	Files []string `json:"files,omitempty"`
+	ID       string         `json:"id"`
+	Diff     string         `json:"diff"`
+	Base     string         `json:"base"`
+	Head     string         `json:"head"`
+	Files    []string       `json:"files,omitempty"`
+	Captured string         `json:"captured,omitempty"`
+	Contents []SnapshotFile `json:"contents,omitempty"`
+	// blobs holds captured text until Open writes it to the store.
+	blobs map[string][]byte
 }
 type ReviewAnchor struct {
 	ID       string `json:"id"`
@@ -62,6 +66,8 @@ type Review struct {
 	Snapshots map[string]ReviewSnapshot `json:"snapshots"`
 	Threads   []ReviewThread            `json:"threads"`
 	Revision  int                       `json:"revision"`
+	// History lists snapshot IDs in the order they became current.
+	History []string `json:"history,omitempty"`
 }
 type ReviewStore struct{ Dir string }
 
@@ -103,6 +109,13 @@ func (s ReviewStore) Read(id string) (*Review, error) {
 	for key, snap := range r.Snapshots {
 		if !reviewIDPattern.MatchString(key) || snap.ID != key {
 			return nil, errors.New("invalid snapshot data")
+		}
+		for _, file := range snap.Contents {
+			for _, id := range []string{file.Old, file.New} {
+				if id != "" && !blobIDPattern.MatchString(id) {
+					return nil, errors.New("invalid snapshot contents")
+				}
+			}
 		}
 	}
 	seen := map[string]bool{}
@@ -180,8 +193,31 @@ func (s ReviewStore) Open(repo, title, source string, snapshot ReviewSnapshot) (
 	}
 	id := digest(repo + "\x00" + source)
 	snapshot.ID = digest(snapshot.Base + "\x00" + snapshot.Head + "\x00" + snapshot.Diff)
+	// Text is written before any review refers to it.
+	for _, data := range snapshot.blobs {
+		if _, err := s.putBlob(data); err != nil {
+			return nil, err
+		}
+	}
+	snapshot.blobs = nil
+	if snapshot.Captured == "" {
+		snapshot.Captured = time.Now().UTC().Format(time.RFC3339)
+	}
 	return s.Update(id, &Review{Version: 1, ID: id, Repo: repo, Title: title, Source: source, Snapshots: map[string]ReviewSnapshot{}, Threads: []ReviewThread{}}, func(r *Review) error {
 		r.Title = title
+		if existing, ok := r.Snapshots[snapshot.ID]; ok {
+			// Same diff: keep the first capture time, fill in newly available text.
+			snapshot.Captured = existing.Captured
+			if len(existing.Contents) > 0 && len(snapshot.Contents) == 0 {
+				snapshot.Contents = existing.Contents
+			}
+		}
+		if r.Current != snapshot.ID {
+			if len(r.History) == 0 && r.Current != "" {
+				r.History = append(r.History, r.Current)
+			}
+			r.History = append(r.History, snapshot.ID)
+		}
 		r.Current = snapshot.ID
 		r.Snapshots[snapshot.ID] = snapshot
 		return nil
@@ -214,7 +250,10 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 func snapshotDocument(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	return parseUnifiedDiff(snapshot.Diff)
 }
-func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int) (ReviewAnchor, error) {
+
+// anchorFor quotes source lines from the diff, or from the file's full text
+// (fullText) for lines outside it, such as expanded context or unchanged files.
+func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int, fullText func() ([]string, error)) (ReviewAnchor, error) {
 	if (side != "old" && side != "new") || start < 1 || end < start || end-start > 500 {
 		return ReviewAnchor{}, errors.New("invalid side or line range (maximum 501 lines)")
 	}
@@ -243,8 +282,21 @@ func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int) (Revi
 		}
 	}
 	var quote []string
+	var all []string
 	for n := start; n <= end; n++ {
 		value, ok := lines[n]
+		if !ok && fullText != nil {
+			if all == nil {
+				text, err := fullText()
+				if err != nil {
+					return ReviewAnchor{}, fmt.Errorf("%s line %d is outside the diff and %w", side, n, err)
+				}
+				all = text
+			}
+			if n <= len(all) {
+				value, ok = all[n-1], true
+			}
+		}
 		if !ok {
 			return ReviewAnchor{}, fmt.Errorf("%s line %d is outside this diff snapshot", side, n)
 		}
@@ -295,7 +347,9 @@ func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, s
 			if !ok {
 				return errors.New("unknown snapshot; read the review before commenting")
 			}
-			anchor, err := anchorFor(snap, input.Path, input.Side, input.Start, input.End)
+			anchor, err := anchorFor(snap, input.Path, input.Side, input.Start, input.End, func() ([]string, error) {
+				return s.FileLines(r, snap.ID, input.Path, input.Side)
+			})
 			if err != nil {
 				return err
 			}
@@ -362,6 +416,7 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 		return nil
 	})
 }
+
 // Drafts are private to the Aside user until submission, so they can be
 // rewritten or removed. Submitted messages are immutable: an agent may have read them.
 func (s ReviewStore) EditDraft(id, threadID, body string) (*Review, error) {

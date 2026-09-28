@@ -45,6 +45,7 @@ func newMCPServer(store ReviewStore, repo string) *mcp.Server {
 	}
 	return server
 }
+
 // mcpWait bounds a blocking tool call; a timeout is a normal result so the
 // agent can decide whether to keep waiting.
 func mcpWait(ctx context.Context, store ReviewStore, repo string, input ReviewRequest) (FeedbackResult, error) {

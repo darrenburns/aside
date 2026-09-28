@@ -71,6 +71,23 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		add("Discard draft", "x", a.discardDraft)
 	}
 	add("Refresh review", "r", a.refresh)
+	items = append(items, t.CommandPaletteItem{Divider: "Context and snapshots"})
+	if a.wholeFile[a.active] {
+		add("Show only the changes", "z", a.toggleWholeFile)
+	} else {
+		add("Show the whole file", "z", a.toggleWholeFile)
+	}
+	if a.compareFrom != "" {
+		add("Stop comparing snapshots", "s", a.toggleCompare)
+	} else if len(a.review.Snapshots) > 1 {
+		add("Compare with last snapshot", "s", a.toggleCompare)
+	}
+	if snapshots := a.snapshotItems(); len(snapshots) > 0 {
+		items = append(items, t.CommandPaletteItem{Label: "Compare with an earlier snapshot…", Action: func() {
+			a.palette.PushLevel("Snapshots", a.snapshotItems())
+			a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
+		}})
+	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
 	add("Filter files", "/", a.openFilter)
 	add("Next file", "n", func() { a.nextFile(1) })

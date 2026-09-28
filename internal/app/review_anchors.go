@@ -31,8 +31,7 @@ func commentAnchorColor(theme t.ThemeData, focused bool) t.Color {
 func (a *Aside) commentRanges() []DiffCommentRange {
 	var ranges []DiffCommentRange
 	for _, thread := range a.review.Threads {
-		anchor := thread.Anchor
-		if anchor.Path == a.active && anchor.Snapshot == a.review.Current {
+		if anchor, ok := a.displayAnchor(thread.Anchor); ok && anchor.Path == a.active {
 			ranges = append(ranges, DiffCommentRange{anchor.Side, anchor.Start, anchor.End, thread.ID == a.activeThread && !(a.editing.Get() && a.compose == composeNew)})
 		}
 	}
@@ -216,7 +215,8 @@ func (a *Aside) focusComment(id string) {
 }
 
 func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
-	if section.Code == nil || anchor.Snapshot != a.review.Current || anchor.Path != a.active {
+	anchor, placed := a.displayAnchor(anchor)
+	if section.Code == nil || !placed || anchor.Path != a.active {
 		return false
 	}
 	if a.mode.Peek() == DiffLayoutUnified {
@@ -247,7 +247,8 @@ func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
 // never appear connected to unrelated code or the preceding conversation.
 type commentAnchorConnector struct {
 	app     *Aside
-	anchor  ReviewAnchor
+	anchor  ReviewAnchor // where the code is displayed
+	label   ReviewAnchor // the comment's own coordinates
 	focused bool
 	theme   t.ThemeData
 }
@@ -283,16 +284,19 @@ func (c commentAnchorConnector) Render(ctx *t.RenderContext) {
 	}
 	style := t.Style{ForegroundColor: commentAnchorColor(c.theme, c.focused), BackgroundColor: c.theme.Background, Bold: true}
 	ctx.DrawStyledText(x, 0, "╰"+strings.Repeat("─", target-x-1)+"▼", style)
-	label := fmt.Sprintf(" %s %d–%d", strings.ToUpper(c.anchor.Side), c.anchor.Start, c.anchor.End)
-	if c.anchor.Start == c.anchor.End {
-		label = fmt.Sprintf(" %s %d", strings.ToUpper(c.anchor.Side), c.anchor.Start)
+	label := fmt.Sprintf(" %s %d–%d", strings.ToUpper(c.label.Side), c.label.Start, c.label.End)
+	if c.label.Start == c.label.End {
+		label = fmt.Sprintf(" %s %d", strings.ToUpper(c.label.Side), c.label.Start)
+	}
+	if c.label.Snapshot != c.app.review.Current {
+		label += " · earlier snapshot"
 	}
 	ctx.DrawStyledText(target+1, 0, ansi.Truncate(label, max(0, end-target-1), ""), style)
 }
 func (a *Aside) anchorFrame(theme t.ThemeData, card t.Widget, anchor ReviewAnchor, focused, connected bool) t.Widget {
 	var lead t.Widget = t.Spacer{Height: t.Cells(1)}
-	if connected && anchor.Snapshot == a.review.Current && anchor.Path == a.active {
-		lead = commentAnchorConnector{app: a, anchor: anchor, focused: focused}
+	if placed, ok := a.displayAnchor(anchor); connected && ok && anchor.Path == a.active {
+		lead = commentAnchorConnector{app: a, anchor: placed, label: anchor, focused: focused}
 	}
 	return hatchedFrame(theme, card, lead)
 }

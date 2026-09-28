@@ -145,12 +145,12 @@ func TestReviewCorruptionAndTraversal(t *testing.T) {
 func TestAnchorOldSideAndMissingLines(t *testing.T) {
 	_, r := newTestReview(t)
 	snap := r.Snapshots[r.Current]
-	a, err := anchorFor(snap, "main.go", "old", 4, 4)
+	a, err := anchorFor(snap, "main.go", "old", 4, 4, nil)
 	require.NoError(t, err)
 	require.Equal(t, `    return "Hello"`, a.Quote)
-	_, err = anchorFor(snap, "main.go", "new", 0, 1)
+	_, err = anchorFor(snap, "main.go", "new", 0, 1, nil)
 	require.Error(t, err)
-	_, err = anchorFor(snap, "main.go", "new", 1, 100)
+	_, err = anchorFor(snap, "main.go", "new", 1, 100, nil)
 	require.Error(t, err)
 }
 func TestMCPReviewExchange(t *testing.T) {
