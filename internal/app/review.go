@@ -356,6 +356,45 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 		return nil
 	})
 }
+// Drafts are private to the Aside user until submission, so they can be
+// rewritten or removed. Submitted messages are immutable: an agent may have read them.
+func (s ReviewStore) EditDraft(id, threadID, body string) (*Review, error) {
+	if err := validMessage("you", body); err != nil {
+		return nil, err
+	}
+	return s.Update(id, nil, func(r *Review) error {
+		i, err := draftIndex(r, threadID)
+		if err != nil {
+			return err
+		}
+		messages := r.Threads[i].Messages
+		messages[len(messages)-1].Body = strings.TrimSpace(body)
+		r.Threads[i].Revision = r.Revision + 1
+		return nil
+	})
+}
+func (s ReviewStore) DiscardDraft(id, threadID string) (*Review, error) {
+	return s.Update(id, nil, func(r *Review) error {
+		i, err := draftIndex(r, threadID)
+		if err != nil {
+			return err
+		}
+		r.Threads = append(r.Threads[:i], r.Threads[i+1:]...)
+		return nil
+	})
+}
+func draftIndex(r *Review, threadID string) (int, error) {
+	for i, thread := range r.Threads {
+		if thread.ID != threadID {
+			continue
+		}
+		if thread.Submitted {
+			return 0, errors.New("this comment was already submitted; reply to it instead")
+		}
+		return i, nil
+	}
+	return 0, errors.New("draft not found; it may have been discarded elsewhere")
+}
 func feedbackMarkdown(r *Review, after int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Aside feedback: %s\n\nReview: %s\nRepository: %s\nCurrent snapshot: %s\nRevision: %d\n", r.Title, r.ID, r.Repo, r.Current, r.Revision)

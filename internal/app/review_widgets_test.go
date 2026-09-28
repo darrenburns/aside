@@ -35,7 +35,7 @@ func TestReviewCardMouseActions(tt *testing.T) {
 	renderer.Render(a)
 	click("reply-" + r.Threads[0].ID)
 	require.True(tt, a.editing.Peek())
-	require.True(tt, a.replying)
+	require.Equal(tt, composeReply, a.compose)
 }
 
 func TestInlineComposerStaysWithItsContext(tt *testing.T) {

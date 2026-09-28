@@ -42,6 +42,16 @@ func normalizeAsideInitialState(s AsideInitialState) AsideInitialState {
 	return s
 }
 
+// The inline editor either starts a comment beneath the selected code, or
+// works inside the active thread's card.
+type composeMode int
+
+const (
+	composeNew composeMode = iota
+	composeReply
+	composeEdit
+)
+
 const (
 	filesTreeID    = "aside-files"
 	viewerID       = "aside-diff"
@@ -82,7 +92,8 @@ type Aside struct {
 	active             string
 	activeThread       string
 	pending            ReviewAnchor
-	replying           bool
+	compose            composeMode
+	discarding         string
 	intra              IntralineStyleMode
 	copyFeedback       func(string) error
 	sections           []reviewSection
@@ -132,6 +143,9 @@ func safeText(s string) string {
 }
 func (a *Aside) apply(r *Review) {
 	a.review = r
+	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
+		a.discarding = ""
+	}
 	a.rebuildFiles()
 	a.version.Update(func(v int) int { return v + 1 })
 }
@@ -260,8 +274,8 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "]", Name: "Next comment", Hidden: true, Action: func() { a.nextThread(1) }},
 		{Key: "[", Name: "Previous comment", Hidden: true, Action: func() { a.nextThread(-1) }},
 		{Key: "o", Name: "Review navigator", Hidden: true, Action: a.focusReviewNavigator},
-		{Key: "e", Name: "Reply", Hidden: true, Action: a.beginReply},
-		{Key: "x", Name: "Resolve/reopen", Hidden: true, Action: a.toggleResolved},
+		{Key: "e", Name: "Reply or edit draft", Hidden: true, Action: a.replyOrEdit},
+		{Key: "x", Name: "Resolve or discard draft", Hidden: true, Action: a.resolveOrDiscard},
 	}...)
 }
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
@@ -334,7 +348,9 @@ func (a *Aside) beginComment() {
 		return
 	}
 	a.pending = anchor
-	a.replying = false
+	a.compose = composeNew
+	a.discarding = ""
+	a.status.Set("")
 	a.editor.SetText("")
 	a.editing.Set(true)
 	a.renderActive(true)
@@ -343,6 +359,10 @@ func (a *Aside) beginComment() {
 	t.RequestFocus(editorID)
 }
 func (a *Aside) cancelComment() {
+	a.status.Set("")
+	if a.compose == composeEdit {
+		a.status.Set("Edit cancelled · draft unchanged")
+	}
 	a.editing.Set(false)
 	a.pendingScroll = ""
 	a.renderActive(true)
@@ -352,9 +372,16 @@ func (a *Aside) cancelComment() {
 func (a *Aside) saveComment() {
 	var r *Review
 	var err error
-	if a.replying {
+	switch a.compose {
+	case composeReply:
 		r, err = a.store.Reply(a.review.ID, a.activeThread, "you", a.editor.GetText())
-	} else {
+	case composeEdit:
+		if strings.TrimSpace(a.editor.GetText()) == "" {
+			a.status.Set("Comment is empty · Esc keeps the draft, x discards it")
+			return
+		}
+		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
+	default:
 		p := a.pending
 		r, err = a.store.Publish(a.review.ID, "you", []AnnotationInput{{Key: fmt.Sprintf("draft-%d", time.Now().UnixNano()), Snapshot: p.Snapshot, Path: p.Path, Side: p.Side, Start: p.Start, End: p.End, Kind: "feedback", Body: a.editor.GetText()}}, false)
 	}
@@ -363,14 +390,17 @@ func (a *Aside) saveComment() {
 		return
 	}
 	a.editing.Set(false)
-	if !a.replying && len(r.Threads) > 0 {
+	if a.compose == composeNew && len(r.Threads) > 0 {
 		a.activeThread = r.Threads[len(r.Threads)-1].ID
 	}
 	a.apply(r)
 	a.scrollToThread(a.activeThread)
-	if a.replying {
+	switch a.compose {
+	case composeReply:
 		a.status.Set("Reply saved to thread")
-	} else {
+	case composeEdit:
+		a.status.Set("Draft updated · f submits and copies feedback")
+	default:
 		a.status.Set("Saved locally · f submits and copies feedback")
 	}
 	t.RequestFocus(viewerScrollID)
@@ -416,7 +446,7 @@ func (a *Aside) scrollToThread(id string) {
 func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile) {
 	a.clearSelection()
 	var pending *ReviewAnchor
-	if a.editing.Peek() && !a.replying {
+	if a.editing.Peek() && a.compose == composeNew {
 		pending = &a.pending
 	}
 	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread)
@@ -436,24 +466,99 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 	}
 }
 
+func (a *Aside) threadData(id string) (ReviewThread, bool) {
+	for _, thread := range a.review.Threads {
+		if thread.ID == id && id != "" {
+			return thread, true
+		}
+	}
+	return ReviewThread{}, false
+}
+func (a *Aside) activeThreadData() (ReviewThread, bool) { return a.threadData(a.activeThread) }
+
+// Drafts are still the user's own text: e edits and x discards them.
+// Submitted threads are shared with agents, so they take replies and resolution.
+func (a *Aside) replyOrEdit() {
+	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
+		a.beginEditDraft()
+		return
+	}
+	a.beginReply()
+}
+func (a *Aside) resolveOrDiscard() {
+	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
+		a.discardDraft()
+		return
+	}
+	a.toggleResolved()
+}
 func (a *Aside) beginReply() {
+	a.beginThreadComposer(composeReply, "")
+}
+func (a *Aside) beginEditDraft() {
+	thread, ok := a.activeThreadData()
+	if !ok || thread.Submitted {
+		a.status.Set("Only drafts can be edited · e replies to submitted comments")
+		return
+	}
+	a.beginThreadComposer(composeEdit, thread.Messages[len(thread.Messages)-1].Body)
+}
+func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 	if a.editing.Peek() {
 		return
 	}
-	for _, thread := range a.review.Threads {
-		if thread.ID == a.activeThread {
-			a.pending = thread.Anchor
-			a.replying = true
-			a.editor.SetText("")
-			a.editing.Set(true)
-			a.renderActive(true)
-			a.pendingScroll = thread.ID
-			a.version.Update(func(v int) int { return v + 1 })
-			t.RequestFocus(editorID)
-			return
-		}
+	thread, ok := a.activeThreadData()
+	if !ok {
+		a.status.Set("Use [ or ] to select a comment first")
+		return
 	}
-	a.status.Set("Use [ or ] to select a comment first")
+	a.pending = thread.Anchor
+	a.compose = mode
+	a.discarding = ""
+	a.status.Set("")
+	a.editor.SetText(text)
+	a.editing.Set(true)
+	a.renderActive(true)
+	a.pendingScroll = thread.ID
+	a.version.Update(func(v int) int { return v + 1 })
+	t.RequestFocus(editorID)
+}
+
+// Discarding is permanent, so the first request only arms a confirmation
+// inside the card. A second x (or the confirm button) removes the draft.
+func (a *Aside) discardDraft() {
+	thread, ok := a.activeThreadData()
+	if a.editing.Peek() || !ok || thread.Submitted {
+		return
+	}
+	if a.discarding != thread.ID {
+		a.discarding = thread.ID
+		a.status.Set("Discard this draft? x confirms · Esc keeps it")
+		a.bump()
+		t.RequestFocus("discard-confirm-" + thread.ID)
+		return
+	}
+	r, err := a.store.DiscardDraft(a.review.ID, thread.ID)
+	a.discarding = ""
+	if err != nil {
+		a.status.Set(err.Error())
+		a.bump()
+		return
+	}
+	a.activeThread = ""
+	a.apply(r)
+	a.status.Set("Draft discarded")
+	t.RequestFocus(viewerScrollID)
+}
+func (a *Aside) cancelDiscard() bool {
+	if a.discarding == "" {
+		return false
+	}
+	a.discarding = ""
+	a.status.Set("Draft kept")
+	a.bump()
+	t.RequestFocus(viewerScrollID)
+	return true
 }
 func (a *Aside) toggleResolved() {
 	for _, thread := range a.review.Threads {

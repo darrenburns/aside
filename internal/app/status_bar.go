@@ -30,10 +30,10 @@ func anchorSummary(anchor ReviewAnchor) string {
 func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	a, theme := s.app, s.theme
 	badge, context := "BROWSE", a.status.Get()
-	reviewing := false
+	reviewing, draft := false, false
 	for i, thread := range a.review.Threads {
 		if thread.ID == a.activeThread {
-			reviewing = true
+			reviewing, draft = true, !thread.Submitted
 			badge = fmt.Sprintf("REVIEW %d/%d", i+1, len(a.review.Threads))
 			if context == "" {
 				context = anchorSummary(thread.Anchor)
@@ -45,11 +45,18 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		}
 	}
 	if a.editing.Get() {
-		badge = "DRAFT"
-		if a.replying {
+		switch a.compose {
+		case composeReply:
 			badge = "REPLY"
+		case composeEdit:
+			badge = "EDIT DRAFT"
+		default:
+			badge = "DRAFT"
 		}
-		context = anchorSummary(a.pending)
+		// Validation messages matter most while the editor is open.
+		if context == "" {
+			context = anchorSummary(a.pending)
+		}
 	}
 	if context == "" {
 		context = "Select code to leave feedback"
@@ -57,6 +64,9 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	hints := []struct{ key, label string }{{"c", "comment"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
 	if reviewing {
 		hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "reply"}, {"Ctrl+P", "commands"}}
+		if draft {
+			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "edit"}, {"x", "discard"}, {"Ctrl+P", "commands"}}
+		}
 	}
 	if !reviewing && a.reviewList.ItemCount() > 0 {
 		hints = append(hints[:1], append([]struct{ key, label string }{{"o", "reviews"}}, hints[1:]...)...)

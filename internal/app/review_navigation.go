@@ -21,7 +21,7 @@ func (v reviewViewport) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	a := v.app
 	if (width != a.reviewViewportWidth || height != a.reviewViewportHeight) && a.pendingScroll == "" {
 		a.pendingScroll = a.activeThread
-		if a.editing.Peek() && !a.replying {
+		if a.editing.Peek() && a.compose == composeNew {
 			a.pendingScroll = editorID
 		}
 	}

@@ -1,0 +1,208 @@
+{
+  "feature": "Draft editing and discarding",
+  "failures": 0,
+  "scenarios": [
+    {
+      "title": "Edit a saved draft in place",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Select new line 10, press c, type a comment, Ctrl+S",
+          "expected": "Draft card with Edit e · Discard x · Submit feedback f (no Reply/Resolve)",
+          "observed": "card buttons: Edit e / Discard x / Submit feedback f; Reply shown: false",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/01-draft-actions.jpg"
+        },
+        {
+          "action": "Press e with the draft selected",
+          "expected": "Editor opens inside the same card, prefilled with the saved text; badge EDIT DRAFT",
+          "observed": "editor label \"Edit draft\": true; prefilled: true; badge: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/02-edit-prefilled.jpg"
+        },
+        {
+          "action": "Append text and press Ctrl+S",
+          "expected": "Card shows the new text; status \"Draft updated\"; the stored thread is rewritten, still a draft, same anchor",
+          "observed": "stored body: \"Handle empty names. Trim whitespace first, then fall back to \"friend\".\"; submitted=false; anchor new 10-10; messages=1",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/03-edit-saved.jpg"
+        },
+        {
+          "action": "Read feedback through the agent CLI while the draft is unsent",
+          "expected": "Edited draft stays private: not in agent output",
+          "observed": "agent markdown contains draft text: false",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Edge cases while editing",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Delete all text in the edit editor and press Ctrl+S",
+          "expected": "Rejected: editor stays open with guidance; stored text unchanged",
+          "observed": "status: \"Comment is empty · Esc keeps the draft, x discards it\"; still editing: true; stored: \"Handle empty names. Trim white…\"",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/04-empty-edit-rejected.jpg"
+        },
+        {
+          "action": "Type replacement text, then Esc",
+          "expected": "Edit cancelled; card shows the saved text again; store unchanged",
+          "observed": "status: \"Edit cancelled · draft unchanged\"; card shows saved text: true; unsaved text visible: false",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/05-edit-cancelled.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Discard needs confirmation",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Press x on the draft",
+          "expected": "Inline confirmation \"Discard draft x · Keep Esc\"; draft still stored",
+          "observed": "confirmation shown: true; threads stored: 1",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/06-discard-confirm.jpg"
+        },
+        {
+          "action": "Press Esc",
+          "expected": "Confirmation closes, status \"Draft kept\", draft remains",
+          "observed": "status \"Draft kept\": true; threads: 1",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/07-discard-kept.jpg"
+        },
+        {
+          "action": "Click the Discard button with the mouse",
+          "expected": "Same confirmation appears",
+          "observed": "confirmation: true",
+          "pass": true
+        },
+        {
+          "action": "Click \"Discard draft\"",
+          "expected": "Card disappears; header shows 0 comments; the store has no threads",
+          "observed": "status: \"Draft discarded\"; header 0 comments: true; stored threads: 0",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/08-discarded.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Submitted comments keep Reply and Resolve",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Edit the draft, then press f to submit",
+          "expected": "Submitted text is the edited version (clipboard and agent CLI); card now shows Reply/Resolve",
+          "observed": "clipboard has edit: true; Reply shown: true; Edit shown: false",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/09-submitted.jpg"
+        },
+        {
+          "action": "Press e on the submitted comment",
+          "expected": "Opens a reply editor (empty), not an edit of the sent text",
+          "observed": "REPLY badge: true; prefilled with sent text inside editor: false expected",
+          "pass": true
+        },
+        {
+          "action": "Press x on the submitted comment",
+          "expected": "Resolves it (no discard confirmation)",
+          "observed": "RESOLVED: true; confirmation: false",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/10-submitted-resolve.jpg"
+        },
+        {
+          "action": "Agent reads the review",
+          "expected": "Agent sees the edited, submitted message",
+          "observed": "agent body: \"Keep the exclamation mark. It matches the docs.\"",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Command palette, split view and README file",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Select README line 3, then Ctrl+P → \"Comment on selected code\"",
+          "expected": "New-comment editor opens with keyboard focus (typing lands in it)",
+          "observed": "typed text visible in editor: true",
+          "pass": true
+        },
+        {
+          "action": "Ctrl+P and filter \"draft\" with a draft selected",
+          "expected": "Palette lists \"Edit draft e\" and \"Discard draft x\"",
+          "observed": "Edit draft: true; Discard draft: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/11-palette.jpg"
+        },
+        {
+          "action": "Filter \"edit draft\" and press Enter",
+          "expected": "Edit editor opens for the README draft",
+          "observed": "editing: true; prefilled: true",
+          "pass": true
+        },
+        {
+          "action": "Press Esc in the editor opened from the palette",
+          "expected": "The editor has focus, so Esc cancels it",
+          "observed": "cancelled: true",
+          "pass": true
+        },
+        {
+          "action": "Ctrl+P → \"Discard draft\", then Esc",
+          "expected": "Confirmation opens with focus; Esc keeps the draft",
+          "observed": "confirmation shown, then kept: true",
+          "pass": true
+        },
+        {
+          "action": "Switch to split view (v), edit with e, save",
+          "expected": "Editing works in split view; stored text updated",
+          "observed": "split: true; stored: \"Mention the trimming behaviour. (split view)\"",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/12-split-edit.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Narrow terminal",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Reopen at 64×30 without the sidebar, navigate to the draft with ]",
+          "expected": "Edit/Discard and Submit buttons fit without clipping",
+          "observed": "Edit: true; Discard: true; Submit: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/13-narrow.jpg"
+        },
+        {
+          "action": "Press x at narrow width",
+          "expected": "Confirmation text wraps inside the card",
+          "observed": "wrapped confirmation visible: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/14-narrow-confirm.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Draft submitted from another Aside window while editing",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Window A edits the README draft; window B presses f; A presses Ctrl+S",
+          "expected": "A reports the conflict and keeps the unsaved text in its editor; the submitted text is unchanged",
+          "observed": "A status: \"this comment was already submitted; reply to it instead\"; editor still open: true; unsaved text kept: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/15-conflict.jpg"
+        },
+        {
+          "action": "Esc in window A",
+          "expected": "A picks up the submitted state from the store (Reply/Resolve)",
+          "observed": "Reply shown: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/drafts/16-conflict-resolved.jpg"
+        }
+      ]
+    }
+  ]
+}

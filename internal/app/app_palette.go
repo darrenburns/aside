@@ -37,7 +37,18 @@ func (a *Aside) openThemes() {
 	t.RequestFocus(paletteID + "-input")
 }
 func (a *Aside) paletteAction(action func()) func() {
-	return func() { a.dismissPalette(); a.palette.Close(); action() }
+	return func() {
+		a.dismissPalette()
+		a.palette.Close()
+		action()
+		// Closing restores the palette's previous focus after this handler, so an
+		// editor or confirmation opened by the action must claim it explicitly.
+		if a.editing.Peek() {
+			a.palette.SetNextFocusIDOnClose(editorID)
+		} else if a.discarding != "" {
+			a.palette.SetNextFocusIDOnClose("discard-confirm-" + a.discarding)
+		}
+	}
 }
 func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	items := []t.CommandPaletteItem{}
@@ -55,6 +66,10 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	}
 	add("Next comment", "]", func() { a.nextThread(1) })
 	add("Previous comment", "[", func() { a.nextThread(-1) })
+	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
+		add("Edit draft", "e", a.beginEditDraft)
+		add("Discard draft", "x", a.discardDraft)
+	}
 	add("Refresh review", "r", a.refresh)
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
 	add("Filter files", "/", a.openFilter)

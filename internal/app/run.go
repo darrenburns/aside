@@ -59,7 +59,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, c comment, f submit/copy feedback, [/] comments,\n      e reply, x resolve, v layout, w wrap, b sidebar, i intraline, y copy code/path,\n      m seen, M clear seen, / filter, a all/changed files, r refresh, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, c comment, f submit/copy feedback, [/] comments,\n      e reply or edit a draft, x resolve or discard a draft,\n      v layout, w wrap, b sidebar, i intraline, y copy code/path,\n      m seen, M clear seen, / filter, a all/changed files, r refresh, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
