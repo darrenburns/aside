@@ -67,8 +67,9 @@ See the [dvdev comparison and polish verification](docs/polish-verification.md) 
 
 1. Click or drag across code, then press `c`. The editor opens immediately below the selected lines. In split view, select the old or new side. A selection spanning a unified replacement is rejected as ambiguous.
 2. Save with Ctrl+S or **Save draft**. Escape or **Cancel** closes the editor. Drafts persist locally and remain hidden from the agent interfaces.
-3. Press `f` or **Submit feedback** to submit drafts and copy the open conversations with their exact code references and quoted lines. Paste into your agent, or ask it to read Aside feedback.
-4. Use **Reply**, or `[`/`]` then `e`, to reply inside a thread. Replies to submitted threads are immediately available to the agent. **Resolve** / `x` resolves or reopens a thread.
+3. Revise a draft before sending it: select it with `[`/`]` (or click it), then press `e` or **Edit** to change its text in place. `x` or **Discard** asks for confirmation; press `x` again to delete the draft, or Escape to keep it. Both are also in the command palette.
+4. Press `f` or **Submit feedback** to submit drafts and copy the open conversations with their exact code references and quoted lines. Paste into your agent, or ask it to read Aside feedback.
+5. Use **Reply**, or `[`/`]` then `e`, to reply inside a submitted thread. Replies are immediately available to the agent. **Resolve** / `x` resolves or reopens a thread. Submitted messages cannot be edited or discarded, because an agent may already have read them; reply with a correction instead.
 
 Native clipboard helpers are used where available. Remote terminals fall back to OSC 52 and report delivery as unconfirmed. You can always export Markdown:
 

@@ -71,6 +71,9 @@ func (a *Aside) clearFilter() {
 	t.RequestFocus(filesTreeID)
 }
 func (a *Aside) escape() {
+	if a.cancelDiscard() {
+		return
+	}
 	if a.filter.GetText() != "" {
 		a.clearFilter()
 		return

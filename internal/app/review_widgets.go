@@ -211,7 +211,13 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			t.Text{Content: safeText(a.Quote), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, ForegroundColor: theme.TextMuted}},
 		)
 	}
-	for _, message := range thread.Messages {
+	editing := c.app.editing.Get() && c.app.activeThread == thread.ID && c.app.compose != composeNew
+	messages := thread.Messages
+	if editing && c.app.compose == composeEdit {
+		// The editor replaces the draft text it is revising.
+		messages = messages[:len(messages)-1]
+	}
+	for _, message := range messages {
 		children = append(children, t.Spacer{Height: t.Cells(1)})
 		children = append(children,
 			t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Secondary}},
@@ -240,9 +246,40 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", OnPress: reply, Click: func(t.MouseEvent) { reply() }, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
 		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, OnPress: resolve, Click: func(t.MouseEvent) { resolve() }, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 	}
+	if !thread.Submitted {
+		edit := func() {
+			if c.app.editing.Peek() {
+				return
+			}
+			c.app.activeThread = thread.ID
+			c.app.beginEditDraft()
+		}
+		discard := func() {
+			if c.app.editing.Peek() {
+				return
+			}
+			c.app.activeThread = thread.ID
+			c.app.discardDraft()
+		}
+		actions = []t.Widget{
+			shortcutButton{Button: t.Button{ID: "edit-" + thread.ID, Label: "Edit", OnPress: edit, Click: func(t.MouseEvent) { edit() }, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
+			shortcutButton{Button: t.Button{ID: "discard-" + thread.ID, Label: "Discard", OnPress: discard, Click: func(t.MouseEvent) { discard() }, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
+		}
+		if c.app.discarding == thread.ID {
+			keep := func() { c.app.cancelDiscard() }
+			actions = []t.Widget{
+				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard draft", OnPress: discard, Click: func(t.MouseEvent) { discard() }, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
+				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", OnPress: keep, Click: func(t.MouseEvent) { keep() }, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
+			}
+		}
+	}
 
-	if c.app.editing.Get() && c.app.replying && c.app.activeThread == thread.ID {
+	if editing {
 		children = append(children, t.Spacer{Height: t.Cells(1)}, inlineComposer{app: c.app})
+	} else if c.app.discarding == thread.ID {
+		children = append(children, t.Spacer{Height: t.Cells(1)},
+			t.Text{Content: "Discard this draft? It has not been shared and cannot be recovered.", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
+			t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 	} else {
 		children = append(children, t.Spacer{Height: t.Cells(1)}, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		if !thread.Submitted {
@@ -268,6 +305,9 @@ func (c inlineComposer) WidgetID() string { return "aside-inline-composer" }
 func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	a, theme := c.app, ctx.Theme()
 	label, saveLabel := "Reply", "Send reply"
+	if a.compose == composeEdit {
+		label, saveLabel = "Edit draft", "Save draft"
+	}
 	if c.standalone {
 		label = fmt.Sprintf("New comment · %s %d–%d", a.pending.Side, a.pending.Start, a.pending.End)
 		saveLabel = "Save draft"
@@ -304,8 +344,12 @@ func (c reviewCard) Keybinds() []t.Keybind {
 		return nil
 	}
 	activate := func(action func()) func() { return func() { c.app.activeThread = c.thread.ID; action() } }
-	return []t.Keybind{
-		{Key: "e", Hidden: true, Action: activate(c.app.beginReply)},
-		{Key: "x", Hidden: true, Action: activate(c.app.toggleResolved)},
+	keys := []t.Keybind{
+		{Key: "e", Hidden: true, Action: activate(c.app.replyOrEdit)},
+		{Key: "x", Hidden: true, Action: activate(c.app.resolveOrDiscard)},
 	}
+	if c.app.discarding == c.thread.ID {
+		keys = append(keys, t.Keybind{Key: "escape", Hidden: true, Action: func() { c.app.cancelDiscard() }})
+	}
+	return keys
 }

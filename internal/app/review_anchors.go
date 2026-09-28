@@ -33,10 +33,10 @@ func (a *Aside) commentRanges() []DiffCommentRange {
 	for _, thread := range a.review.Threads {
 		anchor := thread.Anchor
 		if anchor.Path == a.active && anchor.Snapshot == a.review.Current {
-			ranges = append(ranges, DiffCommentRange{anchor.Side, anchor.Start, anchor.End, thread.ID == a.activeThread && !(a.editing.Get() && !a.replying)})
+			ranges = append(ranges, DiffCommentRange{anchor.Side, anchor.Start, anchor.End, thread.ID == a.activeThread && !(a.editing.Get() && a.compose == composeNew)})
 		}
 	}
-	if a.editing.Get() && !a.replying {
+	if a.editing.Get() && a.compose == composeNew {
 		anchor := a.pending
 		ranges = append(ranges, DiffCommentRange{anchor.Side, anchor.Start, anchor.End, true})
 	}
@@ -202,6 +202,9 @@ func (a *Aside) focusComment(id string) {
 	for _, thread := range a.review.Threads {
 		if thread.ID != id {
 			continue
+		}
+		if a.discarding != id {
+			a.discarding = ""
 		}
 		a.activeThread = id
 		a.renderActive(true)
