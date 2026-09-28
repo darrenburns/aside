@@ -69,6 +69,9 @@ func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, si
 		if seen == nil || !os.SameFile(seen, info) || !seen.ModTime().Equal(info.ModTime()) || seen.Size() != info.Size() {
 			seen = info
 			r, err := store.Read(id)
+			if errors.Is(err, os.ErrNotExist) {
+				return FeedbackResult{}, fmt.Errorf("review not found: %s", id)
+			}
 			if err != nil {
 				return FeedbackResult{}, err
 			}
