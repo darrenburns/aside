@@ -20,3 +20,17 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go test -race ./...
+      - name: Capture snapshot renders after a failure
+        if: failure()
+        run: |
+          UPDATE_SNAPSHOTS=1 go test ./... || true
+          mkdir -p snapshot-failures
+          git diff --name-only -- '*.svg' '*.buf.json' | xargs -r -I{} cp --parents {} snapshot-failures/
+          find snapshot-failures -type f
+      - name: Upload snapshot renders
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-failures
+          path: snapshot-failures/
+          if-no-files-found: ignore
