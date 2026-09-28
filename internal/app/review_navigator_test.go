@@ -35,20 +35,88 @@ func TestReviewNavigatorFollowsFileAndActiveThread(tt *testing.T) {
 	require.Equal(tt, "resolved", a.reviewList.GetItems()[0].Status)
 	a.toggleAllFiles()
 	a.selectFile("README.md")
-	require.Empty(tt, a.reviewList.GetItems())
+	require.Len(tt, a.reviewList.GetItems(), 3, "every comment in the review stays listed")
 	require.Empty(tt, a.activeThread)
 	b := uv.NewBuffer(100, 30)
 	renderer := t.NewRenderer(b, 100, 30, t.NewFocusManager(), t.NewAnySignal[t.Focusable](nil), t.NewAnySignal[t.Widget](nil))
 	renderer.Render(a)
-	require.Nil(tt, renderer.WidgetByID(reviewListID))
-	require.Nil(tt, renderer.WidgetByID(reviewSplitID), "files without comments reclaim the whole sidebar")
-	a.selectFile("main.go")
-	a.focusReviewNavigator()
-	require.Equal(tt, a.review.Threads[0].ID, a.activeThread)
+	require.NotNil(tt, renderer.WidgetByID(reviewListID), "the navigator stays on files without comments")
+	a.selectReviewEntry(a.reviewList.GetItems()[1])
+	require.Equal(tt, "main.go", a.active, "choosing a comment opens its file")
+	require.Equal(tt, a.reviewList.GetItems()[1].ID, a.activeThread)
 	a.filter.SetText("no-such-file")
 	a.rebuildFiles()
-	require.Empty(tt, a.reviewList.GetItems())
-	require.Empty(tt, a.activeThread)
+	require.Len(tt, a.reviewList.GetItems(), 3)
+	a.selectReviewEntry(a.reviewList.GetItems()[0])
+	require.Empty(tt, a.filter.GetText(), "a filter hiding the comment's file is cleared")
+	require.Equal(tt, "main.go", a.active)
+	require.Equal(tt, a.reviewList.GetItems()[0].ID, a.activeThread)
+}
+
+// Two files, so the navigator's order and cross-file navigation are visible.
+const twoFileFixture = "diff --git a/alpha.go b/alpha.go\n" +
+	"index 1111111..2222222 100644\n" +
+	"--- a/alpha.go\n" +
+	"+++ b/alpha.go\n" +
+	"@@ -1,3 +1,3 @@\n" +
+	" package alpha\n" +
+	"-const Name = \"a\"\n" +
+	"+const Name = \"alpha\"\n" +
+	" const Size = 1\n" +
+	"diff --git a/beta.go b/beta.go\n" +
+	"index 3333333..4444444 100644\n" +
+	"--- a/beta.go\n" +
+	"+++ b/beta.go\n" +
+	"@@ -1,3 +1,4 @@\n" +
+	" package beta\n" +
+	"+// Beta is new.\n" +
+	" const Name = \"b\"\n" +
+	" const Size = 2\n"
+
+func TestReviewNavigatorListsEveryFilesComments(tt *testing.T) {
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	// Published out of order: beta first, then alpha's later and earlier lines.
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{
+		{Key: "beta", Snapshot: r.Current, Path: "beta.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Beta comment"},
+		{Key: "alpha-late", Snapshot: r.Current, Path: "alpha.go", Side: "new", Start: 3, End: 3, Kind: "finding", Body: "Alpha size"},
+		{Key: "alpha-early", Snapshot: r.Current, Path: "alpha.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Alpha name"},
+	}, true)
+	require.NoError(tt, err)
+	a := NewAside(store, r, DefaultAsideInitialState())
+	require.Equal(tt, "alpha.go", a.active)
+	var bodies []string
+	for _, thread := range a.reviewList.GetItems() {
+		bodies = append(bodies, thread.Messages[0].Body)
+	}
+	require.Equal(tt, []string{"Alpha name", "Alpha size", "Beta comment"}, bodies, "by file as the sidebar lists them, then by line")
+
+	a.nextThread(1)
+	require.Equal(tt, "Alpha name", a.reviewList.GetItems()[a.reviewList.CursorIndex.Peek()].Messages[0].Body)
+	a.nextThread(1)
+	a.nextThread(1)
+	require.Equal(tt, "beta.go", a.active, "] continues into the next file's comments")
+	require.Equal(tt, 2, a.reviewList.CursorIndex.Peek())
+
+	a.selectReviewEntry(a.reviewList.GetItems()[1])
+	require.Equal(tt, "alpha.go", a.active)
+	require.Equal(tt, 1, a.reviewList.CursorIndex.Peek())
+}
+
+func TestSnapshotAsideReviewNavigatorAllFiles(tt *testing.T) {
+	t.SetTheme(t.ThemeNameObsidianTide)
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{
+		{Key: "alpha", Snapshot: r.Current, Path: "alpha.go", Old: &LineRange{2, 2}, New: &LineRange{2, 2}, Kind: "explanation", Body: "Spells the name out."},
+		{Key: "beta", Snapshot: r.Current, Path: "beta.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Say what Beta is for."},
+		{Key: "beta-size", Snapshot: r.Current, Path: "beta.go", Side: "new", Start: 4, End: 4, Kind: "finding", Body: "Is 2 still right?"},
+	}, true)
+	require.NoError(tt, err)
+	a := NewAside(store, r, DefaultAsideInitialState())
+	t.AssertSnapshot(tt, a, 110, 24, "The review panel lists every file's comments under file headers; the open file's header is emphasised")
 }
 
 func TestReviewNavigatorRetainsIdentityAcrossIncomingUpdates(tt *testing.T) {

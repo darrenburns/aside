@@ -119,7 +119,6 @@ type Aside struct {
 
 	reviewList          *t.ListState[ReviewThread]
 	reviewListScroll    *t.ScrollState
-	reviewListFile      string
 	reviewSplit         *t.SplitPaneState
 	reviewDividerActive t.Signal[bool]
 
@@ -453,19 +452,41 @@ func (a *Aside) exportFeedback() {
 	}
 	a.status.Set("Feedback submitted · copied for your agent (also available via aside review feedback)")
 }
+
+// nextThread follows the review navigator's order: by file, then by line.
+// Without a selected comment it starts from the file on screen.
 func (a *Aside) nextThread(delta int) {
-	if len(a.review.Threads) == 0 {
+	threads := a.navigatorThreads()
+	if len(threads) == 0 {
 		a.status.Set("No comments yet")
 		return
 	}
 	i := -1
-	for n, thread := range a.review.Threads {
+	for n, thread := range threads {
 		if thread.ID == a.activeThread {
 			i = n
 		}
 	}
-	i = (i + delta + len(a.review.Threads)) % len(a.review.Threads)
-	thread := a.review.Threads[i]
+	if i >= 0 {
+		i = (i + delta + len(threads)) % len(threads)
+	} else {
+		current := a.fileRank(a.active)
+		i = 0
+		if delta < 0 {
+			i = len(threads) - 1
+		}
+		for n, thread := range threads {
+			rank := a.fileRank(thread.Anchor.Path)
+			if delta > 0 && rank >= current {
+				i = n
+				break
+			}
+			if delta < 0 && rank <= current {
+				i = n
+			}
+		}
+	}
+	thread := threads[i]
 	if _, visible := a.treePaths[thread.Anchor.Path]; !visible {
 		a.filter.SetText("")
 		a.rebuildFiles()
