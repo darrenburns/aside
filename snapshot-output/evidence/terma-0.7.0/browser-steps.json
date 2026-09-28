@@ -1,0 +1,45 @@
+{
+  "feature": "Terma v0.7.0 smoke test",
+  "failures": 0,
+  "scenarios": [
+    {
+      "title": "Every feature once, on Terma v0.7.0",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Launch with binaries built from the published modules",
+          "expected": "Aside renders with gap headers (feature 3)",
+          "observed": "gap header: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/terma-0.7.0/01-launch.jpg"
+        },
+        {
+          "action": "Save a Markdown draft, then edit it (features 1 and 4)",
+          "expected": "Draft updated; card renders bold text without asterisks",
+          "observed": "updated: true; rendered: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/terma-0.7.0/02-draft-markdown.jpg"
+        },
+        {
+          "action": "An agent runs aside review wait; press f (feature 2)",
+          "expected": "Waiting before, exits 0 with the feedback after",
+          "observed": "waiting before f: true; exit 0; payload has comment: true",
+          "pass": true
+        },
+        {
+          "action": "Agent edits again; r then s (feature 3)",
+          "expected": "Comparison shows the second round with the earlier comment beside its code",
+          "observed": "SINCE: true; comment: true; panic line: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/terma-0.7.0/03-compare.jpg"
+        },
+        {
+          "action": "z shows the whole file",
+          "expected": "Line 1 visible",
+          "observed": "package line: true",
+          "pass": true
+        }
+      ]
+    }
+  ]
+}
