@@ -69,8 +69,13 @@ func TestAsideSelectionCoordinates(tt *testing.T) {
 	}
 	a.view.StartSelection(DiffSelectionTrackUnified, DiffSelectionPoint{Row: oldRow, Lane: DiffSelectionLaneUnified})
 	a.view.UpdateSelection(DiffSelectionPoint{Row: newRow, Grapheme: 5, Lane: DiffSelectionLaneUnified})
-	_, err = a.selectionAnchor()
-	require.ErrorContains(tt, err, "one diff side")
+	anchor, err = a.selectionAnchor()
+	require.NoError(tt, err)
+	require.Equal(tt, "both", anchor.Side)
+	require.Equal(tt, LineRange{4, 4}, anchor.Old)
+	require.Equal(tt, LineRange{4, 5}, anchor.New)
+	require.Equal(tt, "OLD 4 → NEW 4–5", anchor.Label())
+	require.Equal(tt, "-    return \"Hello\"\n+    // Welcome everyone.\n+    return \"Hello, 世界\"", anchor.Quote)
 	a.mode.Set(DiffLayoutSideBySide)
 	a.renderActive(false)
 	rows := a.view.SideBySide.Peek().Rows

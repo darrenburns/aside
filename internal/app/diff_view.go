@@ -78,6 +78,16 @@ func (d DiffView) OnMouseDown(event t.MouseEvent) {
 		d.OnExpandGap(gap)
 		return
 	}
+	// Pressing in a line-number gutter selects whole lines; a gap header's
+	// row expands instead, above.
+	if row, ok := d.gutterRowAt(event); ok {
+		if d.OnSelectionStart != nil {
+			d.OnSelectionStart()
+		}
+		d.State.StartSelection(DiffSelectionTrackLines, DiffSelectionPoint{Row: row, Lane: DiffSelectionLaneLines})
+		d.State.SetSelectionPointer(event.LocalX, event.LocalY)
+		return
+	}
 
 	track, point, ok := d.selectionStartPoint(event)
 	if !ok {
@@ -219,6 +229,10 @@ func (d DiffView) selectionDragPoint(event t.MouseEvent) (DiffSelectionPoint, bo
 	if d.State == nil {
 		return DiffSelectionPoint{}, false
 	}
+	if d.State.SelectionTrack() == DiffSelectionTrackLines {
+		row, ok := d.rowAtMouse(event.LocalY, true)
+		return DiffSelectionPoint{Row: row, Lane: DiffSelectionLaneLines}, ok
+	}
 	if d.LayoutMode == DiffLayoutSideBySide {
 		return d.sideBySideSelectionDragPoint(event)
 	}
@@ -316,6 +330,57 @@ func (d DiffView) sideBySideSelectionDragPoint(event t.MouseEvent) (DiffSelectio
 	default:
 		return DiffSelectionPoint{}, false
 	}
+}
+
+// gutterRowAt returns the row under a press in a line-number gutter, where a
+// drag selects whole lines instead of text.
+func (d DiffView) gutterRowAt(event t.MouseEvent) (int, bool) {
+	if d.LayoutMode == DiffLayoutSideBySide {
+		sideBySide := d.currentSideBySide()
+		if sideBySide == nil {
+			return 0, false
+		}
+		panes := sideBySidePaneLayout(d.State.ViewportWidth(), sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
+		inLeft := event.LocalX >= panes.LeftPaneX && event.LocalX < panes.LeftPaneX+panes.LeftGutterWidth
+		inRight := event.LocalX >= panes.RightPaneX && event.LocalX < panes.RightPaneX+panes.RightGutterWidth
+		if !inLeft && !inRight {
+			return 0, false
+		}
+	} else if rendered := d.currentRendered(); rendered == nil || event.LocalX >= renderedGutterWidth(rendered, d.HideChangeSigns) {
+		return 0, false
+	}
+	return d.rowAtMouse(event.LocalY, false)
+}
+
+// rowAtMouse maps a pointer row to a diff row index; clamp keeps a line drag
+// that leaves the section on its first or last row.
+func (d DiffView) rowAtMouse(localY int, clamp bool) (int, bool) {
+	count := 0
+	if d.LayoutMode == DiffLayoutSideBySide {
+		if split := d.currentSideBySide(); split != nil {
+			count = len(split.Rows)
+		}
+	} else if rendered := d.currentRendered(); rendered != nil {
+		count = len(rendered.Lines)
+	}
+	if count == 0 {
+		return 0, false
+	}
+	var row int
+	var ok bool
+	if d.LayoutMode == DiffLayoutSideBySide {
+		panes := sideBySidePaneLayout(d.State.ViewportWidth(), d.currentSideBySide(), d.HideChangeSigns, d.sideBySideSplitRatio())
+		row, _, _, ok = d.sideBySideRowAtMouseRow(localY, panes)
+	} else {
+		row, _, _, ok = d.unifiedLineAtMouseRow(localY)
+	}
+	if ok || !clamp {
+		return row, ok
+	}
+	if d.mouseContentRow(localY) < 0 {
+		return 0, true
+	}
+	return count - 1, true
 }
 
 func (d DiffView) unifiedLineAtMouseRow(localY int) (rowIdx int, line RenderedDiffLine, wrapRow int, ok bool) {
@@ -1039,7 +1104,8 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			oldNumbers[i], newNumbers[i] = -1, -1
 		}
 	}
-	oldGaps, newGaps := d.commentGapRails("old", oldNumbers), d.commentGapRails("new", newNumbers)
+	oldGaps, newGaps := d.commentGapRails("old", oldNumbers, true), d.commentGapRails("new", newNumbers, true)
+	firstBoth := d.firstBothRows(rendered.Lines)
 	wrapWidth := max(1, ctx.Width-gutterWidth)
 	for row := visibleStart; row < visibleEnd; row++ {
 		contentRow := row
@@ -1098,8 +1164,11 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			gutterLine.NewLine = 0
 			gutterLine.Prefix = " "
 		}
+		if d.State.LineSelected(lineIdx) {
+			ctx.FillRect(0, row, ctx.Width, 1, d.lineSelectionBackground(line.Kind))
+		}
 		d.renderGutterLine(ctx, rendered, row, gutterLine)
-		d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation)
+		d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation, firstBoth[lineIdx])
 		if mark, ok := oldGaps[lineIdx]; ok {
 			d.renderGapRail(ctx, row, rendered.OldNumWidth, mark)
 		}
@@ -1129,7 +1198,7 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 			newNumbers[i] = row.Right.LineNumber
 		}
 	}
-	oldGaps, newGaps := d.commentGapRails("old", oldNumbers), d.commentGapRails("new", newNumbers)
+	oldGaps, newGaps := d.commentGapRails("old", oldNumbers, false), d.commentGapRails("new", newNumbers, false)
 	for row := visibleStart; row < visibleEnd; row++ {
 		contentRow := row
 		if d.VerticalScroll == nil {
@@ -1284,6 +1353,9 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 	} else {
 		contentScrollX = horizontalScrollXForLine(line.Kind, contentScrollX)
 	}
+	if d.State.LineSelected(rowIdx) {
+		ctx.FillRect(0, row, ctx.Width, 1, d.lineSelectionBackground(line.Kind))
+	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, DiffSelectionLaneShared)
 	d.renderSegments(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection)
 }
@@ -1420,6 +1492,13 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		}
 	}
 
+	if d.State.LineSelected(rowIdx) {
+		kind := RenderedLineContext
+		if cell != nil {
+			kind = cell.Kind
+		}
+		ctx.FillRect(paneX, row, paneWidth, 1, d.lineSelectionBackground(kind))
+	}
 	if cell == nil {
 		d.renderSideEmptyCellHatch(ctx, row, paneX, paneWidth)
 		return
@@ -1477,6 +1556,16 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, laneForSideCell(isLeft))
 	d.renderSegments(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection)
+}
+
+// lineSelectionBackground tints a whole selected row, keeping a hint of its
+// diff colour so removed and added lines stay distinguishable.
+func (d DiffView) lineSelectionBackground(kind RenderedLineKind) t.Color {
+	bg := d.commentTheme.Background
+	if style, ok := d.Palette.LineStyleForKind(kind); ok && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
+		bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
+	}
+	return bg.Blend(d.Palette.SelectionBackground(), .45)
 }
 
 func (d DiffView) renderSideEmptyCellHatch(ctx *t.RenderContext, row int, startX int, width int) {

@@ -22,6 +22,9 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 	return s
 }
 func anchorSummary(anchor ReviewAnchor) string {
+	if anchor.Side == "both" {
+		return anchor.Label()
+	}
 	if anchor.Start == anchor.End {
 		return fmt.Sprintf("%s · line %d", strings.ToUpper(anchor.Side), anchor.Start)
 	}

@@ -92,12 +92,27 @@ func reviewEntrySummary(thread ReviewThread) string {
 	return "No comment text"
 }
 
-func reviewEntryRange(anchor ReviewAnchor) string {
-	label := fmt.Sprintf("%s %d", strings.ToUpper(anchor.Side), anchor.Start)
-	if anchor.End != anchor.Start {
-		label += fmt.Sprintf("–%d", anchor.End)
+func reviewEntryRange(anchor ReviewAnchor) string { return anchor.Label() }
+
+func reviewEntryKind(thread ReviewThread) string {
+	switch thread.Kind {
+	case "finding":
+		return "Finding"
+	case "explanation":
+		return "Explanation"
 	}
-	return label
+	return "Feedback"
+}
+
+// reviewEntryStatus matches the status badge colours on comment cards.
+func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color) {
+	switch {
+	case !thread.Submitted:
+		return "draft", theme.Warning
+	case thread.Status == "resolved":
+		return "resolved", theme.Success
+	}
+	return thread.Status, theme.Info
 }
 
 func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files t.Widget) t.Widget {
@@ -107,7 +122,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 	}
 	open := 0
 	for _, thread := range items {
-		if thread.Status != "resolved" {
+		if thread.Submitted && thread.Status != "resolved" {
 			open++
 		}
 	}
@@ -124,30 +139,32 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		Style: t.Style{Width: t.Flex(1)},
 	}
 	focused := ctx.IsFocused(list)
+	// Entries follow the file list above: dense rows, the same cursor colours,
+	// and a coloured status where the file list shows its change counts.
 	list.RenderItem = func(thread ReviewThread, cursor, _ bool) t.Widget {
 		active := thread.ID == a.activeThread
-		bg, fg, muted := theme.Background, theme.Text, theme.TextMuted
-		if active || (cursor && focused) {
-			bg = theme.ActiveCursor.WithAlpha(.18)
-			if focused && cursor {
+		bg, fg, muted := t.Color{}, theme.Text, theme.TextMuted
+		if active || cursor && focused {
+			bg = theme.ActiveCursor.WithAlpha(.25)
+			if cursor && focused {
 				bg, fg, muted = theme.ActiveCursor, theme.SelectionText, theme.SelectionText
 			}
 		}
-		kind := "Feedback"
-		switch thread.Kind {
-		case "finding":
-			kind = "Finding"
-		case "explanation":
-			kind = "Explanation"
+		status, statusColor := reviewEntryStatus(thread, theme)
+		if cursor && focused {
+			statusColor = theme.SelectionText
 		}
-		marker, markerColor := "○", theme.TextMuted
-		if thread.Status == "resolved" {
-			marker, markerColor = "✓", theme.Success
-		} else if active {
-			marker, markerColor = "▸", theme.Primary
+		label := fg
+		if thread.Status == "resolved" && !(cursor && focused) {
+			label = muted
 		}
-		if focused && cursor {
-			markerColor = theme.SelectionText
+		detail := []t.Span{t.ColorSpan(reviewEntryKind(thread)+" · "+reviewEntrySummary(thread), muted)}
+		if thread.Anchor.Snapshot != a.review.Current {
+			outdated := theme.Warning
+			if cursor && focused {
+				outdated = theme.SelectionText
+			}
+			detail = append([]t.Span{t.ColorSpan("Outdated · ", outdated)}, detail...)
 		}
 		selectEntry := func(t.MouseEvent) {
 			a.selectReviewEntry(thread)
@@ -155,38 +172,27 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				t.RequestFocus(reviewListID)
 			}
 		}
-		children := []t.Widget{
-			t.Text{Content: reviewEntryRange(thread.Anchor) + " · " + kind, Wrap: t.WrapSoft, Click: selectEntry, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: fg}},
-			t.Text{Content: reviewEntrySummary(thread), Wrap: t.WrapSoft, Click: selectEntry, Style: t.Style{Width: t.Flex(1), MaxHeight: t.Cells(2), ForegroundColor: muted}},
-		}
-		labels := []string{}
-		if !thread.Submitted {
-			labels = append(labels, "Draft")
-		}
-		if thread.Anchor.Snapshot != a.review.Current {
-			labels = append(labels, "Outdated")
-		}
-		if thread.Status == "resolved" {
-			labels = append(labels, "Resolved")
-		} else if thread.Status == "addressed" {
-			labels = append(labels, "Addressed")
-		}
-		if len(labels) > 0 {
-			children = append(children, t.Text{Content: strings.Join(labels, " · "), Wrap: t.WrapSoft, Click: selectEntry, Style: t.Style{Width: t.Flex(1), ForegroundColor: muted}})
-		}
-		return t.Row{
-			ID: "review-entry-" + thread.ID, Spacing: 1,
-			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1, Bottom: 1}, BackgroundColor: bg},
-			Click: selectEntry,
+		return t.Column{
+			ID: "review-entry-" + thread.ID, Click: selectEntry,
+			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}, BackgroundColor: bg},
 			Children: []t.Widget{
-				t.Text{Content: marker, Click: selectEntry, Style: t.Style{ForegroundColor: markerColor, Bold: true}},
-				t.Column{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: children},
+				t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
+					ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(reviewEntryRange(thread.Anchor), label)}, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+					t.Spacer{Width: t.Cells(1)},
+					t.Text{Content: status, Click: selectEntry, Style: t.Style{ForegroundColor: statusColor}},
+				}},
+				ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
 			},
 		}
 	}
-	header := t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface}, Children: []t.Widget{
-		t.Text{Content: "REVIEW", Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}},
-		t.Text{Content: fmt.Sprintf("%d open", open), Style: t.Style{ForegroundColor: theme.TextMuted}},
+	drafts := 0
+	for _, thread := range items {
+		if !thread.Submitted {
+			drafts++
+		}
+	}
+	header := t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
+		navigatorHeader{Text: t.Text{Content: "Comments", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1)}}, total: len(items), open: open, drafts: drafts, theme: theme},
 	}}
 	navigator := t.Dock{Top: []t.Widget{header}, Body: t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}}
 	return t.SplitPane{
@@ -195,4 +201,81 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		First: files, Second: navigator, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 		OnExitFocus: func() { a.reviewDividerActive.Set(false); t.RequestFocus(reviewListID) },
 	}
+}
+
+// ellipsisText draws one line of spans, ending in "…" when it would overflow.
+type ellipsisText struct{ t.Text }
+
+func (e ellipsisText) Build(t.BuildContext) t.Widget { return e }
+func (e ellipsisText) Render(ctx *t.RenderContext) {
+	text := e.Text
+	text.Content = ""
+	text.Spans = truncateSpans(e.Spans, ctx.Width)
+	text.Render(ctx)
+}
+
+func truncateSpans(spans []t.Span, width int) []t.Span {
+	var out []t.Span
+	used := 0
+	for _, span := range spans {
+		w := ansi.StringWidth(span.Text)
+		if used+w <= width {
+			out = append(out, span)
+			used += w
+			continue
+		}
+		span.Text = ansi.Truncate(span.Text, max(0, width-used), "…")
+		return append(out, span)
+	}
+	return out
+}
+
+func spansWidth(spans []t.Span) int {
+	w := 0
+	for _, span := range spans {
+		w += ansi.StringWidth(span.Text)
+	}
+	return w
+}
+
+// navigatorHeader mirrors the file list's "Changes · N  +a −b" header, and
+// sheds detail rather than clipping words when the sidebar is narrow.
+type navigatorHeader struct {
+	t.Text
+	total, open, drafts int
+	theme               t.ThemeData
+}
+
+func (h navigatorHeader) Build(t.BuildContext) t.Widget { return h }
+func (h navigatorHeader) Render(ctx *t.RenderContext) {
+	// Drafts are not open yet: they reach the agent only when submitted.
+	var full, short []t.Span
+	if h.open > 0 || h.drafts == 0 {
+		full = append(full, t.ColorSpan(fmt.Sprintf("%d open", h.open), h.theme.Info))
+		short = append(short, t.ColorSpan(fmt.Sprint(h.open), h.theme.Info))
+	}
+	if h.drafts > 0 {
+		if len(full) > 0 {
+			full, short = append(full, t.PlainSpan(" ")), append(short, t.PlainSpan(" "))
+		}
+		full = append(full, t.ColorSpan(fmt.Sprintf("%d draft", h.drafts), h.theme.Warning))
+		short = append(short, t.ColorSpan(fmt.Sprint(h.drafts), h.theme.Warning))
+	}
+	variants := []struct {
+		left  string
+		right []t.Span
+	}{{fmt.Sprintf("Comments · %d", h.total), full}, {"Comments", full}, {"Comments", short}}
+	pick := variants[len(variants)-1]
+	for _, v := range variants {
+		if ansi.StringWidth(v.left)+2+spansWidth(v.right) <= ctx.Width {
+			pick = v
+			break
+		}
+	}
+	gap := max(1, ctx.Width-ansi.StringWidth(pick.left)-spansWidth(pick.right))
+	spans := append([]t.Span{t.ColorSpan(pick.left, h.theme.TextMuted), t.PlainSpan(strings.Repeat(" ", gap))}, pick.right...)
+	text := h.Text
+	text.Content = ""
+	text.Spans = truncateSpans(spans, ctx.Width)
+	text.Render(ctx)
 }
