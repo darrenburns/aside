@@ -2,14 +2,14 @@ version: 2
 project_name: aside
 
 builds:
-  - main: .
+  - main: ./cmd/aside
     binary: aside
     env: [CGO_ENABLED=0]
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     ldflags:
       - -s -w
-      - -X main.version={{.Version}}
+      - -X github.com/darrenburns/aside/internal/app.version={{.Version}}
 
 archives:
   - formats: [tar.gz]

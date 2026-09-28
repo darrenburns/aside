@@ -1,0 +1,75 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	t "github.com/darrenburns/terma"
+)
+
+const themeAliasCatpuccin = "catpuccin"
+
+func startupInitialStateFromFlags(viewMode, themeName, intralineStyle string) (AsideInitialState, error) {
+	layoutMode, err := parseDiffLayoutMode(viewMode)
+	if err != nil {
+		return AsideInitialState{}, err
+	}
+
+	parsedThemeName, err := parseThemeName(themeName)
+	if err != nil {
+		return AsideInitialState{}, err
+	}
+
+	parsedIntralineStyle, err := parseIntralineStyleMode(intralineStyle)
+	if err != nil {
+		return AsideInitialState{}, err
+	}
+
+	return AsideInitialState{
+		LayoutMode:     layoutMode,
+		ThemeName:      parsedThemeName,
+		IntralineStyle: parsedIntralineStyle,
+	}, nil
+}
+
+func parseDiffLayoutMode(value string) (DiffLayoutMode, error) {
+	switch normalizeCLIValue(value) {
+	case "unified":
+		return DiffLayoutUnified, nil
+	case "split", "side-by-side", "sidebyside":
+		return DiffLayoutSideBySide, nil
+	default:
+		return DiffLayoutUnified, fmt.Errorf("invalid --view value %q (expected \"unified\" or \"split\")", value)
+	}
+}
+
+func parseIntralineStyleMode(value string) (IntralineStyleMode, error) {
+	switch normalizeCLIValue(value) {
+	case "background", "bg":
+		return IntralineStyleModeBackground, nil
+	case "underline":
+		return IntralineStyleModeUnderline, nil
+	case "off":
+		return IntralineStyleModeOff, nil
+	default:
+		return IntralineStyleModeBackground, fmt.Errorf("invalid --intraline-style value %q (expected \"background\", \"underline\", or \"off\")", value)
+	}
+}
+
+func parseThemeName(value string) (string, error) {
+	normalized := normalizeCLIValue(value)
+	if normalized == themeAliasCatpuccin {
+		normalized = t.ThemeNameCatppuccin
+	}
+	if _, ok := t.GetTheme(normalized); ok {
+		return normalized, nil
+	}
+	return "", fmt.Errorf("invalid --theme value %q (available themes: %s)", value, strings.Join(t.ThemeNames(), ", "))
+}
+
+func normalizeCLIValue(value string) string {
+	normalized := strings.TrimSpace(strings.ToLower(value))
+	normalized = strings.ReplaceAll(normalized, "_", "-")
+	normalized = strings.ReplaceAll(normalized, " ", "-")
+	return normalized
+}

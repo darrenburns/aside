@@ -1,6 +1,6 @@
 # Aside contributor guide
 
-Aside is a read-only repository browser with local inline conversations. Repository reads belong in `git.go`; review validation, identity, and persistence belong in `review.go`. UI, CLI, and MCP share that store. Agent setup is documented in `skills/aside-review/SKILL.md`.
+Aside is a read-only repository browser with local inline conversations. The command entry point is `cmd/aside`; the program lives in `internal/app`. Repository reads belong in `internal/app/git.go`; review validation, identity, and persistence belong in `internal/app/review.go`. UI, CLI, and MCP share that store. Agent setup is documented in `skills/aside-review/SKILL.md`.
 
 Preserve these invariants:
 
@@ -19,7 +19,7 @@ For rendering, layout, focus, keyboard, or mouse changes:
 1. Build Aside and the launcher, then run with a disposable repository and isolated data directory:
 
    ```sh
-   go build -o /tmp/aside .
+   go build -o /tmp/aside ./cmd/aside
    (cd ../terma && go build -o /tmp/terma-browser ./cmd/terma-browser)
    ASIDE_DATA_DIR=/tmp/aside-test-reviews /tmp/terma-browser -- /tmp/aside --repo /path/to/fixture --no-config
    ```

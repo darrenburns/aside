@@ -15,7 +15,7 @@ The initial feedback presentation was replaced during verification. **Comments a
 | Check | Observed result | Evidence |
 | --- | --- | --- |
 | Full Go suite | **181 passed cases including subtests; 0 failures** | [Machine-readable test log](../snapshot-output/evidence/tests.jsonl) |
-| UI snapshots | **6 passed**, each rendered and visually inspected | [Goldens](../testdata/) |
+| UI snapshots | **6 passed**, each rendered and visually inspected | [Goldens](../internal/app/testdata/) |
 | Race detector | **Passed** | [Race result](../snapshot-output/evidence/race.txt) |
 | Static analysis | **`go vet ./...` passed**, no diagnostics | [Summary](../snapshot-output/evidence/summary.json) |
 | Builds | macOS arm64 built and run; Linux amd64 and Windows amd64 cross-compiled | [Summary](../snapshot-output/evidence/summary.json) |
@@ -92,7 +92,7 @@ From the Aside checkout:
 go test ./...
 go test -race ./...
 go vet ./...
-go build -o /tmp/aside .
+go build -o /tmp/aside ./cmd/aside
 (cd ../terma && go build -o /tmp/terma-browser ./cmd/terma-browser)
 ASIDE_DATA_DIR=/tmp/aside-test-reviews /tmp/terma-browser -- /tmp/aside --repo /path/to/disposable-fixture --no-config
 ```

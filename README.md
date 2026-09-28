@@ -15,7 +15,7 @@ code/
 ```
 
 ```sh
-go build -o aside .
+go build -o aside ./cmd/aside
 ./aside --repo /path/to/project
 ./aside --repo /path/to/project --base main --head feature
 ./aside --repo /path/to/project --pr 123
@@ -104,13 +104,13 @@ Configuration lives in the XDG config directory under `aside/config.yaml`. Suppo
 
 ## Verification
 
-Run `go test ./...`, `go test -race ./...`, and `go vet ./...`. Visual goldens are under `testdata/`; intentional changes use `UPDATE_SNAPSHOTS=1 go test ./...` and require visual inspection.
+Run `go test ./...`, `go test -race ./...`, and `go vet ./...`. Visual goldens are under `internal/app/testdata/`; intentional changes use `UPDATE_SNAPSHOTS=1 go test ./...` and require visual inspection.
 
 Browser verification runs the real native app through a PTY:
 
 ```sh
 (cd ../terma && go build -o /tmp/terma-browser ./cmd/terma-browser)
-go build -o /tmp/aside .
+go build -o /tmp/aside ./cmd/aside
 ASIDE_DATA_DIR=/tmp/aside-test-reviews /tmp/terma-browser -- /tmp/aside --repo /path/to/disposable-fixture --no-config
 ```
 
