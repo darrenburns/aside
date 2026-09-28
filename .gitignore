@@ -35,3 +35,4 @@ go.work.sum
 .deps/
 snapshot-output/*
 !snapshot-output/evidence/
+.claude/
