@@ -23,6 +23,8 @@ The real binary ran in a PTY (tmux, 110×30, SGR mouse) against a disposable rep
 | `n`, `j`, `j`, Enter, Shift+Down, `c` | Line cursor on the first change, extended over the replacement | `OLD 61 → NEW 61` comment |
 | Split view, drag in the left gutter from the step007 row down one row | Whole rows on both sides | `New comment · OLD 11–12 → NEW 11–12`, rails in both panes |
 | `o` | Review panel focused | `Comments · 1  1 draft`, entry `OLD 61 → NEW 61  draft` |
+| 12-row terminal, `j` ×4 then `k` ×3 | Each selected hunk visible in the same frame | Hunks 1→2→3 and back each shown on the keypress that selects them (previously one keypress late) |
+| `j`, comment, Ctrl+S, `j`, `j` | Reveal still works after sections are rebuilt | Hunks 2 and 3 revealed |
 | `aside mcp`: `aside_publish` with `old`/`new` | Accepted; feedback quotes the diff | Two-sided threads exported with `-`/`+` quotes |
 
 Screenshots: `snapshot-output/evidence/two-sided-hunk-composer.png`, `line-cursor-replacement-comment.png`, `split-gutter-drag-composer.png`, `review-panel.png`.

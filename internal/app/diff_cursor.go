@@ -192,7 +192,15 @@ func (a *Aside) cursorEscape() {
 func (a *Aside) setCursor(anchor, head int) {
 	a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.mode.Peek(), Anchor: anchor, Head: head}
 	a.applyCursor()
-	a.pendingCursorReveal = true
+	// Selecting rows does not move any code, so the last layout still places
+	// them: scroll now, in the same frame as the move. Code that has not been
+	// laid out yet is revealed after its layout instead.
+	if offset, ok := a.cursorRevealOffset(); ok {
+		a.scroll.Offset.Set(offset)
+		a.pendingCursorReveal = false
+	} else {
+		a.pendingCursorReveal = true
+	}
 	a.bump()
 }
 
@@ -281,8 +289,9 @@ func (a *Aside) firstVisibleRow() int {
 	return 0
 }
 
-// revealCursor scrolls the selected rows into view after layout, keeping a
-// little context around them; a hunk taller than the viewport shows its start.
+// revealCursor handles a cursor set before its code was laid out (a new file,
+// or sections rebuilt by a comment). Layout has already fixed this frame's
+// scroll position, so the scroll is dispatched to take effect in the next one.
 func (a *Aside) revealCursor() {
 	if !a.pendingCursorReveal {
 		return
@@ -291,6 +300,18 @@ func (a *Aside) revealCursor() {
 		a.pendingCursorReveal = false
 		return
 	}
+	offset, ok := a.cursorRevealOffset()
+	if !ok {
+		return
+	}
+	a.pendingCursorReveal = false
+	t.Dispatch(func() { a.scroll.Offset.Set(offset) })
+}
+
+// cursorRevealOffset is the scroll offset that shows the selected rows with a
+// little context around them; a hunk taller than the viewport shows its start.
+// It needs the selected section's measured bounds from the latest layout.
+func (a *Aside) cursorRevealOffset() (int, bool) {
 	height := a.reviewViewportHeight
 	var section *reviewSection
 	for i := range a.sections {
@@ -299,14 +320,13 @@ func (a *Aside) revealCursor() {
 		}
 	}
 	if section == nil || height <= 0 {
-		return
+		return 0, false
 	}
 	bounds, ok := a.codeBounds[section.Code]
 	start, end, selected := section.Code.SelectedRows()
 	if !ok || !selected {
-		return
+		return 0, false
 	}
-	a.pendingCursorReveal = false
 	top, bottom, y := 0, 0, bounds.Y
 	for i, h := range a.sectionRowHeights(*section, bounds.Width) {
 		if i == start {
@@ -327,7 +347,7 @@ func (a *Aside) revealCursor() {
 	case bottom > offset+height-margin:
 		offset = bottom - height + margin
 	}
-	a.scroll.Offset.Set(clampInt(offset, 0, max(0, a.reviewContentHeight-height)))
+	return clampInt(offset, 0, max(0, a.reviewContentHeight-height)), true
 }
 
 // Keybinds belong to the focused diff content, ahead of the scroll container
