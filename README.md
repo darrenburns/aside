@@ -73,6 +73,8 @@ See the [dvdev comparison and polish verification](docs/polish-verification.md) 
 4. Press `f` or **Submit feedback** to submit drafts and copy the open conversations with their exact code references and quoted lines. Paste into your agent, or ask it to read Aside feedback.
 5. Use **Reply**, or `[`/`]` then `e`, to reply inside a submitted thread. Replies are immediately available to the agent. **Resolve** / `x` resolves or reopens a thread. Submitted messages cannot be edited or discarded, because an agent may already have read them; reply with a correction instead.
 
+Comment text is Markdown (CommonMark with GitHub tables, task lists and strikethrough). Cards render emphasis, inline code, lists, quotes, links with their targets, and fenced code blocks highlighted by language; editors, clipboard exports and agent interfaces keep the original source. Nothing is fetched or executed: images are described, raw HTML and terminal escape sequences are shown as inert text.
+
 Native clipboard helpers are used where available. Remote terminals fall back to OSC 52 and report delivery as unconfirmed. You can always export Markdown:
 
 ```sh

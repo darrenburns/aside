@@ -1,0 +1,91 @@
+{
+  "feature": "Markdown in comments",
+  "failures": 0,
+  "scenarios": [
+    {
+      "title": "An agent’s Markdown finding",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Agent publishes a finding with bold, inline code, a numbered list, a Go block, a quote, a task list and a link; open it with ]",
+          "expected": "Rendered as formatted text: no Markdown syntax visible, code block highlighted, link target shown",
+          "observed": "numbered: true; code line: true; quote bar: true; tasks: true; link: true; raw syntax: none",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/01-agent-finding.jpg"
+        },
+        {
+          "action": "Review navigator preview",
+          "expected": "First line with Markdown removed",
+          "observed": "preview: \"Whitespace-only names produce …\"; asterisks in sidebar: false",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Writing Markdown yourself",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Reply with Markdown",
+          "expected": "The editor shows the raw Markdown you type",
+          "observed": "raw in editor: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/02-reply-editor.jpg"
+        },
+        {
+          "action": "Ctrl+S",
+          "expected": "The saved reply renders the Markdown",
+          "observed": "rendered: true; raw ** visible: false",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/03-reply-rendered.jpg"
+        },
+        {
+          "action": "Write a draft with a heading and inline code, save it, then press e to edit",
+          "expected": "Draft renders as Markdown; the edit editor shows the original Markdown source",
+          "observed": "editor has \"## Nit\": true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/04-edit-shows-source.jpg"
+        },
+        {
+          "action": "Press f to submit, then read as the agent",
+          "expected": "Clipboard export and agent API keep the exact Markdown source",
+          "observed": "clipboard has \"## Nit\": true; agent body has backticks: true",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Content that must not be interpreted",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Agent publishes raw HTML, an image, terminal escape sequences, an unknown language and an unterminated fence",
+          "expected": "Shown as inert text: HTML verbatim, image described not fetched, escapes neutralised (no red text), unknown language plain",
+          "observed": "script shown as text: true; image: true; escape neutralised: true; plain block: true; unterminated: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/05-inert-content.jpg"
+        }
+      ]
+    },
+    {
+      "title": "Narrow terminal, split view and a light theme",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "At 64 columns, open a comment with a very long code line",
+          "expected": "The code line wraps within the card; nothing is cut off",
+          "observed": "wrapped tail visible: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/06-narrow-wrap.jpg"
+        },
+        {
+          "action": "Split view with the Catppuccin Latte light theme",
+          "expected": "Card renders the same Markdown with theme colours",
+          "observed": "split: true; code visible: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/markdown/07-split-light.jpg"
+        }
+      ]
+    }
+  ]
+}

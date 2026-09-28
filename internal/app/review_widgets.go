@@ -223,7 +223,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		children = append(children, t.Spacer{Height: t.Cells(1)})
 		children = append(children,
 			t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Secondary}},
-			t.Text{Content: safeText(message.Body), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Text}},
+			markdownBody(message.Body, theme),
 		)
 	}
 	reply := func() {
