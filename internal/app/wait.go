@@ -66,7 +66,7 @@ func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, si
 		if err != nil {
 			return FeedbackResult{}, err
 		}
-		if seen == nil || !os.SameFile(seen, info) || !seen.ModTime().Equal(info.ModTime()) || seen.Size() != info.Size() {
+		if reviewFileChanged(seen, info) {
 			seen = info
 			r, err := store.Read(id)
 			if errors.Is(err, os.ErrNotExist) {
@@ -88,6 +88,13 @@ func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, si
 		case <-time.After(poll):
 		}
 	}
+}
+
+// reviewFileChanged reports whether the review file was replaced since seen.
+// Writers rename a complete new file into place, so its identity, size or
+// modification time differs after every committed change.
+func reviewFileChanged(seen, info os.FileInfo) bool {
+	return seen == nil || !os.SameFile(seen, info) || !seen.ModTime().Equal(info.ModTime()) || seen.Size() != info.Size()
 }
 
 // runWaitCLI exits 0 with feedback, 2 on timeout, and 130 when interrupted, so
