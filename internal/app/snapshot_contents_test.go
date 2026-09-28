@@ -84,6 +84,34 @@ func TestCaptureStoresBothSidesOfChangedFiles(tt *testing.T) {
 	require.ErrorContains(tt, err, "corrupt")
 }
 
+func TestCaptureEmptyAddedAndDeletedFiles(tt *testing.T) {
+	repo, _, _ := contentRepo(tt)
+	require.NoError(tt, os.WriteFile(filepath.Join(repo, "gone.txt"), nil, 0600))
+	testGit(tt, repo, "add", "gone.txt")
+	testGit(tt, repo, "commit", "-qm", "empty file")
+	require.NoError(tt, os.Remove(filepath.Join(repo, "gone.txt")))
+	require.NoError(tt, os.WriteFile(filepath.Join(repo, "untracked-empty.txt"), nil, 0600))
+	testGit(tt, repo, "checkout", "-qb", "feature")
+	require.NoError(tt, os.WriteFile(filepath.Join(repo, "committed-empty.txt"), nil, 0600))
+	testGit(tt, repo, "add", "committed-empty.txt")
+	testGit(tt, repo, "commit", "-qm", "add empty")
+
+	snap, err := captureWorkingTree(repo)
+	require.NoError(tt, err)
+	for _, path := range []string{"gone.txt", "untracked-empty.txt"} {
+		entry := contentsFor(snap, path)
+		require.Empty(tt, entry.Missing, path)
+	}
+	require.NotEmpty(tt, contentsFor(snap, "gone.txt").Old)
+	require.Empty(tt, contentsFor(snap, "gone.txt").New, "a deleted file has no new side")
+	require.Empty(tt, contentsFor(snap, "untracked-empty.txt").Old, "an added file has no old side")
+	require.NotEmpty(tt, contentsFor(snap, "untracked-empty.txt").New)
+
+	branch, err := captureRange(repo, "HEAD~1", "HEAD")
+	require.NoError(tt, err)
+	require.Empty(tt, contentsFor(branch, "committed-empty.txt").Missing, "an empty file added in a commit has no old side to read")
+}
+
 func TestCaptureRejectsTextThatDisagreesWithTheDiff(tt *testing.T) {
 	repo, _, _ := contentRepo(tt)
 	head := testGit(tt, repo, "rev-parse", "HEAD")
