@@ -1,0 +1,95 @@
+{
+  "feature": "aside review wait",
+  "failures": 0,
+  "scenarios": [
+    {
+      "title": "The agent sleeps until you reply in Aside",
+      "kind": "happy",
+      "steps": [
+        {
+          "action": "Agent publishes a finding, then runs `aside review wait --since <revision> --format markdown` in a terminal",
+          "expected": "The command blocks and prints nothing while the user has not responded",
+          "observed": "after 2.5 s the terminal shows only the command line; exited: false",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/wait/01-agent-waiting.jpg"
+        },
+        {
+          "action": "In Aside, reply to the finding and press Ctrl+S",
+          "expected": "The waiting command exits 0 within ~1 s and prints the new reply as Markdown with the review revision",
+          "observed": "exited 0 after 589 ms; output has reply: true; has revision line: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/wait/03-agent-woken.jpg"
+        }
+      ]
+    },
+    {
+      "title": "The agent's own activity never wakes it",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Agent reads revision 3, starts `wait --since 3`, then replies and marks the thread addressed via the CLI",
+          "expected": "Still waiting: both changes are the agent’s own",
+          "observed": "running after 2 s: true",
+          "pass": true
+        },
+        {
+          "action": "Run `wait` without --since now that the agent has answered everything",
+          "expected": "Nothing is pending, so it waits and times out (exit 2)",
+          "observed": "exit 2 after 1530 ms",
+          "pass": true
+        },
+        {
+          "action": "In Aside, resolve the addressed thread (x)",
+          "expected": "Still waiting: resolved threads are not feedback",
+          "observed": "running: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/wait/05-resolved-no-wake.jpg"
+        },
+        {
+          "action": "Write a new comment and save it as a draft",
+          "expected": "Still waiting: drafts are private until submitted",
+          "observed": "running: true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/wait/06-draft-no-wake.jpg"
+        },
+        {
+          "action": "Press f to submit the draft",
+          "expected": "wait exits 0 with JSON containing only the newly submitted thread (not the resolved one)",
+          "observed": "exit 0 after 431 ms; threads: \"Should an empty title return \"untitled\"?\"; revision: 8",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Feedback that is already waiting returns immediately",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Run `wait` again without --since while that submitted question is unanswered",
+          "expected": "Returns at once (exit 0) with the unanswered thread, so an agent never sleeps on pending feedback",
+          "observed": "exit 0 after 26 ms",
+          "pass": true
+        },
+        {
+          "action": "Run `wait --since <revision from that output> --timeout 2s`",
+          "expected": "Waits for newer changes only; times out with exit 2 and a hint on stderr",
+          "observed": "exit 2 after 2022 ms; stderr: aside: no new feedback within 2s; run the command again to keep waiting",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "title": "Timeouts, interrupts and errors in a real terminal",
+      "kind": "edge",
+      "steps": [
+        {
+          "action": "Run timeout, unknown ID, malformed ID, negative --since, bad --timeout, wrong repository, then Ctrl+C",
+          "expected": "Exit 2 for the timeout, 1 for each error with a clear message, 130 for Ctrl+C",
+          "observed": "statuses: 2, 1, 1, 1, 1, 1, 130; messages: timeout=true, missing=true, invalid=true, since=true, duration=true, repo=true, interrupted=true",
+          "pass": true,
+          "shot": "/Users/darrenburns/code/aside/.claude/worktrees/aside-stack/snapshot-output/evidence/wait/07-errors-and-interrupt.jpg"
+        }
+      ]
+    }
+  ]
+}

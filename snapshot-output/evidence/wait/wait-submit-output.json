@@ -1,0 +1,30 @@
+{
+  "id": "513a05c9d68d7d08d755dab2",
+  "revision": 8,
+  "threads": [
+    {
+      "id": "7e640c5348b1e164ebe00788",
+      "anchor": {
+        "id": "33589e6c6f50aafe3e893ff6",
+        "snapshot": "8cb797b5dd051ba52884249f",
+        "path": "slug.go",
+        "side": "new",
+        "start": 7,
+        "end": 7,
+        "quote": "\ttitle = strings.TrimSpace(title)"
+      },
+      "kind": "feedback",
+      "status": "open",
+      "submitted": true,
+      "messages": [
+        {
+          "author": "you",
+          "body": "Should an empty title return \"untitled\"?"
+        }
+      ],
+      "revision": 8,
+      "updated_by": "you"
+    }
+  ],
+  "markdown": "# Aside feedback: wait · Working changes\n\nReview: 513a05c9d68d7d08d755dab2\nRepository: /Users/darrenburns/.claude/jobs/5af31301/tmp/fixtures/wait\nCurrent snapshot: 8cb797b5dd051ba52884249f\nRevision: 8\n\n## slug.go — new lines 7–7 [open]\n\nThread: 7e640c5348b1e164ebe00788\nSnapshot: 8cb797b5dd051ba52884249f\n\n    \ttitle = strings.TrimSpace(title)\n\nyou: Should an empty title return \"untitled\"?\n"
+}

@@ -24,7 +24,17 @@ Read `aside_feedback` with the review ID and optional `since` revision cursor. O
 
 Perform only the work authorized by the user. Reply using `aside_reply` with `id`, `thread`, `author`, and `body`, including a concrete account of the change and verification. Use `aside_status` with `status: "addressed"` when ready for user verification; the user resolves the conversation. Read back the saved thread to confirm the reply. Retain the returned revision for the next incremental feedback read.
 
-Submitting feedback does not wake an idle agent. At the end of an authorized feedback pass, report completion or what needs user input; do not imply that a future background watch is running.
+## Wait for the next round
+
+When the user wants you to keep going after a feedback pass, wait for their response instead of stopping. Run `aside review wait --id REVIEW_ID --since REVISION`, passing the `revision` from your latest `aside_feedback` read (or omit `--since` to return as soon as any submitted feedback is unanswered). In Claude Code, run it as a background command so you are notified when it exits:
+
+- Exit 0: the user submitted, replied to, or reopened feedback. The output is the same payload as `feedback` (JSON, or Markdown with `--format markdown`), limited to those threads. Address them, then wait again with the new `revision`.
+- Exit 2: nothing arrived before `--timeout` (default 30m; `0` waits indefinitely). Report and stop, or wait again if the user asked you to keep watching.
+- Exit 1: an error such as an unknown review; exit 130 if interrupted.
+
+Your own replies and `addressed` changes never end a wait, and neither do drafts or resolved threads. With MCP, `aside_wait` blocks for up to `timeout` seconds (default 300, maximum 3600) and returns `timed_out: true` when nothing arrives; this holds up your turn, so prefer the background CLI command where you can.
+
+Without a running wait, submitting feedback does not wake an idle agent. At the end of a feedback pass, report completion or what needs user input; only say a wait is running if you started one.
 
 ## CLI fallback
 
@@ -38,6 +48,7 @@ aside review publish --input /tmp/aside-findings.json
 aside review feedback --id REVIEW_ID --since 0
 aside review reply --id REVIEW_ID --thread THREAD_ID --author agent --body 'Added the regression test; go test ./... passed.'
 aside review status --id REVIEW_ID --thread THREAD_ID --status addressed
+aside review wait --id REVIEW_ID --since REVISION --format markdown
 ```
 
 The publication file contains one request:

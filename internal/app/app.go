@@ -374,7 +374,7 @@ func (a *Aside) saveComment() {
 	var err error
 	switch a.compose {
 	case composeReply:
-		r, err = a.store.Reply(a.review.ID, a.activeThread, "you", a.editor.GetText())
+		r, err = a.store.Reply(a.review.ID, a.activeThread, localUser, a.editor.GetText())
 	case composeEdit:
 		if strings.TrimSpace(a.editor.GetText()) == "" {
 			a.status.Set("Comment is empty · Esc keeps the draft, x discards it")
@@ -383,7 +383,7 @@ func (a *Aside) saveComment() {
 		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
 	default:
 		p := a.pending
-		r, err = a.store.Publish(a.review.ID, "you", []AnnotationInput{{Key: fmt.Sprintf("draft-%d", time.Now().UnixNano()), Snapshot: p.Snapshot, Path: p.Path, Side: p.Side, Start: p.Start, End: p.End, Kind: "feedback", Body: a.editor.GetText()}}, false)
+		r, err = a.store.Publish(a.review.ID, localUser, []AnnotationInput{{Key: fmt.Sprintf("draft-%d", time.Now().UnixNano()), Snapshot: p.Snapshot, Path: p.Path, Side: p.Side, Start: p.Start, End: p.End, Kind: "feedback", Body: a.editor.GetText()}}, false)
 	}
 	if err != nil {
 		a.status.Set(err.Error())
@@ -567,7 +567,7 @@ func (a *Aside) toggleResolved() {
 			if thread.Status == status {
 				status = "open"
 			}
-			r, err := a.store.SetStatus(a.review.ID, thread.ID, status)
+			r, err := a.store.SetStatus(a.review.ID, thread.ID, status, localUser)
 			if err != nil {
 				a.status.Set(err.Error())
 				return
