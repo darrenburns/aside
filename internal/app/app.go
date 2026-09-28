@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -632,18 +633,34 @@ func (a *Aside) refresh() {
 // event loop. It never alters selection while the user is composing or dragging.
 func (a *Aside) Watch(ctx context.Context) {
 	id := a.review.ID
+	path, err := a.store.path(id)
+	if err != nil {
+		return
+	}
 	go func() {
 		ticker := time.NewTicker(700 * time.Millisecond)
 		defer ticker.Stop()
+		// Parsing a large review is costly, so re-read only a replaced file and
+		// otherwise offer the last parsed copy again.
+		var seen os.FileInfo
+		var latest *Review
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				r, err := a.store.Read(id)
+				info, err := os.Stat(path)
 				if err != nil {
 					continue
 				}
+				if reviewFileChanged(seen, info) {
+					r, err := a.store.Read(id)
+					if err != nil {
+						continue
+					}
+					seen, latest = info, r
+				}
+				r := latest
 				t.Dispatch(func() {
 					a.receiveReview(r)
 				})
@@ -653,7 +670,7 @@ func (a *Aside) Watch(ctx context.Context) {
 }
 
 // Defer incoming updates until the user finishes a selection or composition.
-// Polling retries the same revision, so no update is lost.
+// Polling offers the same revision again, so no update is lost.
 func (a *Aside) receiveReview(r *Review) {
 	if r.Revision > a.review.Revision && !a.editing.Peek() && a.view.selectionAnchor.Peek() == nil {
 		a.apply(r)
