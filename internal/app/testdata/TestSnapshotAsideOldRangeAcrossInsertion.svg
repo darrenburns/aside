@@ -454,7 +454,7 @@
   <text x="218.0" y="66.8" fill="#878B9D">1</text>
   <text x="251.6" y="66.8" class="bold" fill="#114E52">package</text>
   <text x="318.8" y="66.8" fill="#4C4F69">main</text>
-  <text x="528.8" y="66.8" fill="#C4C9D4">▏</text>
+  <rect x="528.80" y="66.80" width="1.05" height="19.60" fill="#C4C9D4"/>
   <text x="537.2" y="66.8" fill="#878B9D">1</text>
   <text x="570.8" y="66.8" class="bold" fill="#114E52">package</text>
   <text x="638.0" y="66.8" fill="#4C4F69">main</text>
@@ -565,7 +565,7 @@
   <text x="335.6" y="86.4" fill="#4C4F69">()</text>
   <text x="360.8" y="86.4" fill="#49227D">string</text>
   <text x="419.6" y="86.4" fill="#4C4F69">{</text>
-  <text x="528.8" y="86.4" fill="#C4C9D4">▏</text>
+  <rect x="528.80" y="86.40" width="1.05" height="19.60" fill="#C4C9D4"/>
   <text x="537.2" y="86.4" fill="#878B9D">2</text>
   <text x="570.8" y="86.4" class="bold" fill="#114E52">func</text>
   <text x="612.8" y="86.4" fill="#7A406B">greet</text>
@@ -676,7 +676,7 @@
   <text x="218.0" y="106.0" fill="#D9DCE3">╱</text>
   <text x="226.4" y="106.0" class="bold" fill="#8839EF">│</text>
   <text x="234.8" y="106.0" fill="#D9DCE3">╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="528.8" y="106.0" fill="#A2CB9F">▏</text>
+  <rect x="528.80" y="106.00" width="1.05" height="19.60" fill="#A2CB9F"/>
   <text x="537.2" y="106.0" fill="#40A02B">3</text>
   <text x="554.0" y="106.0" fill="#40A02B">+</text>
   <text x="604.4" y="106.0" fill="#4C4F69">name</text>
@@ -786,7 +786,7 @@
   <text x="218.0" y="125.6" class="bold" fill="#FFFFFF">3│</text>
   <text x="285.2" y="125.6" class="bold" fill="#114E52">return</text>
   <text x="344.0" y="125.6" fill="#25551B">&#34;Hello&#34;</text>
-  <text x="528.8" y="125.6" fill="#C4C9D4">▏</text>
+  <rect x="528.80" y="125.60" width="1.05" height="19.60" fill="#C4C9D4"/>
   <text x="537.2" y="125.6" fill="#878B9D">4</text>
   <text x="604.4" y="125.6" class="bold" fill="#114E52">return</text>
   <text x="663.2" y="125.6" fill="#25551B">&#34;Hello&#34;</text>
@@ -1891,7 +1891,7 @@
   <text x="209.6" y="321.6" fill="#C0C3CE">│</text>
   <text x="218.0" y="321.6" fill="#878B9D">4</text>
   <text x="251.6" y="321.6" fill="#4C4F69">}</text>
-  <text x="528.8" y="321.6" fill="#C4C9D4">▏</text>
+  <rect x="528.80" y="321.60" width="1.05" height="19.60" fill="#C4C9D4"/>
   <text x="537.2" y="321.6" fill="#878B9D">5</text>
   <text x="570.8" y="321.6" fill="#4C4F69">}</text>
   <rect x="8.0" y="341.2" width="8.4" height="19.6" fill="#C8E0E4"/>
