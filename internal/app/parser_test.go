@@ -65,6 +65,20 @@ index 0000000..1111111
 	require.Equal(t, 0, second.Deletions)
 }
 
+func TestParseUnifiedDiff_EmptyAddedAndDeletedFiles(t *testing.T) {
+	raw := "diff --git a/empty.txt b/empty.txt\nnew file mode 100644\nindex 0000000..e69de29\n" +
+		"diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\nindex e69de29..0000000\n"
+	doc, err := parseUnifiedDiff(raw)
+	require.NoError(t, err)
+	require.Len(t, doc.Files, 2)
+	require.Equal(t, "", doc.Files[0].OldPath, "an empty added file has no old side")
+	require.Equal(t, "empty.txt", doc.Files[0].NewPath)
+	require.Equal(t, "empty.txt", doc.Files[0].DisplayPath)
+	require.Equal(t, "gone.txt", doc.Files[1].OldPath)
+	require.Equal(t, "", doc.Files[1].NewPath, "an empty deleted file has no new side")
+	require.Equal(t, "gone.txt", doc.Files[1].DisplayPath)
+}
+
 func TestParseUnifiedDiff_RenameAndBinary(t *testing.T) {
 	raw := `diff --git a/old.png b/new.png
 similarity index 100%

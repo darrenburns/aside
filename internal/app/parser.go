@@ -220,6 +220,11 @@ func applyFileHeaderMetadata(file *DiffFile, line string) {
 		file.OldPath = unquoteGitPath(strings.TrimPrefix(line, "rename from "))
 	case strings.HasPrefix(line, "rename to "):
 		file.NewPath = unquoteGitPath(strings.TrimPrefix(line, "rename to "))
+	// An empty added or deleted file has no ---/+++ lines to name the missing side.
+	case strings.HasPrefix(line, "new file mode "):
+		file.OldPath = ""
+	case strings.HasPrefix(line, "deleted file mode "):
+		file.NewPath = ""
 	case strings.HasPrefix(line, "Binary files "), strings.HasPrefix(line, "GIT binary patch"):
 		file.IsBinary = true
 	}
