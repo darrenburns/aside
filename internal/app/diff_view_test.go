@@ -767,7 +767,7 @@ func TestRenderSegments_ShowsSelectionIndicatorOnTraversedEmptyLine(tt *testing.
 	buffer := uv.NewBuffer(4, 1)
 	ctx := t.NewRenderContext(buffer, 4, 1, nil, nil, t.BuildContext{}, nil)
 
-	view.renderSegments(ctx, 0, 0, 4, nil, 0, 0, -1, true)
+	view.renderSegments(ctx, 0, 0, 4, nil, 0, 0, -1, true, false)
 
 	cell := buffer.CellAt(0, 0)
 	require.NotNil(tt, cell)
@@ -786,7 +786,7 @@ func TestRenderSegments_DoesNotShowSelectionIndicatorWhenEmptyLineIsOnlyBoundary
 	buffer := uv.NewBuffer(4, 1)
 	ctx := t.NewRenderContext(buffer, 4, 1, nil, nil, t.BuildContext{}, nil)
 
-	view.renderSegments(ctx, 0, 0, 4, nil, 0, 0, 0, true)
+	view.renderSegments(ctx, 0, 0, 4, nil, 0, 0, 0, true, false)
 
 	cell := buffer.CellAt(0, 0)
 	require.NotNil(tt, cell)

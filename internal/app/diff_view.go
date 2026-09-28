@@ -738,6 +738,10 @@ const sideEmptyHatchRune = "╱"
 const sideDividerRune = "▏"
 const emptyLineSelectionRune = "▌"
 
+// lineSelectionTint is how far a whole-line selection blends backgrounds toward
+// the selection colour, keeping a hint of the diff's red and green.
+const lineSelectionTint = .45
+
 func (d DiffView) layoutSideBySide(constraints t.Constraints, widthDim t.Dimension, heightDim t.Dimension, sideBySide *SideBySideRenderedFile) t.Size {
 	contentWidth := sideBySideNaturalWidth(sideBySide, d.HideChangeSigns)
 	contentHeight := 1
@@ -1323,7 +1327,7 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 		ctx.FillRect(0, row, ctx.Width, 1, d.lineSelectionBackground(line.Kind))
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, DiffSelectionLaneShared)
-	d.renderSegments(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection)
+	d.renderSegments(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(rowIdx))
 }
 
 func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int) {
@@ -1521,7 +1525,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		contentScrollX = wrapRow * visibleWidth
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, laneForSideCell(isLeft))
-	d.renderSegments(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection)
+	d.renderSegments(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(rowIdx))
 }
 
 // lineSelectionBackground tints a whole selected row, keeping a hint of its
@@ -1531,7 +1535,7 @@ func (d DiffView) lineSelectionBackground(kind RenderedLineKind) t.Color {
 	if style, ok := d.Palette.LineStyleForKind(kind); ok && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
 		bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
 	}
-	return bg.Blend(d.Palette.SelectionBackground(), .45)
+	return bg.Blend(d.Palette.SelectionBackground(), lineSelectionTint)
 }
 
 func (d DiffView) renderSideEmptyCellHatch(ctx *t.RenderContext, row int, startX int, width int) {
@@ -1656,10 +1660,12 @@ func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, 
 	}
 
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForUnifiedLine(lineIdx)
-	d.renderSegments(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection)
+	d.renderSegments(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(lineIdx))
 }
 
-func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool) {
+// lineSelected tints segments that paint their own background (intraline
+// highlights) the same way as the whole-line selection tints the row.
+func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, lineSelected bool) {
 	if row < 0 || row >= ctx.Height || visibleWidth <= 0 {
 		return
 	}
@@ -1700,6 +1706,9 @@ func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visi
 			drawX := startX + (contentCol - scrollX)
 			if drawX >= startX && drawX < startX+visibleWidth {
 				drawStyle := style
+				if lineSelected && drawStyle.BackgroundColor != nil && drawStyle.BackgroundColor.IsSet() {
+					drawStyle.BackgroundColor = drawStyle.BackgroundColor.ColorAt(1, 1, 0, 0).Blend(d.Palette.SelectionBackground(), lineSelectionTint)
+				}
 				if hasSelection && selectionContainsGrapheme(graphemeIdx, selectionStart, selectionEnd) {
 					drawStyle.BackgroundColor = d.Palette.SelectionBackground()
 				}
