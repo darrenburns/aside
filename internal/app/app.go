@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -62,40 +63,65 @@ const (
 	filterID           = "aside-filter"
 )
 
+// Aside is the shell: layout, appearance, palettes, and the set of open
+// worktree workspaces. The active workspace is embedded, so browsing and review
+// code reads the current worktree's state directly.
 type Aside struct {
+	*workspace
+	workspaces map[string]*workspace // Loaded workspaces by review ID.
+
 	palette            *t.CommandPaletteState
+	switcher           *t.CommandPaletteState
 	themeBeforePreview string
 	hardWrap           t.Signal[bool]
 	hideSigns          t.Signal[bool]
 	sidebarVisible     t.Signal[bool]
 	dividerActive      t.Signal[bool]
 	dividerHovered     t.Signal[bool]
-	positions          map[browsePositionKey]browsePosition
-	seen               map[string]string
 	diffRatio          t.Signal[float64]
 	store              ReviewStore
-	review             *Review
-	tree               *t.TreeState[DiffTreeNodeData]
-	treeScroll         *t.ScrollState
-	scroll             *t.ScrollState
-	view               *DiffViewState
 	split              *t.SplitPaneState
-	editor             *t.TextAreaState
-	filter             *t.TextInputState
 	version            t.Signal[int]
 	mode               t.Signal[DiffLayoutMode]
 	status             t.Signal[string]
-	editing            t.Signal[bool]
-	filtering          t.Signal[bool]
-	allFiles           t.Signal[bool]
-	files              map[string]*DiffFile
-	paths              []string
-	treePaths          map[string][]int
-	active             string
-	activeThread       string
-	pending            ReviewAnchor
-	compose            composeMode
-	discarding         string
+	intra              IntralineStyleMode
+	copyFeedback       func(string) error
+
+	worktrees []worktreeEntry // Latest discovery results, most urgent first.
+	loading   string          // Review ID being captured for a switch.
+	watchedID atomic.Pointer[string]
+
+	reviewSplit         *t.SplitPaneState
+	reviewDividerActive t.Signal[bool]
+
+	reviewViewportWidth  int
+	reviewViewportHeight int
+}
+
+// workspace holds everything that belongs to one review: its files, cursor,
+// scroll positions, seen marks, filter, and any comment being composed.
+type workspace struct {
+	review       *Review
+	meta         worktreeEntry // Zero for PR, range, and saved reviews.
+	tree         *t.TreeState[DiffTreeNodeData]
+	treeScroll   *t.ScrollState
+	scroll       *t.ScrollState
+	view         *DiffViewState
+	editor       *t.TextAreaState
+	filter       *t.TextInputState
+	editing      t.Signal[bool]
+	filtering    t.Signal[bool]
+	allFiles     t.Signal[bool]
+	positions    map[browsePositionKey]browsePosition
+	seen         map[string]string
+	files        map[string]*DiffFile
+	paths        []string
+	treePaths    map[string][]int
+	active       string
+	activeThread string
+	pending      ReviewAnchor
+	compose      composeMode
+	discarding   string
 
 	// Full-file context and snapshot comparison (see context_view.go).
 	texts         map[string]textResult
@@ -103,8 +129,6 @@ type Aside struct {
 	openGaps      map[string]map[int]bool
 	compareFrom   string
 	comparisons   map[string]*DiffDocument
-	intra         IntralineStyleMode
-	copyFeedback  func(string) error
 	sections      []reviewSection
 	threadBounds  map[string]t.Rect
 	codeBounds    map[*DiffViewState]t.Rect
@@ -119,32 +143,41 @@ type Aside struct {
 
 	reviewList          *t.ListState[ReviewThread]
 	reviewListScroll    *t.ScrollState
-	reviewSplit         *t.SplitPaneState
-	reviewDividerActive t.Signal[bool]
-
-	reviewViewportWidth  int
-	reviewViewportHeight int
-	reviewContentHeight  int
+	reviewContentHeight int
+	captured            string // Worktree fingerprint when the snapshot was captured.
 }
 
 func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
-	a := &Aside{store: store, review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), split: t.NewSplitPaneState(.25), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("j/k hunks · Enter lines · select, then c to comment"), editing: t.NewSignal(false), filtering: t.NewSignal(false), allFiles: t.NewSignal(false), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5)}
-
-	a.reviewList = t.NewListState[ReviewThread](nil)
-	a.reviewListScroll = t.NewScrollState()
+	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(.25), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("j/k hunks · Enter lines · select, then c to comment"), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5)}
 	a.reviewSplit = t.NewSplitPaneState(.55)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
 	a.hideSigns = t.NewSignal(initial.HideChangeSigns)
 	a.sidebarVisible = t.NewSignal(!initial.HideSidebar)
 	a.dividerActive, a.dividerHovered = t.NewSignal(false), t.NewSignal(false)
-	a.positions, a.seen = map[browsePositionKey]browsePosition{}, map[string]string{}
-	a.texts, a.wholeFile, a.openGaps, a.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	a.palette = t.NewCommandPaletteState("Commands", nil)
-	a.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
-	a.scroll.OnScrollRight = a.scrollHorizontal
+	a.switcher = t.NewCommandPaletteState("Worktrees", nil)
+	a.activate(a.newWorkspace(r))
 	a.rebuildFiles()
 	return a
+}
+func (a *Aside) newWorkspace(r *Review) *workspace {
+	w := &workspace{review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), editing: t.NewSignal(false), filtering: t.NewSignal(false), allFiles: t.NewSignal(false)}
+	w.reviewList = t.NewListState[ReviewThread](nil)
+	w.reviewListScroll = t.NewScrollState()
+	w.positions, w.seen = map[browsePositionKey]browsePosition{}, map[string]string{}
+	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
+	w.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
+	w.scroll.OnScrollRight = a.scrollHorizontal
+	a.workspaces[r.ID] = w
+	return w
+}
+
+// activate makes w the embedded workspace and points store polling at it.
+func (a *Aside) activate(w *workspace) {
+	a.workspace = w
+	id := w.review.ID
+	a.watchedID.Store(&id)
 }
 func singleLine(s string) string {
 	return strings.NewReplacer("\n", "↵", "\r", "", "\t", "⇥").Replace(safeText(s))
@@ -159,6 +192,7 @@ func safeText(s string) string {
 }
 func (a *Aside) apply(r *Review) {
 	a.review = r
+	a.markRead()
 	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
 		a.discarding = ""
 	}
@@ -281,10 +315,15 @@ func (a *Aside) nextFile(delta int) {
 	a.selectFile(a.paths[(i+delta+len(a.paths))%len(a.paths)])
 }
 func (a *Aside) Keybinds() []t.Keybind {
-	if a.editing.Get() || a.filtering.Get() || a.palette.Visible.Get() {
+	if a.palette.Visible.Get() || a.switcher.Visible.Get() {
 		return nil
 	}
-	return append(a.browseKeybinds(), []t.Keybind{
+	// Switching keeps a draft or filter in its own workspace for your return.
+	switchKey := t.Keybind{Key: "ctrl+r", Name: "Worktrees", Action: a.openSwitcher}
+	if a.editing.Get() || a.filtering.Get() {
+		return []t.Keybind{switchKey}
+	}
+	return append(a.browseKeybinds(), append([]t.Keybind{switchKey}, []t.Keybind{
 		{Key: "q", Name: "Quit", Action: t.Quit},
 		{Key: "escape", Name: "Clear selection", Hidden: true, Action: a.escape},
 		{Key: "c", Name: "Comment", Action: a.beginComment},
@@ -302,7 +341,7 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "x", Name: "Resolve or discard draft", Hidden: true, Action: a.resolveOrDiscard},
 		{Key: "z", Name: "Whole file", Hidden: true, Action: a.toggleWholeFile},
 		{Key: "s", Name: "Compare with previous snapshot", Hidden: true, Action: a.toggleCompare},
-	}...)
+	}...)...)
 }
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	track, start, end, ok := a.view.normalizedSelection()
@@ -639,7 +678,7 @@ func (a *Aside) toggleResolved() {
 }
 func (a *Aside) refresh() {
 	// Refresh the review store in all modes; only working changes are live.
-	if a.review.Source != "worktree" {
+	if !isLiveSource(a.review.Source) {
 		r, err := a.store.Read(a.review.ID)
 		if err != nil {
 			a.status.Set(err.Error())
@@ -650,11 +689,13 @@ func (a *Aside) refresh() {
 		return
 	}
 	previous := a.review.Current
-	r, err := openReview(a.store, a.review.Repo, "", "", "")
+	fingerprint, _, _ := worktreeActivity(a.review.Repo)
+	r, err := openLiveReview(a.store, a.review.Repo, a.review.Source)
 	if err != nil {
 		a.status.Set(err.Error())
 		return
 	}
+	a.captured = fingerprint
 	a.apply(r)
 	a.status.Set("Refreshed · comments on earlier snapshots are marked outdated")
 	if r.Current != previous && a.compareFrom == "" {
@@ -665,16 +706,13 @@ func (a *Aside) refresh() {
 // Store polling reads in the background; every UI mutation runs on Terma's
 // event loop. It never alters selection while the user is composing or dragging.
 func (a *Aside) Watch(ctx context.Context) {
-	id := a.review.ID
-	path, err := a.store.path(id)
-	if err != nil {
-		return
-	}
 	go func() {
 		ticker := time.NewTicker(700 * time.Millisecond)
 		defer ticker.Stop()
 		// Parsing a large review is costly, so re-read only a replaced file and
-		// otherwise offer the last parsed copy again.
+		// otherwise offer the last parsed copy again. Switching worktrees
+		// changes which review is watched.
+		var id string
 		var seen os.FileInfo
 		var latest *Review
 		for {
@@ -682,6 +720,13 @@ func (a *Aside) Watch(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if current := *a.watchedID.Load(); current != id {
+					id, seen, latest = current, nil, nil
+				}
+				path, err := a.store.path(id)
+				if err != nil {
+					continue
+				}
 				info, err := os.Stat(path)
 				if err != nil {
 					continue
@@ -705,7 +750,7 @@ func (a *Aside) Watch(ctx context.Context) {
 // Defer incoming updates until the user finishes a selection or composition.
 // Polling offers the same revision again, so no update is lost.
 func (a *Aside) receiveReview(r *Review) {
-	if r.Revision <= a.review.Revision || a.editing.Peek() {
+	if r.ID != a.review.ID || r.Revision <= a.review.Revision || a.editing.Peek() {
 		return
 	}
 	// A whole-line selection is restored from the cursor after the update; a

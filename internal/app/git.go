@@ -38,9 +38,30 @@ func repoRoot(dir string) (string, error) {
 	return filepath.EvalSymlinks(strings.TrimSpace(value))
 }
 func captureWorkingTree(repo string) (ReviewSnapshot, error) {
+	return captureWorkingTreeSince(repo, "")
+}
+
+// captureBranchWork captures everything a worktree's branch changed since it
+// forked from baseRef: commits, staged, unstaged, and untracked files.
+func captureBranchWork(repo, baseRef string) (ReviewSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	base, err := runGit(ctx, repo, "merge-base", "--end-of-options", baseRef, "HEAD")
+	if err != nil {
+		return ReviewSnapshot{}, err
+	}
+	return captureWorkingTreeSince(repo, strings.TrimSpace(base))
+}
+
+// captureWorkingTreeSince compares the working tree with base, or HEAD when
+// base is empty.
+func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	head, err := runGit(ctx, repo, "rev-parse", "--verify", "HEAD")
+	head, err := base, error(nil)
+	if head == "" {
+		head, err = runGit(ctx, repo, "rev-parse", "--verify", "HEAD")
+	}
 	if err != nil {
 		// Empty repositories have no HEAD; compare against Git's empty tree.
 		head = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -164,11 +185,195 @@ func openReview(store ReviewStore, dir, base, head, pr string) (*Review, error) 
 		}
 		return store.Open(repo, base+" → "+head, "range:"+base+"..."+head, snapshot)
 	}
+	return openLiveReview(store, repo, defaultLiveSource(repo))
+}
+
+// Live sources follow the working tree and are recaptured on refresh. The main
+// checkout shows working changes; a linked worktree shows its branch's work
+// since the default branch, so the UI, CLI, and MCP agree on one review ID.
+func defaultLiveSource(repo string) string {
+	if !isLinkedWorktree(repo) {
+		return "worktree"
+	}
+	if base := defaultBaseRef(repo); base != "" {
+		return "branch:" + base
+	}
+	return "worktree"
+}
+func isLiveSource(source string) bool {
+	return source == "worktree" || strings.HasPrefix(source, "branch:")
+}
+func openLiveReview(store ReviewStore, repo, source string) (*Review, error) {
+	if base, ok := strings.CutPrefix(source, "branch:"); ok {
+		snapshot, err := captureBranchWork(repo, base)
+		if err != nil {
+			return nil, err
+		}
+		title := filepath.Base(repo) + " · Changes since " + base
+		if branch := currentBranch(repo); branch != "" {
+			title = filepath.Base(repo) + " · " + branch + " since " + base
+		}
+		return store.Open(repo, title, source, snapshot)
+	}
 	snapshot, err := captureWorkingTree(repo)
 	if err != nil {
 		return nil, err
 	}
 	return store.Open(repo, filepath.Base(repo)+" · Working changes", "worktree", snapshot)
+}
+func liveReviewID(repo, source string) string { return digest(repo + "\x00" + source) }
+
+// Worktree is one checkout in a repository's worktree family.
+type Worktree struct {
+	Path     string
+	Head     string
+	Branch   string // Short branch name; empty when detached.
+	Main     bool
+	Prunable bool // Git no longer finds the directory.
+}
+
+func gitQuick(repo string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := runGit(ctx, repo, args...)
+	return strings.TrimSpace(out), err
+}
+
+// listWorktrees reads the family containing repo. The main worktree is first;
+// a bare repository has no main checkout and is omitted.
+func listWorktrees(repo string) ([]Worktree, error) {
+	out, err := gitQuick(repo, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return parseWorktreeList(out), nil
+}
+func parseWorktreeList(out string) []Worktree {
+	var worktrees []Worktree
+	var current *Worktree
+	records, bare := 0, false
+	flush := func() {
+		if current != nil && !bare {
+			// Git lists the main worktree first; in a bare repository that
+			// record is the bare directory itself, so no checkout is main.
+			current.Main = records == 1
+			worktrees = append(worktrees, *current)
+		}
+		current, bare = nil, false
+	}
+	for _, field := range strings.Split(out, "\x00") {
+		key, value, _ := strings.Cut(field, " ")
+		switch key {
+		case "":
+			flush()
+		case "worktree":
+			flush()
+			records++
+			path := value
+			if resolved, err := filepath.EvalSymlinks(path); err == nil {
+				path = resolved
+			}
+			current = &Worktree{Path: path}
+		case "HEAD":
+			if current != nil {
+				current.Head = value
+			}
+		case "branch":
+			if current != nil {
+				current.Branch = strings.TrimPrefix(value, "refs/heads/")
+			}
+		case "bare":
+			bare = true
+		case "prunable":
+			if current != nil {
+				current.Prunable = true
+			}
+		}
+	}
+	flush()
+	return worktrees
+}
+
+// gitCommonDir identifies a worktree family: every linked worktree shares it.
+func gitCommonDir(repo string) (string, error) {
+	out, err := gitQuick(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(out)
+}
+func isLinkedWorktree(repo string) bool {
+	out, err := gitQuick(repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return false
+	}
+	dirs := strings.Split(out, "\n")
+	return len(dirs) == 2 && filepath.Clean(dirs[0]) != filepath.Clean(dirs[1])
+}
+func currentBranch(repo string) string {
+	out, _ := gitQuick(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+	return out
+}
+
+// defaultBaseRef prefers the local copy of origin's default branch, then main
+// or master. Local branches include work not yet pushed that agents fork from.
+func defaultBaseRef(repo string) string {
+	exists := func(ref string) bool {
+		_, err := gitQuick(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		return err == nil
+	}
+	if remote, err := gitQuick(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil && remote != "" {
+		if local := strings.TrimPrefix(remote, "origin/"); exists("refs/heads/" + local) {
+			return local
+		}
+		return remote
+	}
+	for _, name := range []string{"main", "master"} {
+		if exists("refs/heads/" + name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// worktreeActivity fingerprints a checkout's state cheaply and reports its most
+// recent change: the HEAD commit time or the newest modified file.
+func worktreeActivity(repo string) (fingerprint string, latest time.Time, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Porcelain lines start with a space for unstaged changes; never trim them.
+	status, err := runGit(ctx, repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	var b strings.Builder
+	b.WriteString(status)
+	if out, err := gitQuick(repo, "log", "-1", "--format=%H %ct"); err == nil {
+		hash, seconds, _ := strings.Cut(out, " ")
+		b.WriteString("\x00" + hash)
+		if n, err := strconv.ParseInt(seconds, 10, 64); err == nil {
+			latest = time.Unix(n, 0)
+		}
+	}
+	entries := strings.Split(status, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
+			continue
+		}
+		if entry[0] == 'R' || entry[0] == 'C' {
+			i++ // Renames and copies are followed by their source path.
+		}
+		info, err := os.Lstat(filepath.Join(repo, entry[3:]))
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "\x00%d:%d", info.ModTime().UnixNano(), info.Size())
+		if info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+	}
+	return digest(b.String()), latest, nil
 }
 func capturePR(repo, pr string) (ReviewSnapshot, string, string, error) {
 	if strings.HasPrefix(pr, "-") {

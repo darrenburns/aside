@@ -156,7 +156,7 @@ func TestAnchorOldSideAndMissingLines(t *testing.T) {
 func TestMCPReviewExchange(t *testing.T) {
 	store, r := newTestReview(t)
 	ctx := context.Background()
-	server := newMCPServer(store, r.Repo)
+	server := newMCPServer(store, mcpScope{repo: r.Repo, bound: true})
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil)
 	s, c := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, s, nil)

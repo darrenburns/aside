@@ -1,0 +1,140 @@
+package app
+
+import (
+	"fmt"
+	"time"
+
+	t "github.com/darrenburns/terma"
+)
+
+const switcherID = "aside-switcher"
+
+// The worktree switcher follows editors' Open Recent (Ctrl+R): an empty query
+// lists what needs you first, then everything else by recency, so Ctrl+R Enter
+// goes straight to the next worktree with agent activity.
+func (a *Aside) openSwitcher() {
+	if a.palette.Visible.Peek() {
+		return
+	}
+	if a.switcher.Visible.Peek() {
+		a.switcher.Close()
+		return
+	}
+	if len(a.worktrees) == 0 {
+		a.status.Set("No worktrees found yet")
+		return
+	}
+	a.switcher.SetItems(a.switcherItems())
+	a.switcher.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
+	a.switcher.Open()
+}
+func (a *Aside) switcherItems() []t.CommandPaletteItem {
+	items := make([]t.CommandPaletteItem, 0, len(a.worktrees))
+	for _, e := range a.worktrees {
+		label := e.Project
+		if !e.Main {
+			label += " / " + e.Name()
+		}
+		items = append(items, t.CommandPaletteItem{Label: singleLine(label), FilterText: singleLine(label + " " + e.Branch), Data: e, Action: func() {
+			a.switcher.SetNextFocusIDOnClose(viewerScrollID)
+			a.switcher.Close()
+			a.switchWorktree(e)
+		}})
+	}
+	return items
+}
+
+func relativeAge(then, now time.Time) string {
+	if then.IsZero() {
+		return ""
+	}
+	switch d := now.Sub(then); {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem, bool, t.MatchResult) t.Widget {
+	now := time.Now()
+	return func(item t.CommandPaletteItem, active bool, match t.MatchResult) t.Widget {
+		e, _ := item.Data.(worktreeEntry)
+		text, muted, accent, warn := theme.Text, theme.TextMuted, theme.Accent, theme.Warning
+		row := t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}
+		if active {
+			row.BackgroundColor = theme.ActiveCursor
+			text, muted, accent, warn = theme.SelectionText, theme.SelectionText, theme.SelectionText, theme.SelectionText
+		}
+		if e.Removed {
+			text = muted
+		}
+		mark, markColor := " ", muted
+		switch {
+		case e.Unread > 0:
+			mark, markColor = "●", accent
+		case a.stale(e):
+			mark, markColor = "◌", warn
+		}
+		spans := t.HighlightSpans(item.Label, match.Ranges, t.MatchHighlightStyle(theme))
+		if !e.Main {
+			// The worktree carries the row; its project is context.
+			spans = styleLeading(spans, len(item.Label)-len(singleLine(e.Name())), muted)
+		}
+		label := t.Text{Spans: spans, Style: t.Style{ForegroundColor: text}}
+		branch := e.Branch
+		switch branch {
+		case "":
+			branch = "detached"
+		case e.Name():
+			branch = ""
+		}
+		status := []t.Span{}
+		switch {
+		case e.Removed:
+			status = append(status, t.ColorSpan("removed", muted))
+		case e.ReviewID == a.review.ID:
+			status = append(status, t.ColorSpan("current", muted))
+		case e.Unread > 0:
+			status = append(status, t.ColorSpan(fmt.Sprintf("%d new", e.Unread), accent))
+		case a.stale(e):
+			status = append(status, t.ColorSpan("changed", warn))
+		}
+		return t.Row{Style: row, Spacing: 1, Children: []t.Widget{
+			t.Text{Content: mark, Style: t.Style{ForegroundColor: markColor}},
+			label,
+			t.Text{Content: singleLine(branch), Style: t.Style{Width: t.Flex(1), ForegroundColor: muted}},
+			t.Text{Spans: status},
+			t.Text{Content: fmt.Sprintf("%3s", relativeAge(e.Activity, now)), Style: t.Style{ForegroundColor: muted}},
+		}}
+	}
+}
+
+// styleLeading colors unhighlighted text in the first n bytes of spans.
+func styleLeading(spans []t.Span, n int, color t.Color) []t.Span {
+	var out []t.Span
+	for _, span := range spans {
+		if n <= 0 {
+			out = append(out, span)
+			continue
+		}
+		head, tail := span, t.Span{}
+		if len(span.Text) > n {
+			head.Text, tail = span.Text[:n], span
+			tail.Text = span.Text[n:]
+		}
+		n -= len(head.Text)
+		if !head.Style.Foreground.IsSet() {
+			head.Style.Foreground = color
+		}
+		out = append(out, head)
+		if tail.Text != "" {
+			out = append(out, tail)
+		}
+	}
+	return out
+}
