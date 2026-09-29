@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"strings"
+
 	t "github.com/darrenburns/terma"
 )
 
@@ -36,6 +38,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	return t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
 		t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
 		t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
+		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(76)}},
 	}}
 }
 func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
@@ -43,14 +46,59 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 	if a.mode.Get() == DiffLayoutSideBySide {
 		mode = "Split"
 	}
-	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: t.NewGradient(theme.Surface, theme.Background, theme.SecondaryBg).WithAngle(90)}, Spacing: 1, Children: []t.Widget{
-		t.Label("ASIDE", t.LabelPrimary, theme),
-		t.Text{Content: singleLine(a.review.Title), Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
-		a.compareBadge(theme),
+	children := []t.Widget{t.Label("ASIDE", t.LabelPrimary, theme), a.headerLocation(theme), a.compareBadge(theme)}
+	if len(a.worktrees) > 1 {
+		// Other worktrees' agent activity, without leaving this one.
+		label, color := "Worktrees", theme.TextMuted
+		if threads, worktrees := a.unreadElsewhere(); threads > 0 {
+			label, color = fmt.Sprintf("● %d new in %d", threads, worktrees), theme.Accent
+			if worktrees == 1 {
+				label = fmt.Sprintf("● %d new elsewhere", threads)
+			}
+		}
+		children = append(children, shortcutButton{Button: t.Button{ID: "aside-worktrees", Label: label, DisableFocus: true, OnPress: a.openSwitcher, Style: t.Style{ForegroundColor: color}}, Shortcut: "^R", Key: "ctrl+r"})
+	}
+	children = append(children,
 		t.Text{Content: commentCountLabel(len(a.review.Threads)), Style: t.Style{ForegroundColor: theme.Secondary}},
 		t.Text{Content: mode, Style: t.Style{ForegroundColor: theme.Accent}},
 		shortcutButton{Button: t.Button{ID: "aside-theme", Label: themeDisplayName(t.CurrentThemeName()), DisableFocus: true, OnPress: a.openThemes, Style: t.Style{ForegroundColor: theme.SecondaryText}}, Shortcut: "t", Key: "t"},
-	}}
+	)
+	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: t.NewGradient(theme.Surface, theme.Background, theme.SecondaryBg).WithAngle(90)}, Spacing: 1, Children: children}
+}
+
+// headerLocation names where you are: project ▸ worktree, its branch, and what
+// the diff compares against. Reviews outside a worktree show their title.
+func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
+	style := t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}
+	e, ok := a.currentWorktree()
+	if !ok || e.ReviewID != a.review.ID {
+		return t.Text{Content: singleLine(a.review.Title), Style: style}
+	}
+	spans := []t.Span{t.ColorSpan(singleLine(e.Project), theme.TextMuted)}
+	if !e.Main {
+		spans = append(spans, t.ColorSpan(" ▸ ", theme.TextDisabled), t.StyledSpan(singleLine(e.Name()), t.SpanStyle{Foreground: theme.Text, Bold: true}))
+	}
+	detail := e.Branch
+	if detail == e.Name() {
+		detail = ""
+	}
+	compare := "working changes"
+	if base, ok := strings.CutPrefix(a.review.Source, "branch:"); ok {
+		compare = "vs " + base
+		if snapshot, ok := a.review.Snapshots[a.review.Current]; ok && len(snapshot.Base) >= 7 {
+			compare += "@" + snapshot.Base[:7]
+		}
+	}
+	if detail != "" {
+		detail += " · "
+	}
+	spans = append(spans, t.ColorSpan("  "+singleLine(detail)+compare, theme.TextMuted))
+	location := t.Text{Spans: spans, Style: style}
+	if !a.stale(e) {
+		return location
+	}
+	// Truncate the location before the prompt to recapture.
+	return t.Row{Style: t.Style{Width: t.Flex(1)}, Spacing: 1, Children: []t.Widget{location, t.Text{Content: "◌ changed · r", Style: t.Style{ForegroundColor: theme.Warning}}}}
 }
 func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {
 	spans := []t.Span{}

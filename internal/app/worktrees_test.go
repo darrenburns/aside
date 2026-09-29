@@ -1,0 +1,251 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	t "github.com/darrenburns/terma"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+)
+
+// worktreeFixture makes a project on main with one linked worktree whose
+// branch has a commit, an uncommitted edit, and an untracked file.
+func worktreeFixture(tt *testing.T) (project, linked string) {
+	tt.Helper()
+	root, _ := filepath.EvalSymlinks(tt.TempDir())
+	project = filepath.Join(root, "project")
+	require.NoError(tt, os.Mkdir(project, 0700))
+	testGit(tt, project, "init", "-q", "-b", "main")
+	testGit(tt, project, "config", "user.name", "Aside tests")
+	testGit(tt, project, "config", "user.email", "aside@example.test")
+	testGit(tt, project, "config", "commit.gpgsign", "false")
+	require.NoError(tt, os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n\nfunc greeting() string {\n    return \"Hello\"\n}\n"), 0600))
+	testGit(tt, project, "add", "main.go")
+	testGit(tt, project, "commit", "-qm", "fixture")
+	linked = filepath.Join(root, "agent-login")
+	testGit(tt, project, "worktree", "add", "-q", "-b", "fix/login", linked)
+	require.NoError(tt, os.WriteFile(filepath.Join(linked, "login.go"), []byte("package main\n\nfunc login() {}\n"), 0600))
+	testGit(tt, linked, "add", "login.go")
+	testGit(tt, linked, "commit", "-qm", "login")
+	require.NoError(tt, os.WriteFile(filepath.Join(linked, "main.go"), []byte("package main\n\nfunc greeting() string {\n    return \"Hi\"\n}\n"), 0600))
+	require.NoError(tt, os.WriteFile(filepath.Join(linked, "notes.txt"), []byte("todo\n"), 0600))
+	return project, linked
+}
+
+func TestParseWorktreeList(tt *testing.T) {
+	list := "worktree /repo\x00HEAD aaa\x00branch refs/heads/main\x00\x00" +
+		"worktree /repo-wt\x00HEAD bbb\x00detached\x00\x00" +
+		"worktree /gone\x00HEAD ccc\x00branch refs/heads/old\x00prunable gitdir file points to non-existent location\x00\x00"
+	got := parseWorktreeList(list)
+	require.Equal(tt, []Worktree{
+		{Path: "/repo", Head: "aaa", Branch: "main", Main: true},
+		{Path: "/repo-wt", Head: "bbb"},
+		{Path: "/gone", Head: "ccc", Branch: "old", Prunable: true},
+	}, got)
+	bare := parseWorktreeList("worktree /repo.git\x00bare\x00\x00worktree /wt\x00HEAD aaa\x00branch refs/heads/x\x00\x00")
+	require.Equal(tt, []Worktree{{Path: "/wt", Head: "aaa", Branch: "x"}}, bare)
+}
+
+func TestLinkedWorktreeReviewsBranchWorkSinceDefaultBranch(tt *testing.T) {
+	project, linked := worktreeFixture(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	require.Equal(tt, "worktree", defaultLiveSource(project))
+	require.Equal(tt, "branch:main", defaultLiveSource(linked))
+
+	r, err := openReview(store, linked, "", "", "")
+	require.NoError(tt, err)
+	require.Equal(tt, "branch:main", r.Source)
+	require.Equal(tt, liveReviewID(linked, "branch:main"), r.ID)
+	require.Equal(tt, "agent-login · fix/login since main", r.Title)
+	diff := r.Snapshots[r.Current].Diff
+	require.Contains(tt, diff, "b/login.go", "committed branch work")
+	require.Contains(tt, diff, `+    return "Hi"`, "uncommitted edit")
+	require.Contains(tt, diff, "b/notes.txt", "untracked file")
+	require.Equal(tt, testGit(tt, project, "rev-parse", "main"), r.Snapshots[r.Current].Base)
+	require.False(tt, r.Updated.IsZero())
+
+	// Main moving on must not pull its new commits into the branch's review.
+	require.NoError(tt, os.WriteFile(filepath.Join(project, "other.go"), []byte("package main\n"), 0600))
+	testGit(tt, project, "add", "other.go")
+	testGit(tt, project, "commit", "-qm", "main moves")
+	r, err = openLiveReview(store, linked, r.Source)
+	require.NoError(tt, err)
+	require.NotContains(tt, r.Snapshots[r.Current].Diff, "other.go")
+}
+
+func TestWorktreeScannerFindsUnreadActivityAndRemovals(tt *testing.T) {
+	project, linked := worktreeFixture(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	scanner := newWorktreeScanner(store, []string{project})
+	entries := scanner.scan("")
+	require.Len(tt, entries, 2)
+	byPath := map[string]worktreeEntry{}
+	for _, e := range entries {
+		byPath[e.Path] = e
+	}
+	require.True(tt, byPath[project].Main)
+	require.Equal(tt, "project", byPath[linked].Project)
+	require.Equal(tt, "agent-login", byPath[linked].Name())
+	require.Equal(tt, "fix/login", byPath[linked].Branch)
+	require.Equal(tt, liveReviewID(linked, "branch:main"), byPath[linked].ReviewID)
+	require.NotEmpty(tt, byPath[linked].Fingerprint)
+
+	// An agent's finding is unread until the user sees that revision.
+	r, err := openReview(store, linked, "", "", "")
+	require.NoError(tt, err)
+	finding := AnnotationInput{Key: "k", Snapshot: r.Current, Path: "login.go", Side: "new", Start: 3, End: 3, Kind: "finding", Body: "Check the password."}
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{finding}, true)
+	require.NoError(tt, err)
+	entries = scanner.scan(liveReviewID(project, "worktree"))
+	require.Equal(tt, linked, entries[0].Path, "unread worktrees sort first")
+	require.Equal(tt, 1, entries[0].Unread)
+	require.NoError(tt, store.MarkSeen(r.ID, r.Revision))
+	require.NoError(tt, store.MarkSeen(r.ID, 1), "markers never move backwards")
+	entries = scanner.scan("")
+	for _, e := range entries {
+		require.Zero(tt, e.Unread)
+	}
+
+	testGit(tt, project, "worktree", "remove", "--force", linked)
+	entries = scanner.scan("")
+	require.Len(tt, entries, 2)
+	require.Equal(tt, linked, entries[1].Path)
+	require.True(tt, entries[1].Removed, "removed worktrees stay listed for the session")
+}
+
+func TestSortWorktrees(tt *testing.T) {
+	now := time.Now()
+	entries := []worktreeEntry{
+		{Worktree: Worktree{Path: "/old"}, ReviewID: "old", Activity: now.Add(-time.Hour)},
+		{Worktree: Worktree{Path: "/gone"}, ReviewID: "gone", Activity: now, Removed: true},
+		{Worktree: Worktree{Path: "/here"}, ReviewID: "here", Activity: now, Unread: 2},
+		{Worktree: Worktree{Path: "/new"}, ReviewID: "new", Activity: now},
+		{Worktree: Worktree{Path: "/unread"}, ReviewID: "unread", Activity: now.Add(-2 * time.Hour), Unread: 1},
+	}
+	sortWorktrees(entries, "here")
+	var order []string
+	for _, e := range entries {
+		order = append(order, e.ReviewID)
+	}
+	require.Equal(tt, []string{"unread", "new", "old", "here", "gone"}, order)
+}
+
+func TestAsideSwitchKeepsEachWorkspaceState(tt *testing.T) {
+	a := appFixture(tt)
+	other, err := a.store.Open("/fixture-wt", "Other worktree", "branch:main", ReviewSnapshot{Diff: reviewFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	here := worktreeEntry{Worktree: Worktree{Path: "/fixture", Main: true}, Project: "fixture", ReviewID: a.review.ID, Source: "worktree"}
+	there := worktreeEntry{Worktree: Worktree{Path: "/fixture-wt", Branch: "fix/login"}, Project: "fixture", ReviewID: other.ID, Source: "branch:main", Removed: true}
+	a.setWorktrees([]worktreeEntry{there, here})
+
+	selectNewLine(a)
+	a.beginComment()
+	a.editor.SetText("half-written thought")
+	require.Contains(tt, keyNames(a.Keybinds()), "ctrl+r", "switching stays available while composing")
+
+	a.switchWorktree(there)
+	require.Equal(tt, other.ID, a.review.ID)
+	require.False(tt, a.editing.Peek())
+	require.Equal(tt, "main.go", a.active)
+
+	a.switchWorktree(here)
+	require.True(tt, a.editing.Peek(), "the draft is still open on return")
+	require.Equal(tt, "half-written thought", a.editor.GetText())
+}
+
+func TestAsideUnreadElsewhereIgnoresCurrentWorktree(tt *testing.T) {
+	a := appFixture(tt)
+	a.setWorktrees([]worktreeEntry{
+		{Worktree: Worktree{Path: "/a"}, ReviewID: "a", Unread: 2},
+		{Worktree: Worktree{Path: "/b"}, ReviewID: "b", Unread: 1},
+		{Worktree: Worktree{Path: "/fixture", Main: true}, ReviewID: a.review.ID, Unread: 4},
+	})
+	threads, worktrees := a.unreadElsewhere()
+	require.Equal(tt, 3, threads)
+	require.Equal(tt, 2, worktrees)
+}
+
+func TestMCPScopeResolvesWorktrees(tt *testing.T) {
+	project, linked := worktreeFixture(tt)
+	unrelated := fixtureRepo(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+
+	bound := mcpScope{repo: project, bound: true}
+	got, err := bound.resolve(linked)
+	require.NoError(tt, err)
+	require.Equal(tt, linked, got)
+	_, err = bound.resolve(unrelated)
+	require.ErrorContains(tt, err, "outside the repository")
+	_, err = bound.resolve("relative/path")
+	require.Error(tt, err)
+
+	global := mcpScope{}
+	_, err = global.resolve("")
+	require.ErrorContains(tt, err, "pass repo")
+	got, err = global.resolve(unrelated)
+	require.NoError(tt, err)
+	require.Equal(tt, unrelated, got)
+
+	// One global server opens the same review the UI shows for a worktree,
+	// and refuses a review from another checkout.
+	ctx := context.Background()
+	s, c := mcp.NewInMemoryTransports()
+	ss, err := newMCPServer(store, global).Connect(ctx, s, nil)
+	require.NoError(tt, err)
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1"}, nil).Connect(ctx, c, nil)
+	require.NoError(tt, err)
+	defer cs.Close()
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "aside_open", Arguments: ReviewRequest{Repo: linked}})
+	require.NoError(tt, err)
+	require.False(tt, result.IsError, "%v", result.Content)
+	require.Contains(tt, result.Content[0].(*mcp.TextContent).Text, liveReviewID(linked, "branch:main"))
+	result, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "aside_read", Arguments: ReviewRequest{Repo: unrelated, ID: liveReviewID(linked, "branch:main")}})
+	require.NoError(tt, err)
+	require.True(tt, result.IsError)
+}
+
+func TestSnapshotAsideWorktreeSwitcher(tt *testing.T) {
+	t.SetTheme(t.ThemeNameObsidianTide)
+	a := appFixture(tt)
+	now := time.Now()
+	a.meta = worktreeEntry{Worktree: Worktree{Path: "/fixture/agent-login", Branch: "fix/login"}, Project: "aside", ReviewID: a.review.ID, Source: "branch:main"}
+	a.review.Source = "branch:main"
+	a.setWorktrees([]worktreeEntry{
+		{Worktree: Worktree{Path: "/w/theme-contrast", Branch: "theme-contrast"}, Project: "aside", ReviewID: "b", Unread: 3, Activity: now.Add(-2 * time.Minute)},
+		{Worktree: Worktree{Path: "/w/tab-badges", Branch: "tab-badges"}, Project: "terma", ReviewID: "c", Unread: 1, Activity: now.Add(-5 * time.Minute)},
+		{Worktree: Worktree{Path: "/w/perf-pass", Branch: "perf/pass"}, Project: "dv", ReviewID: "d", Activity: now.Add(-3 * time.Hour)},
+		{Worktree: Worktree{Path: "/code/aside", Branch: "main", Main: true}, Project: "aside", ReviewID: "e", Activity: now.Add(-26 * time.Hour)},
+		{Worktree: Worktree{Path: "/fixture/agent-login", Branch: "fix/login"}, Project: "aside", ReviewID: a.review.ID, Activity: now.Add(-30 * time.Second)},
+		{Worktree: Worktree{Path: "/w/old-spike", Branch: "old-spike"}, Project: "aside", ReviewID: "f", Removed: true, Activity: now.Add(-50 * time.Hour)},
+	})
+	a.openSwitcher()
+	t.AssertSnapshot(tt, a, 110, 26, "Ctrl+R lists unread worktrees first across projects; the header shows where you are and activity elsewhere")
+}
+
+func keyNames(keybinds []t.Keybind) []string {
+	var keys []string
+	for _, k := range keybinds {
+		keys = append(keys, k.Key)
+	}
+	return keys
+}
+
+func TestWorktreeActivityNoticesEditsToAlreadyModifiedFiles(tt *testing.T) {
+	_, linked := worktreeFixture(tt)
+	before, _, err := worktreeActivity(linked)
+	require.NoError(tt, err)
+	// main.go is already modified, so git status output stays identical;
+	// only its size and modification time reveal the agent's next edit.
+	path := filepath.Join(linked, "main.go")
+	require.NoError(tt, os.WriteFile(path, []byte("package main\n\nfunc greeting() string {\n    return \"Hi there\"\n}\n"), 0600))
+	require.NoError(tt, os.Chtimes(path, time.Now().Add(time.Minute), time.Now().Add(time.Minute)))
+	after, latest, err := worktreeActivity(linked)
+	require.NoError(tt, err)
+	require.NotEqual(tt, before, after)
+	require.WithinDuration(tt, time.Now().Add(time.Minute), latest, 2*time.Second)
+}

@@ -88,6 +88,9 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 			a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 		}})
 	}
+	if len(a.worktrees) > 0 {
+		add("Switch worktree", "Ctrl+R", a.openSwitcher)
+	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
 	add("Filter files", "/", a.openFilter)
 	add("Next file", "n", func() { a.nextFile(1) })

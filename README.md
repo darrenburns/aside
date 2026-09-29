@@ -54,6 +54,7 @@ For example: `aside --theme garnet`. See [theme previews and verification](docs/
 | `o` | Focus the current file’s review navigator |
 | `z` | Show the whole file / only the changes |
 | `s` | Compare with the previous snapshot / stop comparing |
+| `Ctrl+R` | Switch project or worktree |
 
 The sidebar shows coloured change totals and seen-file progress. Seen marks and per-file scroll positions last for the current session. A file's seen mark stops applying when its captured content changes. Scroll positions are remembered separately for unified/split and wrapped/unwrapped views. File filtering is fuzzy and highlights matching filename characters; Escape clears a retained filter.
 
@@ -62,6 +63,14 @@ When the review has comments, the bottom of the sidebar becomes a review navigat
 Drag the horizontal divider to allocate space between files and comments; each pane scrolls independently. For keyboard resizing, choose **Resize review navigator** from Ctrl+P, use Up/Down, then Escape. Files without comments use the full sidebar height. The divider position lasts for the session.
 
 See the [dvdev comparison and polish verification](docs/polish-verification.md) for what was restored and what still differs.
+
+## Projects and worktrees
+
+Aside follows every worktree of every project it knows about, so you can watch agents working in parallel from one window. It knows a project once you open it or an agent opens a review in it, and it finds new worktrees as agents create them.
+
+`Ctrl+R` opens the worktree switcher, following editors' Open Recent. Worktrees with unread agent comments come first, then the rest by most recent activity (commits, file edits, or review updates). `Ctrl+R` then Enter goes straight to the next worktree that needs you. Type to fuzzy-match project, worktree, or branch names. `●` marks unread agent activity; `◌ changed` marks a worktree whose files moved on since you captured it, and `r` recaptures. Worktrees removed during the session stay readable at the bottom.
+
+The header shows `project ▸ worktree`, the branch, and what the diff compares against, plus unread activity elsewhere. A linked worktree shows everything its branch changed since the default branch (`origin`'s default branch, or `main`/`master`), including uncommitted and untracked files. The main checkout shows its working changes. Each worktree keeps its own file, scroll position, filter, seen marks, and any half-written comment while you look elsewhere.
 
 ## Inline feedback
 
@@ -96,17 +105,19 @@ Text is checked against the diff when captured; a file edited mid-capture, a bin
 
 ## Claude Code and other agents
 
-The clipboard workflow needs no MCP setup. For a shared local review store, register Aside as a stdio MCP server from your target project:
+The clipboard workflow needs no MCP setup. For a shared local review store, register Aside once as a user-scoped stdio MCP server:
 
 ```sh
-claude mcp add --transport stdio aside -- /absolute/path/to/aside mcp --repo /absolute/path/to/project
+claude mcp add --scope user --transport stdio aside -- /absolute/path/to/aside mcp
 ```
+
+Agents pass their working directory as `repo` on each call, so one registration serves every project and worktree. To restrict a server to one repository and its worktrees, add `--repo /absolute/path/to/project`.
 
 Copy `skills/aside-review` into the target project's `.claude/skills/aside-review` (or your agent's skill directory). Then ask: “Use aside-review to review PR 123 and publish findings inline.” For feedback: “Read and address the submitted feedback in Aside review REVIEW_ID.” The skill also works through the CLI when MCP is unavailable.
 
 This setup follows Claude Code's [local MCP server documentation](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server) and [skills documentation](https://code.claude.com/docs/en/skills). The package does not change your global Claude configuration.
 
-Tools: `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_wait`, `aside_reply`, `aside_status`. The server is bound to one repository. Publishing validates the whole batch and uses stable annotation keys to make retries idempotent. Agents can mark threads **addressed**; MCP reserves **resolved** for the user. The UI notices stored updates automatically, deferring them while you compose or select code. Press Escape to clear a selection and receive pending updates.
+Tools: `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_wait`, `aside_reply`, `aside_status`. Each call acts on the checkout named by `repo`, and a review is only reachable through its own checkout. Publishing validates the whole batch and uses stable annotation keys to make retries idempotent. Agents can mark threads **addressed**; MCP reserves **resolved** for the user. The UI notices stored updates automatically, deferring them while you compose or select code. Press Escape to clear a selection and receive pending updates.
 
 An agent can sleep until you respond instead of polling or stopping:
 

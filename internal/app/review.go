@@ -132,7 +132,8 @@ type Review struct {
 	Threads   []ReviewThread            `json:"threads"`
 	Revision  int                       `json:"revision"`
 	// History lists snapshot IDs in the order they became current.
-	History []string `json:"history,omitempty"`
+	History []string  `json:"history,omitempty"`
+	Updated time.Time `json:"updated,omitzero"`
 }
 type ReviewStore struct{ Dir string }
 
@@ -228,6 +229,7 @@ func (s ReviewStore) Update(id string, create *Review, update func(*Review) erro
 		return nil, err
 	}
 	r.Revision++
+	r.Updated = time.Now().UTC()
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return nil, err
@@ -311,6 +313,75 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 	}
 	sort.Slice(reviews, func(i, j int) bool { return reviews[i].Title < reviews[j].Title })
 	return reviews, nil
+}
+
+// Seen revisions are the local user's read markers, kept outside review files
+// so agents never see or contend on them. The directory is not a review.
+func (s ReviewStore) seenPath() string { return filepath.Join(s.Dir, "ui", "seen.json") }
+func (s ReviewStore) SeenRevisions() map[string]int {
+	seen := map[string]int{}
+	if data, err := os.ReadFile(s.seenPath()); err == nil {
+		_ = json.Unmarshal(data, &seen)
+	}
+	return seen
+}
+
+// MarkSeen records that the user has seen a review up to revision. Markers only
+// move forward, so concurrent Aside windows cannot resurrect read activity.
+func (s ReviewStore) MarkSeen(id string, revision int) error {
+	if !reviewIDPattern.MatchString(id) {
+		return errors.New("invalid review ID")
+	}
+	path := s.seenPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(path + ".lock")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil || !ok {
+		return errors.New("seen markers are busy; retry")
+	}
+	defer lock.Unlock()
+	seen := s.SeenRevisions()
+	if seen[id] >= revision {
+		return nil
+	}
+	seen[id] = revision
+	data, err := json.Marshal(seen)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".seen-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Close()
+	} else {
+		f.Close()
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// unreadThreads counts submitted threads whose latest change came from someone
+// other than the local user after the given revision.
+func unreadThreads(r *Review, seen int) int {
+	n := 0
+	for _, thread := range r.Threads {
+		by := thread.UpdatedBy
+		if by == "" {
+			by = thread.Messages[len(thread.Messages)-1].Author
+		}
+		if thread.Submitted && thread.Revision > seen && by != localUser && thread.Status != "resolved" {
+			n++
+		}
+	}
+	return n
 }
 func snapshotDocument(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	return parseUnifiedDiff(snapshot.Diff)

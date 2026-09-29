@@ -47,15 +47,21 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) > 0 && args[0] == "mcp" {
 		flags := flag.NewFlagSet("aside mcp", flag.ContinueOnError)
 		flags.SetOutput(errOut)
-		repo := flags.String("repo", ".", "repository this server may review")
+		repo := flags.String("repo", "", "bind the server to this repository and its worktrees (default: any repository the agent names)")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		root, err := repoRoot(*repo)
-		if err != nil {
-			return err
+		scope := mcpScope{bound: *repo != ""}
+		if scope.bound {
+			root, err := repoRoot(*repo)
+			if err != nil {
+				return err
+			}
+			scope.repo = root
+		} else if root, err := repoRoot("."); err == nil {
+			scope.repo = root
 		}
-		return serveMCP(context.Background(), store, root)
+		return serveMCP(context.Background(), store, scope)
 	}
 	flags := flag.NewFlagSet("aside", flag.ContinueOnError)
 	flags.SetOutput(errOut)
@@ -75,7 +81,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+r worktrees, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -104,9 +110,13 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap
 	var review *Review
+	fingerprint := ""
 	if *reviewID != "" {
 		review, err = store.Read(*reviewID)
 	} else {
+		if root, rootErr := repoRoot(*repo); rootErr == nil && *base == "" && *pr == "" {
+			fingerprint, _, _ = worktreeActivity(root)
+		}
 		review, err = openReview(store, *repo, *base, *head, *pr)
 	}
 	if err != nil {
@@ -120,14 +130,17 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	app.captured = fingerprint
 	app.Watch(ctx)
 	// Start in the diff so j/k move between hunks straight away.
 	t.RequestFocus(viewerScrollID)
+	app.WatchWorktrees(ctx, []string{review.Repo})
 	go func() { <-ctx.Done(); t.Quit() }()
 	return t.Run(app)
 }
 
 type ReviewRequest struct {
+	Repo        string            `json:"repo,omitempty" jsonschema:"absolute path of your working directory (a checkout or worktree); defaults to the server's repository"`
 	ID          string            `json:"id,omitempty"`
 	Base        string            `json:"base,omitempty"`
 	Head        string            `json:"head,omitempty"`

@@ -4,15 +4,49 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func newMCPServer(store ReviewStore, repo string) *mcp.Server {
+// mcpScope decides which checkout each call acts on. A server started with
+// --repo is bound to that repository's worktree family; one started without it
+// serves any checkout an agent names, so a single registration covers every
+// project and worktree.
+type mcpScope struct {
+	repo  string // Default checkout root; empty when started outside a repository.
+	bound bool
+}
+
+func (s mcpScope) resolve(dir string) (string, error) {
+	if dir == "" {
+		if s.repo == "" {
+			return "", errors.New("pass repo: the absolute path of your working directory")
+		}
+		return s.repo, nil
+	}
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("repo must be an absolute path")
+	}
+	root, err := repoRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	if s.bound && root != s.repo {
+		family, err := gitCommonDir(root)
+		bound, boundErr := gitCommonDir(s.repo)
+		if err != nil || boundErr != nil || family != bound {
+			return "", errors.New("repo is outside the repository this Aside server is bound to")
+		}
+	}
+	return root, nil
+}
+
+func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "aside", Version: "0.1.0"}, nil)
 	operations := map[string]string{
-		"open":     "Open a local working-tree, branch, or PR review. Captures an immutable diff snapshot; does not change the checkout. Return its ID to the user to open with aside --review ID.",
+		"open":     "Open a local review. With no base or PR it captures your checkout's work: working changes in a main checkout, or everything since the default branch in a linked worktree (the same review Aside shows for that worktree). Captures an immutable diff snapshot; does not change the checkout.",
 		"list":     "List saved reviews for this repository.",
 		"read":     "Read a review's diff snapshots and inline threads. Use exact snapshot ID, path, old/new side, and line numbers from this data when publishing.",
 		"publish":  "Publish 1–100 inline findings or explanations atomically. Each annotation needs a stable key for safe retries, an exact snapshot and path, and lines: side/start/end for one side, or old and new ranges ({start,end}) in one hunk to anchor a change across both sides. Only writes local review data.",
@@ -26,8 +60,11 @@ func newMCPServer(store ReviewStore, repo string) *mcp.Server {
 			if operation == "status" && input.Status == "resolved" {
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Agents may mark addressed; users resolve threads in Aside."}}}, nil, nil
 			}
+			repo, err := scope.resolve(input.Repo)
+			if err != nil {
+				return nil, nil, err
+			}
 			var result any
-			var err error
 			if operation == "wait" {
 				result, err = mcpWait(ctx, store, repo, input)
 			} else {
@@ -65,6 +102,6 @@ func mcpWait(ctx context.Context, store ReviewStore, repo string, input ReviewRe
 	}
 	return result, err
 }
-func serveMCP(ctx context.Context, store ReviewStore, repo string) error {
-	return newMCPServer(store, repo).Run(ctx, &mcp.StdioTransport{})
+func serveMCP(ctx context.Context, store ReviewStore, scope mcpScope) error {
+	return newMCPServer(store, scope).Run(ctx, &mcp.StdioTransport{})
 }
