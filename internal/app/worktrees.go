@@ -263,6 +263,12 @@ func (a *Aside) stale(e worktreeEntry) bool {
 	return w != nil && w.captured != "" && e.Fingerprint != "" && w.captured != e.Fingerprint
 }
 
+// activeStale reports that the worktree on screen changed since its snapshot.
+func (a *Aside) activeStale() bool {
+	e, ok := a.currentWorktree()
+	return ok && e.ReviewID == a.review.ID && a.stale(e)
+}
+
 // unreadElsewhere totals unread activity outside the active worktree.
 func (a *Aside) unreadElsewhere() (threads, worktrees int) {
 	for _, e := range a.worktrees {

@@ -74,6 +74,13 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	if !reviewing && a.reviewList.ItemCount() > 0 {
 		hints = append(hints[:1], append([]struct{ key, label string }{{"o", "reviews"}}, hints[1:]...)...)
 	}
+	// The header flags these; the keys that act on them live here.
+	if threads, _ := a.unreadElsewhere(); threads > 0 {
+		hints = append(hints[:len(hints)-1], struct{ key, label string }{"Ctrl+R", "worktrees"}, hints[len(hints)-1])
+	}
+	if a.activeStale() {
+		hints = append([]struct{ key, label string }{{"r", "refresh"}}, hints...)
+	}
 	if a.editing.Get() {
 		hints = nil
 	} // Editing shortcuts are already inside the buttons.
@@ -85,8 +92,12 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		return max(0, n-2)
 	}
 	badgeWidth := ansi.StringWidth(badge) + 2
+	// The command palette reaches everything, so its hint goes last.
 	for len(hints) > 0 && badgeWidth+hintWidth()+24 > ctx.Width {
-		hints = hints[:len(hints)-1]
+		hints = append(hints[:max(0, len(hints)-2)], hints[len(hints)-1:]...)
+		if len(hints) == 1 && badgeWidth+hintWidth()+24 > ctx.Width {
+			hints = nil
+		}
 	}
 	if ctx.Width < badgeWidth+6 {
 		badge = ansi.Truncate(badge, max(0, ctx.Width-3), "")

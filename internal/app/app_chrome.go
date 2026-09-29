@@ -18,7 +18,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	}
 	right := t.Dock{Top: []t.Widget{a.viewerTitle(theme)}, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
 		t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
-		viewerEmptySpaceHatch{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Foreground: t.NewGradient(theme.Background, theme.PrimaryBg).WithAngle(0)},
+		t.Spacer{},
 	}}, app: a}}
 	var body t.Widget = right
 	if a.sidebarVisible.Get() {
@@ -41,64 +41,57 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(76)}},
 	}}
 }
+
+// The header says where you are and flags what needs you elsewhere; keys and
+// the current mode live in the status bar.
 func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
-	mode := "Unified"
-	if a.mode.Get() == DiffLayoutSideBySide {
-		mode = "Split"
+	var alerts []t.Widget
+	if a.activeStale() {
+		alerts = append(alerts, t.Text{ID: "aside-stale", Content: "◌ Out of date", Click: func(t.MouseEvent) { a.refresh() }, Style: t.Style{ForegroundColor: theme.Warning}})
 	}
-	children := []t.Widget{t.Label("ASIDE", t.LabelPrimary, theme), a.headerLocation(theme), a.compareBadge(theme)}
-	if len(a.worktrees) > 1 {
-		// Other worktrees' agent activity, without leaving this one.
-		label, color := "Worktrees", theme.TextMuted
-		if threads, worktrees := a.unreadElsewhere(); threads > 0 {
-			label, color = fmt.Sprintf("● %d new in %d", threads, worktrees), theme.Accent
-			if worktrees == 1 {
-				label = fmt.Sprintf("● %d new elsewhere", threads)
-			}
+	if threads, worktrees := a.unreadElsewhere(); threads > 0 {
+		label := fmt.Sprintf("● %d new in %d worktrees", threads, worktrees)
+		if worktrees == 1 {
+			label = fmt.Sprintf("● %d new elsewhere", threads)
 		}
-		children = append(children, shortcutButton{Button: t.Button{ID: "aside-worktrees", Label: label, DisableFocus: true, OnPress: a.openSwitcher, Style: t.Style{ForegroundColor: color}}, Shortcut: "^R", Key: "ctrl+r"})
+		alerts = append(alerts, t.Text{ID: "aside-worktrees", Content: label, Click: func(t.MouseEvent) { a.openSwitcher() }, Style: t.Style{ForegroundColor: theme.Accent}})
 	}
-	children = append(children,
-		t.Text{Content: commentCountLabel(len(a.review.Threads)), Style: t.Style{ForegroundColor: theme.Secondary}},
-		t.Text{Content: mode, Style: t.Style{ForegroundColor: theme.Accent}},
-		shortcutButton{Button: t.Button{ID: "aside-theme", Label: themeDisplayName(t.CurrentThemeName()), DisableFocus: true, OnPress: a.openThemes, Style: t.Style{ForegroundColor: theme.SecondaryText}}, Shortcut: "t", Key: "t"},
-	)
-	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: t.NewGradient(theme.Surface, theme.Background, theme.SecondaryBg).WithAngle(90)}, Spacing: 1, Children: children}
+	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: theme.Surface}, Spacing: 1, Children: []t.Widget{
+		t.Label("ASIDE", t.LabelPrimary, theme), a.headerLocation(theme), t.Row{Spacing: 2, Children: alerts},
+	}}
 }
 
 // headerLocation names where you are: project ▸ worktree, its branch, and what
 // the diff compares against. Reviews outside a worktree show their title.
 func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
-	style := t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}
+	var spans []t.Span
 	e, ok := a.currentWorktree()
 	if !ok || e.ReviewID != a.review.ID {
-		return t.Text{Content: singleLine(a.review.Title), Style: style}
-	}
-	spans := []t.Span{t.ColorSpan(singleLine(e.Project), theme.TextMuted)}
-	if !e.Main {
-		spans = append(spans, t.ColorSpan(" ▸ ", theme.TextDisabled), t.StyledSpan(singleLine(e.Name()), t.SpanStyle{Foreground: theme.Text, Bold: true}))
-	}
-	detail := e.Branch
-	if detail == e.Name() {
-		detail = ""
-	}
-	compare := "working changes"
-	if base, ok := strings.CutPrefix(a.review.Source, "branch:"); ok {
-		compare = "vs " + base
-		if snapshot, ok := a.review.Snapshots[a.review.Current]; ok && len(snapshot.Base) >= 7 {
-			compare += "@" + snapshot.Base[:7]
+		spans = []t.Span{t.ColorSpan(singleLine(a.review.Title), theme.Text)}
+	} else {
+		spans = []t.Span{t.ColorSpan(singleLine(e.Project), theme.TextMuted)}
+		if !e.Main {
+			spans = append(spans, t.ColorSpan(" ▸ ", theme.TextDisabled), t.ColorSpan(singleLine(e.Name()), theme.Text))
+		}
+		if e.Branch != "" && e.Branch != e.Name() {
+			spans = append(spans, t.ColorSpan("  "+singleLine(e.Branch), theme.Secondary))
+		}
+		if base, ok := strings.CutPrefix(a.review.Source, "branch:"); ok {
+			compare := base
+			if snapshot, ok := a.review.Snapshots[a.review.Current]; ok && len(snapshot.Base) >= 7 {
+				compare += "@" + snapshot.Base[:7]
+			}
+			spans = append(spans, t.ColorSpan(" → ", theme.TextDisabled), t.ColorSpan(singleLine(compare), theme.TextMuted))
 		}
 	}
-	if detail != "" {
-		detail += " · "
+	if a.compareFrom != "" {
+		spans = append(spans, t.ColorSpan("  since "+shortID(a.compareFrom), theme.Warning))
 	}
-	spans = append(spans, t.ColorSpan("  "+singleLine(detail)+compare, theme.TextMuted))
-	location := t.Text{Spans: spans, Style: style}
-	if !a.stale(e) {
-		return location
+	location := t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}
+	if len(a.worktrees) > 1 {
+		location.Click = func(t.MouseEvent) { a.openSwitcher() }
 	}
-	// Truncate the location before the prompt to recapture.
-	return t.Row{Style: t.Style{Width: t.Flex(1)}, Spacing: 1, Children: []t.Widget{location, t.Text{Content: "◌ changed · r", Style: t.Style{ForegroundColor: theme.Warning}}}}
+	return location
 }
 func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {
 	spans := []t.Span{}
@@ -205,14 +198,6 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 		viewerPathText{Text: t.Text{Content: singleLine(a.active), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: singleLine(a.active), EllipsisColor: theme.TextMuted},
 		t.Spacer{Width: t.Cells(1)}, t.Text{Spans: meta},
 	}}
-}
-
-// compareBadge keeps a comparison visible in the header while it is active.
-func (a *Aside) compareBadge(theme t.ThemeData) t.Widget {
-	if a.compareFrom == "" {
-		return t.Spacer{Width: t.Cells(0)}
-	}
-	return t.Text{Content: " SINCE " + shortID(a.compareFrom) + " ", Style: t.Style{Bold: true, ForegroundColor: theme.Background, BackgroundColor: theme.Warning}}
 }
 
 func commentCountLabel(count int) string {

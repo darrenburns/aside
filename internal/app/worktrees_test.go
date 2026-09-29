@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,4 +249,31 @@ func TestWorktreeActivityNoticesEditsToAlreadyModifiedFiles(tt *testing.T) {
 	require.NoError(tt, err)
 	require.NotEqual(tt, before, after)
 	require.WithinDuration(tt, time.Now().Add(time.Minute), latest, 2*time.Second)
+}
+
+func TestSnapshotAsideWorktreeHeaderAlerts(tt *testing.T) {
+	t.SetTheme(t.ThemeNameObsidianTide)
+	a := appFixture(tt)
+	a.meta = worktreeEntry{Worktree: Worktree{Path: "/fixture/cart-discounts", Branch: "agent/cart-discounts"}, Project: "shop", ReviewID: a.review.ID, Source: "branch:main"}
+	a.review.Source = "branch:main"
+	a.captured = "before"
+	a.setWorktrees([]worktreeEntry{
+		{Worktree: Worktree{Path: "/fixture/cart-discounts", Branch: "agent/cart-discounts"}, Project: "shop", ReviewID: a.review.ID, Fingerprint: "after"},
+		{Worktree: Worktree{Path: "/w/checkout", Branch: "checkout"}, Project: "shop", ReviewID: "b", Unread: 2},
+		{Worktree: Worktree{Path: "/w/tab-badges", Branch: "tab-badges"}, Project: "terma", ReviewID: "c", Unread: 1},
+	})
+	wide := t.RenderToPlainString(a, 120, 20)
+	lines := strings.Split(wide, "\n")
+	// Location on the left, what needs you on the right; no theme or layout.
+	require.Contains(tt, lines[0], "shop ▸ cart-discounts  agent/cart-discounts → main")
+	require.Contains(tt, lines[0], "◌ Out of date  ● 3 new in 2 worktrees")
+	require.NotContains(tt, lines[0], "Obsidian")
+	require.NotContains(tt, lines[0], "Unified")
+	// The keys that act on the header's alerts live in the status bar.
+	require.Contains(tt, lines[len(lines)-1], "r refresh")
+	require.Contains(tt, lines[len(lines)-1], "Ctrl+R worktrees  Ctrl+P commands")
+	// Narrow status bars drop other hints before the command palette's.
+	narrow := strings.Split(t.RenderToPlainString(a, 70, 20), "\n")
+	require.Contains(tt, narrow[len(narrow)-1], "Ctrl+P commands")
+	t.AssertSnapshot(tt, a, 120, 20, "Header names the worktree, branch and base; stale and unread-elsewhere alerts sit on the right, their keys in the status bar")
 }
