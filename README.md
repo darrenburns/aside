@@ -6,7 +6,7 @@ Aside reads your repository. Feedback, captured diffs, and agent findings live i
 
 ## Build and run
 
-Aside needs Go 1.25.5 or newer. Its UI toolkit, [Terma](https://github.com/darrenburns/terma), is an ordinary module dependency (v0.7.0), so no sibling checkout is required:
+Aside needs Go 1.25.5 or newer. Its UI toolkit, [Terma](https://github.com/darrenburns/terma), is an ordinary module dependency (v0.18.0), so no sibling checkout is required:
 
 ```sh
 go install github.com/darrenburns/aside/cmd/aside@latest   # or, from a clone:

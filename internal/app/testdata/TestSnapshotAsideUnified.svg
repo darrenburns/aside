@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="940" height="526" viewBox="0 0 940 526">
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;700&amp;display=swap');
-    text { font-family: Fira Code, Menlo, Monaco, Consolas, monospace; font-size: 14px; dominant-baseline: text-before-edge; }
+    text { font-family: Fira Code, Menlo, Monaco, Consolas, monospace; font-size: 14px; dominant-baseline: central; }
+    rect { shape-rendering: crispEdges; }
     .bold { font-weight: bold; }
     .italic { font-style: italic; }
     .underline { text-decoration: underline; }
@@ -118,9 +119,9 @@
   <rect x="906.8" y="8.0" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="915.2" y="8.0" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="923.6" y="8.0" width="8.4" height="19.6" fill="#131C2A"/>
-  <text x="16.4" y="8.0" fill="#A9DFFB">ASIDE</text>
-  <text x="75.2" y="8.0" fill="#F5F5F6">Greeting</text>
-  <text x="150.8" y="8.0" fill="#F5F5F6">review</text>
+  <text x="16.4" y="17.8" fill="#A9DFFB">ASIDE</text>
+  <text x="75.2" y="17.8" fill="#F5F5F6">Greeting</text>
+  <text x="150.8" y="17.8" fill="#F5F5F6">review</text>
   <rect x="8.0" y="27.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="27.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="27.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -231,43 +232,43 @@
   <rect x="906.8" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="915.2" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="923.6" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
-  <text x="16.4" y="27.6" fill="#8EA2BA">Changes</text>
-  <text x="83.6" y="27.6" fill="#8EA2BA">·</text>
-  <text x="100.4" y="27.6" fill="#8EA2BA">1</text>
-  <text x="184.4" y="27.6" fill="#43E6B0">+2</text>
-  <text x="209.6" y="27.6" fill="#FF647C">−1</text>
-  <text x="234.8" y="27.6" fill="#0B111A">│</text>
-  <text x="251.6" y="27.6" class="bold" fill="#F5F5F6">main.go</text>
-  <text x="839.6" y="27.6" fill="#43E6B0">+2</text>
-  <text x="864.8" y="27.6" fill="#FF647C">−1</text>
-  <text x="898.4" y="27.6" fill="#8EA2BA">1/1</text>
-  <rect x="8.0" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="16.4" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="24.8" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="33.2" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="41.6" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="50.0" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="58.4" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="66.8" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="75.2" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="83.6" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="92.0" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="100.4" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="108.8" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="117.2" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="125.6" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="134.0" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="142.4" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="150.8" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="159.2" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="167.6" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="176.0" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="184.4" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="192.8" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="201.2" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="209.6" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="218.0" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="226.4" y="47.2" width="8.4" height="19.6" fill="#5CC8FF"/>
+  <text x="16.4" y="37.4" fill="#8EA2BA">Changes</text>
+  <text x="83.6" y="37.4" fill="#8EA2BA">·</text>
+  <text x="100.4" y="37.4" fill="#8EA2BA">1</text>
+  <text x="184.4" y="37.4" fill="#43E6B0">+2</text>
+  <text x="209.6" y="37.4" fill="#FF647C">−1</text>
+  <path d="M 239.0000 27.6000 L 239.0000 47.2000" fill="none" stroke="#0B111A" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="251.6" y="37.4" class="bold" fill="#F5F5F6">main.go</text>
+  <text x="839.6" y="37.4" fill="#43E6B0">+2</text>
+  <text x="864.8" y="37.4" fill="#FF647C">−1</text>
+  <text x="898.4" y="37.4" fill="#8EA2BA">1/1</text>
+  <rect x="8.0" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
+  <rect x="16.4" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
+  <rect x="24.8" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="33.2" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="41.6" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="50.0" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="58.4" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="66.8" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="75.2" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="83.6" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="92.0" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="100.4" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="108.8" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="117.2" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="125.6" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="134.0" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="142.4" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="150.8" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="159.2" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="167.6" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="176.0" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="184.4" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="192.8" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="201.2" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="209.6" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="218.0" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
+  <rect x="226.4" y="47.2" width="8.4" height="19.6" fill="#1F3F53"/>
   <rect x="234.8" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="243.2" y="47.2" width="8.4" height="19.6" fill="#162331"/>
   <rect x="251.6" y="47.2" width="8.4" height="19.6" fill="#162331"/>
@@ -351,14 +352,14 @@
   <rect x="906.8" y="47.2" width="8.4" height="19.6" fill="#162331"/>
   <rect x="915.2" y="47.2" width="8.4" height="19.6" fill="#162331"/>
   <rect x="923.6" y="47.2" width="8.4" height="19.6" fill="#162331"/>
-  <text x="24.8" y="47.2" fill="#0B111A">main.go</text>
-  <text x="184.4" y="47.2" fill="#0B111A">+2</text>
-  <text x="209.6" y="47.2" fill="#0B111A">−1</text>
-  <text x="234.8" y="47.2" fill="#121A24">│</text>
-  <text x="293.6" y="47.2" fill="#9DB7D1">@@</text>
-  <text x="318.8" y="47.2" fill="#9DB7D1">-1,5</text>
-  <text x="360.8" y="47.2" fill="#9DB7D1">+1,6</text>
-  <text x="402.8" y="47.2" fill="#9DB7D1">@@</text>
+  <text x="24.8" y="57.0" fill="#F5F5F6">main.go</text>
+  <text x="184.4" y="57.0" fill="#43E6B0">+2</text>
+  <text x="209.6" y="57.0" fill="#FF647C">−1</text>
+  <path d="M 239.0000 47.2000 L 239.0000 66.8000" fill="none" stroke="#121A24" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="293.6" y="57.0" fill="#9DB7D1">@@</text>
+  <text x="318.8" y="57.0" fill="#9DB7D1">-1,5</text>
+  <text x="360.8" y="57.0" fill="#9DB7D1">+1,6</text>
+  <text x="402.8" y="57.0" fill="#9DB7D1">@@</text>
   <rect x="8.0" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -469,11 +470,11 @@
   <rect x="906.8" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="66.8" fill="#19222E">│</text>
-  <text x="243.2" y="66.8" fill="#7D92AA">1</text>
-  <text x="260.0" y="66.8" fill="#7D92AA">1</text>
-  <text x="293.6" y="66.8" class="bold" fill="#49F2C2">package</text>
-  <text x="360.8" y="66.8" fill="#F5F5F6">main</text>
+  <path d="M 239.0000 66.8000 L 239.0000 86.4000" fill="none" stroke="#19222E" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="243.2" y="76.6" fill="#7D92AA">1</text>
+  <text x="260.0" y="76.6" fill="#7D92AA">1</text>
+  <text x="293.6" y="76.6" class="bold" fill="#49F2C2">package</text>
+  <text x="360.8" y="76.6" fill="#F5F5F6">main</text>
   <rect x="8.0" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -584,9 +585,9 @@
   <rect x="906.8" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="86.4" fill="#202B38">│</text>
-  <text x="243.2" y="86.4" fill="#7D92AA">2</text>
-  <text x="260.0" y="86.4" fill="#7D92AA">2</text>
+  <path d="M 239.0000 86.4000 L 239.0000 106.0000" fill="none" stroke="#202B38" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="243.2" y="96.2" fill="#7D92AA">2</text>
+  <text x="260.0" y="96.2" fill="#7D92AA">2</text>
   <rect x="8.0" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -697,14 +698,14 @@
   <rect x="906.8" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="106.0" fill="#283342">│</text>
-  <text x="243.2" y="106.0" fill="#7D92AA">3</text>
-  <text x="260.0" y="106.0" fill="#7D92AA">3</text>
-  <text x="293.6" y="106.0" class="bold" fill="#49F2C2">func</text>
-  <text x="335.6" y="106.0" fill="#8FA7FF">greeting</text>
-  <text x="402.8" y="106.0" fill="#82ACCB">()</text>
-  <text x="428.0" y="106.0" fill="#5CC8FF">string</text>
-  <text x="486.8" y="106.0" fill="#82ACCB">{</text>
+  <path d="M 239.0000 106.0000 L 239.0000 125.6000" fill="none" stroke="#283342" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="243.2" y="115.8" fill="#7D92AA">3</text>
+  <text x="260.0" y="115.8" fill="#7D92AA">3</text>
+  <text x="293.6" y="115.8" class="bold" fill="#49F2C2">func</text>
+  <text x="335.6" y="115.8" fill="#8FA7FF">greeting</text>
+  <text x="402.8" y="115.8" fill="#82ACCB">()</text>
+  <text x="428.0" y="115.8" fill="#5CC8FF">string</text>
+  <text x="486.8" y="115.8" fill="#82ACCB">{</text>
   <rect x="8.0" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -815,11 +816,11 @@
   <rect x="906.8" y="125.6" width="8.4" height="19.6" fill="#2D1D28"/>
   <rect x="915.2" y="125.6" width="8.4" height="19.6" fill="#2D1D28"/>
   <rect x="923.6" y="125.6" width="8.4" height="19.6" fill="#2D1D28"/>
-  <text x="234.8" y="125.6" fill="#2F3C4C">│</text>
-  <text x="243.2" y="125.6" fill="#FF647C">4</text>
-  <text x="276.8" y="125.6" fill="#FF647C">-</text>
-  <text x="327.2" y="125.6" class="bold" fill="#49F2C2">return</text>
-  <text x="386.0" y="125.6" fill="#43E6B0">&#34;Hello&#34;</text>
+  <path d="M 239.0000 125.6000 L 239.0000 145.2000" fill="none" stroke="#2F3C4C" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="243.2" y="135.4" fill="#FF647C">4</text>
+  <text x="276.8" y="135.4" fill="#FF647C">-</text>
+  <text x="327.2" y="135.4" class="bold" fill="#49F2C2">return</text>
+  <text x="386.0" y="135.4" fill="#43E6B0">&#34;Hello&#34;</text>
   <rect x="8.0" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -930,12 +931,12 @@
   <rect x="906.8" y="145.2" width="8.4" height="19.6" fill="#132F2F"/>
   <rect x="915.2" y="145.2" width="8.4" height="19.6" fill="#132F2F"/>
   <rect x="923.6" y="145.2" width="8.4" height="19.6" fill="#132F2F"/>
-  <text x="234.8" y="145.2" fill="#364455">│</text>
-  <text x="260.0" y="145.2" fill="#43E6B0">4</text>
-  <text x="276.8" y="145.2" fill="#43E6B0">+</text>
-  <text x="327.2" y="145.2" class="italic" fill="#8EA2BA">//</text>
-  <text x="352.4" y="145.2" class="italic" fill="#8EA2BA">Welcome</text>
-  <text x="419.6" y="145.2" class="italic" fill="#8EA2BA">everyone.</text>
+  <path d="M 239.0000 145.2000 L 239.0000 164.8000" fill="none" stroke="#364455" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="260.0" y="155.0" fill="#43E6B0">4</text>
+  <text x="276.8" y="155.0" fill="#43E6B0">+</text>
+  <text x="327.2" y="155.0" class="italic" fill="#8EA2BA">//</text>
+  <text x="352.4" y="155.0" class="italic" fill="#8EA2BA">Welcome</text>
+  <text x="419.6" y="155.0" class="italic" fill="#8EA2BA">everyone.</text>
   <rect x="8.0" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1044,12 +1045,14 @@
   <rect x="906.8" y="164.8" width="8.4" height="19.6" fill="#132F2F"/>
   <rect x="915.2" y="164.8" width="8.4" height="19.6" fill="#132F2F"/>
   <rect x="923.6" y="164.8" width="8.4" height="19.6" fill="#132F2F"/>
-  <text x="234.8" y="164.8" fill="#3D4D5F">│</text>
-  <text x="260.0" y="164.8" fill="#43E6B0">5</text>
-  <text x="276.8" y="164.8" fill="#43E6B0">+</text>
-  <text x="327.2" y="164.8" class="bold" fill="#49F2C2">return</text>
-  <text x="386.0" y="164.8" fill="#43E6B0">&#34;Hello,</text>
-  <text x="453.2" y="164.8" fill="#43E6B0">世界&#34;</text>
+  <path d="M 239.0000 164.8000 L 239.0000 184.4000" fill="none" stroke="#3D4D5F" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="260.0" y="174.6" fill="#43E6B0">5</text>
+  <text x="276.8" y="174.6" fill="#43E6B0">+</text>
+  <text x="327.2" y="174.6" class="bold" fill="#49F2C2">return</text>
+  <text x="386.0" y="174.6" fill="#43E6B0">&#34;Hello,</text>
+  <text x="461.6" y="174.6" fill="#43E6B0" text-anchor="middle">世</text>
+  <text x="478.4" y="174.6" fill="#43E6B0" text-anchor="middle">界</text>
+  <text x="486.8" y="174.6" fill="#43E6B0">&#34;</text>
   <rect x="8.0" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1160,10 +1163,10 @@
   <rect x="906.8" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="184.4" fill="#445569">│</text>
-  <text x="243.2" y="184.4" fill="#7D92AA">5</text>
-  <text x="260.0" y="184.4" fill="#7D92AA">6</text>
-  <text x="293.6" y="184.4" fill="#82ACCB">}</text>
+  <path d="M 239.0000 184.4000 L 239.0000 204.0000" fill="none" stroke="#445569" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="243.2" y="194.2" fill="#7D92AA">5</text>
+  <text x="260.0" y="194.2" fill="#7D92AA">6</text>
+  <text x="293.6" y="194.2" fill="#82ACCB">}</text>
   <rect x="8.0" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1274,7 +1277,7 @@
   <rect x="906.8" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="204.0" fill="#4B5E73">│</text>
+  <path d="M 239.0000 204.0000 L 239.0000 223.6000" fill="none" stroke="#4B5E73" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1385,7 +1388,7 @@
   <rect x="906.8" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="223.6" fill="#52667D">│</text>
+  <path d="M 239.0000 223.6000 L 239.0000 243.2000" fill="none" stroke="#52667D" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1496,7 +1499,7 @@
   <rect x="906.8" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="243.2" fill="#596F87">│</text>
+  <path d="M 239.0000 243.2000 L 239.0000 262.8000" fill="none" stroke="#596F87" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1607,7 +1610,7 @@
   <rect x="906.8" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="262.8" fill="#596F87">│</text>
+  <path d="M 239.0000 262.8000 L 239.0000 282.4000" fill="none" stroke="#596F87" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1718,7 +1721,7 @@
   <rect x="906.8" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="282.4" fill="#52667D">│</text>
+  <path d="M 239.0000 282.4000 L 239.0000 302.0000" fill="none" stroke="#52667D" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1829,7 +1832,7 @@
   <rect x="906.8" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="302.0" fill="#4B5E73">│</text>
+  <path d="M 239.0000 302.0000 L 239.0000 321.6000" fill="none" stroke="#4B5E73" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1940,7 +1943,7 @@
   <rect x="906.8" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="321.6" fill="#445569">│</text>
+  <path d="M 239.0000 321.6000 L 239.0000 341.2000" fill="none" stroke="#445569" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2051,7 +2054,7 @@
   <rect x="906.8" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="341.2" fill="#3D4D5F">│</text>
+  <path d="M 239.0000 341.2000 L 239.0000 360.8000" fill="none" stroke="#3D4D5F" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2162,7 +2165,7 @@
   <rect x="906.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="360.8" fill="#364455">│</text>
+  <path d="M 239.0000 360.8000 L 239.0000 380.4000" fill="none" stroke="#364455" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2273,7 +2276,7 @@
   <rect x="906.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="380.4" fill="#2F3C4C">│</text>
+  <path d="M 239.0000 380.4000 L 239.0000 400.0000" fill="none" stroke="#2F3C4C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2384,7 +2387,7 @@
   <rect x="906.8" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="400.0" fill="#283342">│</text>
+  <path d="M 239.0000 400.0000 L 239.0000 419.6000" fill="none" stroke="#283342" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2495,7 +2498,7 @@
   <rect x="906.8" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="419.6" fill="#202B38">│</text>
+  <path d="M 239.0000 419.6000 L 239.0000 439.2000" fill="none" stroke="#202B38" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2606,7 +2609,7 @@
   <rect x="906.8" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="439.2" fill="#19222E">│</text>
+  <path d="M 239.0000 439.2000 L 239.0000 458.8000" fill="none" stroke="#19222E" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2717,7 +2720,7 @@
   <rect x="906.8" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="458.8" fill="#121A24">│</text>
+  <path d="M 239.0000 458.8000 L 239.0000 478.4000" fill="none" stroke="#121A24" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2828,7 +2831,7 @@
   <rect x="906.8" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="234.8" y="478.4" fill="#0B111A">│</text>
+  <path d="M 239.0000 478.4000 L 239.0000 498.0000" fill="none" stroke="#0B111A" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="8.0" y="498.0" width="8.4" height="19.6" fill="#27516A"/>
   <rect x="16.4" y="498.0" width="8.4" height="19.6" fill="#27516A"/>
   <rect x="24.8" y="498.0" width="8.4" height="19.6" fill="#27516A"/>
@@ -2939,22 +2942,22 @@
   <rect x="906.8" y="498.0" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="915.2" y="498.0" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="923.6" y="498.0" width="8.4" height="19.6" fill="#131C2A"/>
-  <text x="16.4" y="498.0" class="bold" fill="#A9DFFB">BROWSE</text>
-  <text x="83.6" y="498.0" fill="#8EA2BA">j/k</text>
-  <text x="117.2" y="498.0" fill="#8EA2BA">hunks</text>
-  <text x="167.6" y="498.0" fill="#8EA2BA">·</text>
-  <text x="184.4" y="498.0" fill="#8EA2BA">Enter</text>
-  <text x="234.8" y="498.0" fill="#8EA2BA">lines</text>
-  <text x="285.2" y="498.0" fill="#8EA2BA">·</text>
-  <text x="302.0" y="498.0" fill="#8EA2BA">select,</text>
-  <text x="369.2" y="498.0" fill="#8EA2BA">then</text>
-  <text x="411.2" y="498.0" fill="#8EA2BA">c</text>
-  <text x="428.0" y="498.0" fill="#8EA2BA">to</text>
-  <text x="453.2" y="498.0" fill="#8EA2BA">comment</text>
-  <text x="621.2" y="498.0" class="bold" fill="#5CC8FF">c</text>
-  <text x="638.0" y="498.0" fill="#8EA2BA">comment</text>
-  <text x="713.6" y="498.0" class="bold" fill="#5CC8FF">/</text>
-  <text x="730.4" y="498.0" fill="#8EA2BA">filter</text>
-  <text x="797.6" y="498.0" class="bold" fill="#5CC8FF">Ctrl+P</text>
-  <text x="856.4" y="498.0" fill="#8EA2BA">commands</text>
+  <text x="16.4" y="507.8" class="bold" fill="#A9DFFB">BROWSE</text>
+  <text x="83.6" y="507.8" fill="#8EA2BA">j/k</text>
+  <text x="117.2" y="507.8" fill="#8EA2BA">hunks</text>
+  <text x="167.6" y="507.8" fill="#8EA2BA">·</text>
+  <text x="184.4" y="507.8" fill="#8EA2BA">Enter</text>
+  <text x="234.8" y="507.8" fill="#8EA2BA">lines</text>
+  <text x="285.2" y="507.8" fill="#8EA2BA">·</text>
+  <text x="302.0" y="507.8" fill="#8EA2BA">select,</text>
+  <text x="369.2" y="507.8" fill="#8EA2BA">then</text>
+  <text x="411.2" y="507.8" fill="#8EA2BA">c</text>
+  <text x="428.0" y="507.8" fill="#8EA2BA">to</text>
+  <text x="453.2" y="507.8" fill="#8EA2BA">comment</text>
+  <text x="621.2" y="507.8" class="bold" fill="#5CC8FF">c</text>
+  <text x="638.0" y="507.8" fill="#8EA2BA">comment</text>
+  <text x="713.6" y="507.8" class="bold" fill="#5CC8FF">/</text>
+  <text x="730.4" y="507.8" fill="#8EA2BA">filter</text>
+  <text x="797.6" y="507.8" class="bold" fill="#5CC8FF">Ctrl+P</text>
+  <text x="856.4" y="507.8" fill="#8EA2BA">commands</text>
 </svg>
