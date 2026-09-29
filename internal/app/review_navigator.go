@@ -189,14 +189,10 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		t.Text{Content: fmt.Sprintf("%d open", open), Style: t.Style{ForegroundColor: theme.TextMuted}},
 	}}
 	navigator := t.Dock{Top: []t.Widget{header}, Body: t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}}
-	dividerFocused := false
-	if id, ok := ctx.Focused().(t.Identifiable); ok {
-		dividerFocused = id.WidgetID() == reviewSplitID
-	}
-	return FocusAwareSplitPane{SplitPane: t.SplitPane{
-		ID: reviewSplitID, State: a.reviewSplit, Orientation: t.SplitVertical, MinPaneSize: 5, DividerSize: 1,
+	return t.SplitPane{
+		ID: reviewSplitID, DisableFocus: !a.reviewDividerActive.Get(), State: a.reviewSplit, Orientation: t.SplitVertical, MinPaneSize: 5, DividerSize: 1,
 		DividerForeground: theme.Border, DividerFocusForeground: theme.Primary, DividerBackground: theme.Background,
 		First: files, Second: navigator, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 		OnExitFocus: func() { a.reviewDividerActive.Set(false); t.RequestFocus(reviewListID) },
-	}, AllowFocus: a.reviewDividerActive.Get(), EnableKeybinds: dividerFocused}
+	}
 }

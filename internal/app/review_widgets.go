@@ -245,8 +245,8 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		resolveLabel = "Reopen"
 	}
 	actions := []t.Widget{
-		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", OnPress: reply, Click: func(t.MouseEvent) { reply() }, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
-		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, OnPress: resolve, Click: func(t.MouseEvent) { resolve() }, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
+		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", OnPress: reply, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
+		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, OnPress: resolve, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 	}
 	if !thread.Submitted {
 		edit := func() {
@@ -264,14 +264,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			c.app.discardDraft()
 		}
 		actions = []t.Widget{
-			shortcutButton{Button: t.Button{ID: "edit-" + thread.ID, Label: "Edit", OnPress: edit, Click: func(t.MouseEvent) { edit() }, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
-			shortcutButton{Button: t.Button{ID: "discard-" + thread.ID, Label: "Discard", OnPress: discard, Click: func(t.MouseEvent) { discard() }, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
+			shortcutButton{Button: t.Button{ID: "edit-" + thread.ID, Label: "Edit", OnPress: edit, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
+			shortcutButton{Button: t.Button{ID: "discard-" + thread.ID, Label: "Discard", OnPress: discard, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 		}
 		if c.app.discarding == thread.ID {
 			keep := func() { c.app.cancelDiscard() }
 			actions = []t.Widget{
-				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard draft", OnPress: discard, Click: func(t.MouseEvent) { discard() }, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
-				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", OnPress: keep, Click: func(t.MouseEvent) { keep() }, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
+				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard draft", OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
+				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", OnPress: keep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
 			}
 		}
 	}
@@ -285,7 +285,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	} else {
 		children = append(children, t.Spacer{Height: t.Cells(1)}, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		if !thread.Submitted {
-			children = append(children, shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit feedback", OnPress: c.app.exportFeedback, Click: func(t.MouseEvent) { c.app.exportFeedback() }, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"})
+			children = append(children, shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit feedback", OnPress: c.app.exportFeedback, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"})
 		}
 	}
 	card := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsetsXY(1, 0), Border: t.RoundedBorder(border), BackgroundColor: theme.Surface}, Children: children}
@@ -321,8 +321,8 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 			{Key: "escape", Name: "Cancel", Hidden: true, Action: a.cancelComment},
 		}},
 		t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
-			shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Click: func(t.MouseEvent) { a.saveComment() }, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"},
-			shortcutButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment, Click: func(t.MouseEvent) { a.cancelComment() }}, Shortcut: "Esc", Key: "escape"},
+			shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"},
+			shortcutButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment}, Shortcut: "Esc", Key: "escape"},
 		}},
 	}}
 	var child t.Widget = content
