@@ -19,18 +19,13 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		if a.dividerHovered.Get() {
 			divider = theme.Accent.WithAlpha(.5)
 		}
-		focused := ctx.Focused()
-		dividerFocused := false
-		if id, ok := focused.(t.Identifiable); ok {
-			dividerFocused = id.WidgetID() == "aside-split"
-		}
-		body = FocusAwareSplitPane{SplitPane: t.SplitPane{ID: "aside-split", State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
+		body = t.SplitPane{ID: "aside-split", DisableFocus: !a.dividerActive.Get(), State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
 			DividerBackground: theme.Background, DividerForeground: t.NewGradient(theme.Background, divider, theme.Background).WithAngle(0),
 			DividerFocusForeground: t.NewGradient(theme.Background, theme.Accent, theme.Background).WithAngle(0),
 			Hover:                  func(e t.HoverEvent) { a.dividerHovered.Set(e.Type == t.HoverEnter) },
 			OnExitFocus:            func() { a.dividerActive.Set(false); t.RequestFocus(filesTreeID) },
 			First:                  a.buildSidebar(ctx, theme), Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
-		}, AllowFocus: a.dividerActive.Get(), EnableKeybinds: dividerFocused}
+		}
 	}
 	footer := []t.Widget{asideStatusBar{app: a}}
 	return t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
@@ -49,7 +44,7 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 		a.compareBadge(theme),
 		t.Text{Content: commentCountLabel(len(a.review.Threads)), Style: t.Style{ForegroundColor: theme.Secondary}},
 		t.Text{Content: mode, Style: t.Style{ForegroundColor: theme.Accent}},
-		shortcutButton{Button: t.Button{ID: "aside-theme", Label: themeDisplayName(t.CurrentThemeName()), DisableFocus: true, OnPress: a.openThemes, Click: func(t.MouseEvent) { a.openThemes() }, Style: t.Style{ForegroundColor: theme.SecondaryText}}, Shortcut: "t", Key: "t"},
+		shortcutButton{Button: t.Button{ID: "aside-theme", Label: themeDisplayName(t.CurrentThemeName()), DisableFocus: true, OnPress: a.openThemes, Style: t.Style{ForegroundColor: theme.SecondaryText}}, Shortcut: "t", Key: "t"},
 	}}
 }
 func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {

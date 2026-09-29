@@ -2968,7 +2968,7 @@
   <text x="234.8" y="478.4" fill="#576C84">│</text>
   <text x="243.2" y="478.4" fill="#212D3B">╱</text>
   <text x="251.6" y="478.4" fill="#5CC8FF">│</text>
-  <text x="268.4" y="478.4" fill="#8EA2BA">▎</text>
+  <rect x="268.40" y="478.40" width="2.10" height="19.60" fill="#8EA2BA"/>
   <text x="285.2" y="478.4" fill="#F5F5F6">The</text>
   <text x="318.8" y="478.4" fill="#F5F5F6">README</text>
   <text x="377.6" y="478.4" fill="#F5F5F6">promises</text>
