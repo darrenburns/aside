@@ -19,7 +19,7 @@ go build -o aside ./cmd/aside
 
 PRs require an authenticated `gh`. Aside captures the diff without checking out a branch; it rejects a PR that changes while being read. Branch comparisons use the merge base. Working changes combine staged, unstaged, and untracked changes relative to HEAD.
 
-The sidebar defaults to changed files; `a` includes all tracked and unignored working-tree files. Unchanged files show “No text changes”. PR and branch reviews list their changed files. `/` filters paths; Enter keeps the filter and Escape clears it. `n`/`p` visit visible files. `v` switches unified/split views. Drag the sidebar divider to resize it. `r` captures current working changes; saved branch/PR views stay pinned. Reopen the same source to capture a newer branch/PR snapshot.
+The sidebar defaults to changed files; `a` includes all tracked and unignored working-tree files. Unchanged files show “No text changes”. A file with 2,000 or more changed lines stays collapsed until you press Enter or click Show diff (`z` and comment navigation also open it), so stepping past it stays quick. PR and branch reviews list their changed files. `/` filters paths; Enter keeps the filter and Escape clears it. `n`/`p` visit visible files. `v` switches unified/split views. Drag the sidebar divider to resize it. `r` captures current working changes; saved branch/PR views stay pinned. Reopen the same source to capture a newer branch/PR snapshot.
 
 ## Browsing controls
 

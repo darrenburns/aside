@@ -122,15 +122,30 @@ func (a *Aside) markSeen() {
 		if a.isSeen(a.active) {
 			delete(a.seen, a.active)
 		} else {
-			a.seen[a.active] = fileFingerprint(file)
+			a.seen[a.active] = a.fingerprint(file)
 		}
 		a.bump()
 	}
 }
 func fileFingerprint(file *DiffFile) string { return digest(fmt.Sprintf("%#v", *file)) }
+
+// fingerprint memoizes fileFingerprint. Seen marks are checked for every tree
+// row on every frame, and formatting a large diff each time stalls the UI.
+// Parsed files are never mutated; a new diff brings new *DiffFile values.
+func (a *Aside) fingerprint(file *DiffFile) string {
+	if a.fingerprints == nil {
+		a.fingerprints = map[*DiffFile]string{}
+	}
+	sum, ok := a.fingerprints[file]
+	if !ok {
+		sum = fileFingerprint(file)
+		a.fingerprints[file] = sum
+	}
+	return sum
+}
 func (a *Aside) isSeen(path string) bool {
-	file := a.files[path]
-	return file != nil && a.seen[path] == fileFingerprint(file)
+	file, marked := a.files[path], a.seen[path]
+	return file != nil && marked != "" && marked == a.fingerprint(file)
 }
 func (a *Aside) clearSeen() { a.seen = map[string]string{}; a.bump() }
 func (a *Aside) seenProgress() (seen, total int) {

@@ -106,13 +106,23 @@ func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {
 	}
 	return spans
 }
+
+// openTreeFile handles Enter in the file tree: a collapsed large diff is shown
+// without moving focus to it.
+func (a *Aside) openTreeFile(n DiffTreeNodeData) {
+	if !n.IsDir {
+		a.selectFile(n.Path)
+		a.revealLargeDiff()
+	}
+}
 func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	fileTree := t.Tree[DiffTreeNodeData]{ID: filesTreeID, State: a.tree, ScrollState: a.treeScroll, NodeID: func(n DiffTreeNodeData) string { return n.NodeKey }, HasChildren: func(n DiffTreeNodeData) bool { return n.IsDir },
 		OnCursorChange: func(n DiffTreeNodeData) {
 			if !n.IsDir {
 				a.selectFile(n.Path)
 			}
-		}, Style: t.Style{Width: t.Flex(1)}}
+		},
+		OnSelect: func(n DiffTreeNodeData, _ []DiffTreeNodeData) { a.openTreeFile(n) }, Style: t.Style{Width: t.Flex(1)}}
 	focused := ctx.IsFocused(fileTree)
 	fileTree.RenderNode = func(n DiffTreeNodeData, c t.TreeNodeContext) t.Widget {
 		rowStyle := t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}}

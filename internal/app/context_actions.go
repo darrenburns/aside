@@ -46,6 +46,7 @@ func (a *Aside) toggleWholeFile() {
 			return
 		}
 		a.wholeFile[a.active] = true
+		a.showLargeDiff(a.active)
 		a.status.Set("Showing the whole file · z shows only the changes")
 	} else {
 		delete(a.wholeFile, a.active)

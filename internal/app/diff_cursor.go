@@ -154,7 +154,7 @@ func (a *Aside) moveCursor(delta int, extend bool) {
 }
 
 func (a *Aside) toggleCursorMode() {
-	if a.editing.Peek() {
+	if a.editing.Peek() || a.revealLargeDiff() {
 		return
 	}
 	rows := a.diffRows()

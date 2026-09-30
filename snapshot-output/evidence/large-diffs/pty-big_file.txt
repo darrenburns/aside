@@ -1,0 +1,40 @@
+ ASIDE  fixture  main
+ Changes · 25       +45010 −45010 │ big00.go                                                                             +3000 −3000  11/25
+  a00.go                    +1 −1 │      Large diff not shown · 6000 changed lines (+3000 −3000)
+  a01.go                    +1 −1 │
+  a02.go                    +1 −1 │  [Show diff  Enter]
+  a03.go                    +1 −1 │
+  a04.go                    +1 −1 │
+  a05.go                    +1 −1 │
+  a06.go                    +1 −1 │
+  a07.go                    +1 −1 │
+  a08.go                    +1 −1 │
+  a09.go                    +1 −1 │
+  big00.go            +3000 −3000 │
+  big01.go            +3000 −3000 │
+  big02.go            +3000 −3000 │
+  big03.go            +3000 −3000 │
+  big04.go            +3000 −3000 │
+  big05.go            +3000 −3000 │
+  big06.go            +3000 −3000 │
+  big07.go            +3000 −3000 │
+  big08.go            +3000 −3000 │
+  big09.go            +3000 −3000 │
+  big10.go            +3000 −3000 │
+  big11.go            +3000 −3000 │
+  big12.go            +3000 −3000 │
+  big13.go            +3000 −3000 │
+  big14.go            +3000 −3000 │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+                                  │
+ BROWSE  Hunk 1 of 1 · Enter for lines · c to comment                                                  c comment  / filter  Ctrl+P commands
