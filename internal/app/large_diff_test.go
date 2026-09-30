@@ -63,6 +63,15 @@ func TestAsideCollapsesLargeDiffsUntilShown(tt *testing.T) {
 	require.Greater(tt, len(a.fileUnified.Lines), largeDiffLines, "a shown diff stays shown")
 }
 
+func TestAsideEnterInFileTreeShowsLargeDiff(tt *testing.T) {
+	store, r := largeDiffFixture(tt)
+	a := NewAside(store, r, DefaultAsideInitialState())
+	a.selectFile("big.go")
+	require.Len(tt, a.fileUnified.Lines, 1)
+	a.openTreeFile(DiffTreeNodeData{Path: "big.go"})
+	require.Greater(tt, len(a.fileUnified.Lines), largeDiffLines)
+}
+
 func TestAsideWholeFileShowsLargeDiff(tt *testing.T) {
 	// The whole file needs captured text, so this review comes from a repository.
 	repo := fixtureRepo(tt)
