@@ -216,13 +216,14 @@ func writeTestConfig(t *testing.T, path string, content string) {
 
 func TestBrowsingAppearanceConfigAndOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "appearance.yaml")
-	writeTestConfig(t, path, "sidebar: false\nshow-symbols: false\nwrap: false\n")
+	writeTestConfig(t, path, "sidebar: false\nshow-symbols: false\nwrap: false\nopen-unread: false\n")
 	cfg, err := readStartupConfig(path, true)
 	require.NoError(t, err)
-	values := startupFlagValues{SidebarVisible: true, ShowSymbols: true, Wrap: true}
+	values := startupFlagValues{SidebarVisible: true, ShowSymbols: true, Wrap: true, OpenUnread: true}
 	merged := applyStartupConfig(values, cfg, nil)
 	require.False(t, merged.SidebarVisible)
 	require.False(t, merged.ShowSymbols)
 	require.False(t, merged.Wrap)
-	require.Equal(t, values, applyStartupConfig(values, cfg, map[string]bool{"sidebar": true, "show-symbols": true, "wrap": true}))
+	require.False(t, merged.OpenUnread)
+	require.Equal(t, values, applyStartupConfig(values, cfg, map[string]bool{"sidebar": true, "show-symbols": true, "wrap": true, "open-unread": true}))
 }

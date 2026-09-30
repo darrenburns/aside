@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,6 +21,7 @@ type worktreeEntry struct {
 	Source      string
 	ReviewID    string
 	Unread      int
+	Waiting     time.Time // When the newest unread agent activity arrived.
 	Activity    time.Time
 	Fingerprint string
 	Removed     bool
@@ -33,9 +35,9 @@ func (e worktreeEntry) Name() string {
 }
 func (e worktreeEntry) Base() string { return strings.TrimPrefix(e.Source, "branch:") }
 
-// sortWorktrees puts worktrees with unread agent activity first, then the rest
-// by recency. The current worktree follows them so the first entry is always
-// somewhere else worth going; removed worktrees come last.
+// sortWorktrees puts worktrees with unread agent activity first, newest message
+// first, then the rest by recency. The current worktree follows them so the
+// first entry is always somewhere else worth going; removed worktrees come last.
 func sortWorktrees(entries []worktreeEntry, current string) {
 	rank := func(e worktreeEntry) int {
 		switch {
@@ -52,6 +54,10 @@ func sortWorktrees(entries []worktreeEntry, current string) {
 		a, b := entries[i], entries[j]
 		if rank(a) != rank(b) {
 			return rank(a) < rank(b)
+		}
+		// File edits don't reorder agents waiting on you.
+		if rank(a) == 0 && !a.Waiting.Equal(b.Waiting) {
+			return a.Waiting.After(b.Waiting)
 		}
 		if !a.Activity.Equal(b.Activity) {
 			return a.Activity.After(b.Activity)
@@ -173,7 +179,7 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			}
 			e := worktreeEntry{Worktree: w, Project: project, Source: source, ReviewID: liveReviewID(w.Path, source), Removed: w.Prunable}
 			if indexed, ok := s.reviews[e.ReviewID]; ok {
-				e.Unread = unreadThreads(indexed.review, seen[e.ReviewID])
+				e.Unread, e.Waiting = unreadThreads(indexed.review, seen[e.ReviewID])
 				e.Activity = indexed.review.Updated
 			}
 			if !e.Removed {
@@ -212,6 +218,45 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 	}
 	sortWorktrees(entries, current)
 	return entries
+}
+
+// newestUnread finds the worktree whose agent most recently wrote something you
+// haven't seen, so Aside can open there instead of where it was started.
+func (s *worktreeScanner) newestUnread() (repo, source string, unread int, ok bool) {
+	s.indexReviews()
+	seen := s.store.SeenRevisions()
+	var newest time.Time
+	for id, indexed := range s.reviews {
+		r := indexed.review
+		if id != liveReviewID(r.Repo, r.Source) {
+			continue // PR, range, and saved reviews aren't worktrees.
+		}
+		n, at := unreadThreads(r, seen[id])
+		if n == 0 || !at.After(newest) {
+			continue
+		}
+		if info, err := os.Stat(r.Repo); err != nil || !info.IsDir() {
+			continue
+		}
+		repo, source, unread, newest, ok = r.Repo, r.Source, n, at, true
+	}
+	return
+}
+
+// openNewestUnread captures the worktree with the newest unread agent activity.
+// It returns nil when nothing is waiting or the worktree can't be captured.
+func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string) {
+	repo, source, unread, ok := newWorktreeScanner(store, nil).newestUnread()
+	if !ok {
+		return nil, "", ""
+	}
+	fingerprint, _, _ = worktreeActivity(repo)
+	r, err := openLiveReview(store, repo, source)
+	if err != nil {
+		return nil, "", ""
+	}
+	// The status bar already offers Ctrl+R while other worktrees have news.
+	return r, fingerprint, fmt.Sprintf("Opened %s: %d new", filepath.Base(repo), unread)
 }
 
 // WatchWorktrees rescans in the background and hands results to the UI loop.
@@ -305,7 +350,6 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 		w := a.newWorkspace(r)
 		w.meta = e
 		a.show(w)
-		a.rebuildFiles()
 		return
 	}
 	a.loading = e.ReviewID
@@ -328,16 +372,25 @@ func (a *Aside) finishSwitch(e worktreeEntry, fingerprint string, r *Review, err
 	}
 	w := a.newWorkspace(r)
 	w.meta, w.captured = e, fingerprint
-	a.show(w)
-	a.rebuildFiles()
 	a.status.Set("")
+	a.show(w)
 }
+
+// show activates w and, unless you left a draft or filter there, opens the
+// newest comment that arrived since you last looked.
 func (a *Aside) show(w *workspace) {
 	a.rememberPosition()
 	a.loading = ""
+	seen := a.store.SeenRevisions()[w.review.ID]
 	a.activate(w)
+	if w.files == nil {
+		a.rebuildFiles()
+	}
 	if r, err := a.store.Read(w.review.ID); err == nil && r.Revision > w.review.Revision && !w.editing.Peek() {
 		a.apply(r)
+	}
+	if !w.editing.Peek() && !w.filtering.Peek() {
+		a.revealUnread(seen)
 	}
 	a.markRead()
 	for i := range a.worktrees {

@@ -120,6 +120,9 @@ type ReviewThread struct {
 	// UpdatedBy names who made the latest change, so waiting agents can tell
 	// the user's feedback from their own replies and status updates.
 	UpdatedBy string `json:"updated_by,omitempty"`
+	// Updated is when the thread last changed. Threads written by earlier
+	// builds lack it; the review's own time stands in for them.
+	Updated time.Time `json:"updated,omitzero"`
 }
 type Review struct {
 	Version   int                       `json:"version"`
@@ -230,6 +233,11 @@ func (s ReviewStore) Update(id string, create *Review, update func(*Review) erro
 	}
 	r.Revision++
 	r.Updated = time.Now().UTC()
+	for i := range r.Threads {
+		if r.Threads[i].Revision == r.Revision {
+			r.Threads[i].Updated = r.Updated
+		}
+	}
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return nil, err
@@ -370,18 +378,34 @@ func (s ReviewStore) MarkSeen(id string, revision int) error {
 
 // unreadThreads counts submitted threads whose latest change came from someone
 // other than the local user after the given revision.
-func unreadThreads(r *Review, seen int) int {
-	n := 0
+// unreadThreads counts agent activity after the seen revision and says when
+// the newest of it arrived.
+func unreadThreads(r *Review, seen int) (n int, latest time.Time) {
 	for _, thread := range r.Threads {
-		by := thread.UpdatedBy
-		if by == "" {
-			by = thread.Messages[len(thread.Messages)-1].Author
-		}
-		if thread.Submitted && thread.Revision > seen && by != localUser && thread.Status != "resolved" {
+		if at, ok := unreadAt(r, thread, seen); ok {
 			n++
+			if at.After(latest) {
+				latest = at
+			}
 		}
 	}
-	return n
+	return n, latest
+}
+
+// unreadAt reports whether an agent changed thread after the seen revision,
+// and when.
+func unreadAt(r *Review, thread ReviewThread, seen int) (time.Time, bool) {
+	by := thread.UpdatedBy
+	if by == "" {
+		by = thread.Messages[len(thread.Messages)-1].Author
+	}
+	if !thread.Submitted || thread.Revision <= seen || by == localUser || thread.Status == "resolved" {
+		return time.Time{}, false
+	}
+	if thread.Updated.IsZero() {
+		return r.Updated, true
+	}
+	return thread.Updated, true
 }
 func snapshotDocument(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	return parseUnifiedDiff(snapshot.Diff)

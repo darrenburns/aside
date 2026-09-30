@@ -79,6 +79,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	config := flags.String("config", "", "configuration file")
 	noConfig := flags.Bool("no-config", false, "ignore configuration")
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
+	openUnread := flags.Bool("open-unread", true, "without --repo, start in the worktree with the newest unread agent comment")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+r worktrees, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
@@ -103,21 +104,32 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	explicit := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
-	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap}, cfg, explicit)
+	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, OpenUnread: *openUnread}, cfg, explicit)
 	initial, err := startupInitialStateFromFlags(values.ViewMode, values.ThemeName, values.IntralineStyle)
 	if err != nil {
 		return err
 	}
 	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap
 	var review *Review
-	fingerprint := ""
+	fingerprint, jumped := "", ""
+	seeds := []string{}
 	if *reviewID != "" {
 		review, err = store.Read(*reviewID)
 	} else {
-		if root, rootErr := repoRoot(*repo); rootErr == nil && *base == "" && *pr == "" {
-			fingerprint, _, _ = worktreeActivity(root)
+		root, rootErr := repoRoot(*repo)
+		if rootErr == nil {
+			seeds = append(seeds, root)
 		}
-		review, err = openReview(store, *repo, *base, *head, *pr)
+		// With nothing named, start where an agent is waiting on you.
+		if values.OpenUnread && !explicit["repo"] && *base == "" && *pr == "" {
+			review, fingerprint, jumped = openNewestUnread(store)
+		}
+		if review == nil {
+			if rootErr == nil && *base == "" && *pr == "" {
+				fingerprint, _, _ = worktreeActivity(root)
+			}
+			review, err = openReview(store, *repo, *base, *head, *pr)
+		}
 	}
 	if err != nil {
 		return err
@@ -128,13 +140,18 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		app.allFiles.Set(true)
 		app.rebuildFiles()
 	}
+	app.revealUnread(store.SeenRevisions()[review.ID])
+	app.markRead()
+	if jumped != "" {
+		app.status.Set(jumped)
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	app.captured = fingerprint
 	app.Watch(ctx)
 	// Start in the diff so j/k move between hunks straight away.
 	t.RequestFocus(viewerScrollID)
-	app.WatchWorktrees(ctx, []string{review.Repo})
+	app.WatchWorktrees(ctx, append(seeds, review.Repo))
 	go func() { <-ctx.Done(); t.Quit() }()
 	return t.Run(app)
 }
