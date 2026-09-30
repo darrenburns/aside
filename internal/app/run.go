@@ -158,7 +158,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 
 type ReviewRequest struct {
 	Repo        string            `json:"repo,omitempty" jsonschema:"absolute path of your working directory (a checkout or worktree); defaults to the server's repository"`
-	ID          string            `json:"id,omitempty"`
+	ID          string            `json:"id,omitempty" jsonschema:"review ID; read, feedback and wait default to this checkout's review with the newest pending feedback"`
 	Base        string            `json:"base,omitempty"`
 	Head        string            `json:"head,omitempty"`
 	PR          string            `json:"pr,omitempty"`
@@ -168,26 +168,38 @@ type ReviewRequest struct {
 	Body        string            `json:"body,omitempty"`
 	Status      string            `json:"status,omitempty"`
 	Since       int               `json:"since,omitempty"`
+	// Snapshot selects which snapshot's diff a read includes.
+	Snapshot string `json:"snapshot,omitempty" jsonschema:"read: the snapshot whose diff to include; defaults to the current one"`
 	// Timeout bounds an MCP wait, in seconds.
 	Timeout int `json:"timeout,omitempty"`
 }
 
-func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequest) (result any, err error) {
-	defer func() {
-		switch value := result.(type) {
-		case *Review:
-			result = submittedReview(value)
-		case []*Review:
-			for i, r := range value {
-				value[i] = submittedReview(r)
-			}
+func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequest) (any, error) {
+	switch operation {
+	case "open":
+		r, err := openReview(store, repo, input.Base, input.Head, input.PR)
+		if err != nil {
+			return nil, err
 		}
-	}()
-	if operation == "open" {
-		return openReview(store, repo, input.Base, input.Head, input.PR)
-	}
-	if operation == "list" {
-		return store.List(repo)
+		return agentReview(r, "", true)
+	case "list":
+		reviews, err := store.List(repo)
+		if err != nil {
+			return nil, err
+		}
+		return summarizeReviews(reviews), nil
+	case "read", "feedback":
+		id, err := resolveReviewID(store, repo, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		input.ID = id
+	case "publish", "reply", "status":
+		if input.ID == "" {
+			return nil, errors.New("pass id: the review ID")
+		}
+	default:
+		return nil, fmt.Errorf("unknown review operation %q", operation)
 	}
 	r, err := store.Read(input.ID)
 	if err != nil {
@@ -208,24 +220,12 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 			return nil, fmt.Errorf("submitted thread not found")
 		}
 	}
+	if input.Author == "" {
+		input.Author = "agent"
+	}
 	switch operation {
 	case "read":
-		return r, nil
-	case "publish":
-		if input.Author == "" {
-			input.Author = "agent"
-		}
-		return store.Publish(input.ID, input.Author, input.Annotations, true)
-	case "reply":
-		if input.Author == "" {
-			input.Author = "agent"
-		}
-		return store.Reply(input.ID, input.Thread, input.Author, input.Body)
-	case "status":
-		if input.Author == "" {
-			input.Author = "agent"
-		}
-		return store.SetStatus(input.ID, input.Thread, input.Status, input.Author)
+		return agentReview(r, input.Snapshot, true)
 	case "feedback":
 		if input.Since < 0 {
 			return nil, fmt.Errorf("since must be nonnegative")
@@ -237,15 +237,33 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 			}
 		}
 		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdown(r, input.Since)}, nil
-	default:
-		return nil, fmt.Errorf("unknown review operation %q", operation)
+	case "publish":
+		r, err = store.Publish(input.ID, input.Author, input.Annotations, true)
+	case "reply":
+		r, err = store.Reply(input.ID, input.Thread, input.Author, input.Body)
+	case "status":
+		r, err = store.SetStatus(input.ID, input.Thread, input.Status, input.Author)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// Writes answer with the saved threads; the agent already has the diff.
+	return agentReview(r, "", false)
 }
 func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io.Writer) error {
+	const usage = "usage: aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside review <operation> -h lists an operation's options"
 	if len(args) == 0 {
-		return fmt.Errorf("usage: aside review <open|list|read|publish|feedback|wait|reply|status> [options]")
+		return errors.New(usage)
 	}
 	op := args[0]
+	switch op {
+	case "help", "-h", "-help", "--help":
+		_, err := fmt.Fprintln(out, usage)
+		return err
+	case "open", "list", "read", "publish", "feedback", "wait", "reply", "status":
+	default:
+		return fmt.Errorf("unknown review operation %q\n%s", op, usage)
+	}
 	flags := flag.NewFlagSet("aside review "+op, flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	var req ReviewRequest
@@ -256,6 +274,8 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	flags.StringVar(&req.Author, "author", "agent", "comment author")
 	flags.StringVar(&req.Thread, "thread", "", "thread ID")
 	flags.StringVar(&req.Body, "body", "", "reply body")
+	bodyFile := flags.String("body-file", "", "reply: read the body from this file (- reads stdin), keeping Markdown free of shell quoting")
+	flags.StringVar(&req.Snapshot, "snapshot", "", "read: the snapshot whose diff to include (default: current)")
 	flags.StringVar(&req.Status, "status", "addressed", "open, addressed, or resolved")
 	flags.IntVar(&req.Since, "since", 0, "feedback revision cursor")
 	timeout := flags.Duration("timeout", 30*time.Minute, "wait: give up after this long (0 waits indefinitely)")
@@ -263,10 +283,29 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	input := flags.String("input", "-", "JSON request file for publish (- reads stdin)")
 	format := flags.String("format", "json", "json or markdown (feedback and wait)")
 	if err := flags.Parse(args[1:]); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
 		return err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments")
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if *bodyFile != "" {
+		if req.Body != "" {
+			return errors.New("pass --body or --body-file, not both")
+		}
+		var data []byte
+		var err error
+		if *bodyFile == "-" {
+			data, err = io.ReadAll(io.LimitReader(in, 2*1024*1024))
+		} else {
+			data, err = os.ReadFile(*bodyFile)
+		}
+		if err != nil {
+			return err
+		}
+		req.Body = string(data)
 	}
 	if op == "publish" {
 		reader := in
@@ -296,11 +335,17 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 		return fmt.Errorf("since must be nonnegative")
 	}
 	if op == "wait" {
+		if req.ID, err = resolveReviewID(store, root, req.ID); err != nil {
+			return err
+		}
 		return runWaitCLI(store, root, req, *timeout, *format, out)
 	}
 	if *format == "markdown" {
 		if op != "feedback" {
 			return fmt.Errorf("markdown is only available for feedback and wait")
+		}
+		if req.ID, err = resolveReviewID(store, root, req.ID); err != nil {
+			return err
 		}
 		r, err := store.Read(req.ID)
 		if err != nil {
