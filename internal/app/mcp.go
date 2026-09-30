@@ -47,11 +47,11 @@ func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "aside", Version: "0.1.0"}, nil)
 	operations := map[string]string{
 		"open":     "Open a local review. With no base or PR it captures your checkout's work: working changes in a main checkout, or everything since the default branch in a linked worktree (the same review Aside shows for that worktree). Captures an immutable diff snapshot; does not change the checkout.",
-		"list":     "List saved reviews for this repository.",
-		"read":     "Read a review's diff snapshots and inline threads. Use exact snapshot ID, path, old/new side, and line numbers from this data when publishing.",
+		"list":     "List this checkout's saved reviews, newest first, with how many submitted threads await an agent (feedback).",
+		"read":     "Read a review's inline threads and the diff of one snapshot (current unless snapshot is given); other snapshots list only their identity. File diffs too large to send are named under omitted: read those files directly. Use exact snapshot ID, path, old/new side, and line numbers from this data when publishing. Without id, reads this checkout's review with the newest pending feedback.",
 		"publish":  "Publish 1–100 inline findings or explanations atomically. Each annotation needs a stable key for safe retries, an exact snapshot and path, and lines: side/start/end for one side, or old and new ranges ({start,end}) in one hunk to anchor a change across both sides. Only writes local review data.",
-		"feedback": "Read submitted user feedback and agent threads since a revision cursor. Drafts are excluded.",
-		"wait":     "Block until the Aside user submits, replies to, or reopens feedback after the since revision, then return those threads. Your own replies and status changes never end a wait. timeout is in seconds (default 300, maximum 3600); on timeout the result has timed_out true and you may wait again.",
+		"feedback": "Read submitted user feedback and agent threads since a revision cursor. Drafts are excluded. Without id, reads this checkout's review with the newest pending feedback; the result names the review ID.",
+		"wait":     "Block until the Aside user submits, replies to, or reopens feedback after the since revision, then return those threads. Without id, waits on this checkout's review with the newest pending feedback. Your own replies and status changes never end a wait. timeout is in seconds (default 300, maximum 3600); on timeout the result has timed_out true and you may wait again.",
 		"reply":    "Reply to a review thread; preserve its original code anchor.",
 		"status":   "Mark a thread open or addressed. Reserve resolved for the user after verification.",
 	}
@@ -86,6 +86,11 @@ func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 // mcpWait bounds a blocking tool call; a timeout is a normal result so the
 // agent can decide whether to keep waiting.
 func mcpWait(ctx context.Context, store ReviewStore, repo string, input ReviewRequest) (FeedbackResult, error) {
+	id, err := resolveReviewID(store, repo, input.ID)
+	if err != nil {
+		return FeedbackResult{}, err
+	}
+	input.ID = id
 	timeout := 300 * time.Second
 	if input.Timeout > 0 {
 		timeout = time.Duration(min(input.Timeout, 3600)) * time.Second

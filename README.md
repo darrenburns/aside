@@ -115,7 +115,9 @@ claude mcp add --scope user --transport stdio aside -- /absolute/path/to/aside m
 
 Agents pass their working directory as `repo` on each call, so one registration serves every project and worktree. To restrict a server to one repository and its worktrees, add `--repo /absolute/path/to/project`.
 
-Copy `skills/aside-review` into the target project's `.claude/skills/aside-review` (or your agent's skill directory). Then ask: “Use aside-review to review PR 123 and publish findings inline.” For feedback: “Read and address the submitted feedback in Aside review REVIEW_ID.” The skill also works through the CLI when MCP is unavailable.
+Copy `skills/aside-review` into the target project's `.claude/skills/aside-review` (or your agent's skill directory), or symlink it (`ln -s "$PWD/skills/aside-review" ~/.claude/skills/aside-review`) so it keeps up with the binary. Then ask: “Use aside-review to review PR 123 and publish findings inline.” For feedback, “Address my Aside feedback” is enough: without a review ID, agents read the checkout's review with the newest pending feedback. The skill also works through the CLI when MCP is unavailable.
+
+Agent responses stay small whatever the review holds. `list` returns summaries, and `read` carries only the requested snapshot's diff, naming any file diff too large to send (such as regenerated goldens) instead of including it.
 
 This setup follows Claude Code's [local MCP server documentation](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server) and [skills documentation](https://code.claude.com/docs/en/skills). The package does not change your global Claude configuration.
 

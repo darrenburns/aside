@@ -22,12 +22,14 @@ import (
 // an exact snapshot, never a rendered row or the current working file.
 type ReviewSnapshot struct {
 	ID       string         `json:"id"`
-	Diff     string         `json:"diff"`
+	Diff     string         `json:"diff,omitempty"`
 	Base     string         `json:"base"`
 	Head     string         `json:"head"`
 	Files    []string       `json:"files,omitempty"`
 	Captured string         `json:"captured,omitempty"`
 	Contents []SnapshotFile `json:"contents,omitempty"`
+	// Omitted is set only in agent responses, for file diffs left out for size.
+	Omitted []OmittedDiff `json:"omitted,omitempty"`
 	// blobs holds captured text until Open writes it to the store.
 	blobs map[string][]byte
 }
