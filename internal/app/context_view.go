@@ -62,25 +62,19 @@ func (a *Aside) displayTexts(file *DiffFile) (oldLines, newLines []string, err e
 	return oldText.lines, newText.lines, oldText.err
 }
 
-// displayAnchor places an anchor in the document on screen. Normally only the
-// current snapshot's anchors have a position. When comparing, the earlier
-// snapshot's new-side text is the old side, so its comments sit beside the code
-// they were written about.
+// displayAnchor places an anchor's lines in the document on screen, so they
+// can be marked and connected to the card. An earlier snapshot's comment has
+// lines only while its code survives unchanged (see anchor_mapping.go).
 func (a *Aside) displayAnchor(anchor ReviewAnchor) (ReviewAnchor, bool) {
-	if a.compareFrom == "" {
-		return anchor, anchor.Snapshot == a.review.Current
-	}
-	if anchor.Side != "new" {
-		return anchor, false
-	}
-	switch anchor.Snapshot {
-	case a.review.Current:
-		return anchor, true
-	case a.compareFrom:
-		anchor.Side = "old"
-		return anchor, true
-	}
-	return anchor, false
+	placed, exact, ok := a.placeAnchor(anchor)
+	return placed, ok && exact
+}
+
+// cardAnchor is where a comment's card goes: after its lines, or after the
+// code that replaced them. Cards without a place go after the file's code.
+func (a *Aside) cardAnchor(anchor ReviewAnchor) (ReviewAnchor, bool) {
+	placed, _, ok := a.placeAnchor(anchor)
+	return placed, ok
 }
 
 func (a *Aside) viewKey(path string) string {
@@ -120,20 +114,24 @@ func (a *Aside) viewFile(file *DiffFile) (*DiffFile, []string) {
 func (a *Aside) keptLines(path string) func(DiffLine) bool {
 	var ranges []ReviewAnchor
 	for _, thread := range a.review.Threads {
-		if anchor, ok := a.displayAnchor(thread.Anchor); ok && anchor.Path == path {
+		if thread.Anchor.Path != path {
+			continue
+		}
+		if anchor, ok := a.cardAnchor(thread.Anchor); ok {
 			ranges = append(ranges, anchor)
 		}
 	}
 	if a.editing.Peek() && a.compose == composeNew && a.pending.Path == path {
 		ranges = append(ranges, a.pending)
 	}
+	near := func(r LineRange, number int) bool {
+		return r.valid() && number >= r.Start-anchorContextLines && number <= r.End+anchorContextLines
+	}
 	return func(line DiffLine) bool {
 		for _, anchor := range ranges {
-			number := line.NewLine
-			if anchor.Side == "old" {
-				number = line.OldLine
-			}
-			if number >= anchor.Start-anchorContextLines && number <= anchor.End+anchorContextLines {
+			// Unchanged lines have both numbers, so either side keeps them.
+			old, new := anchor.Ranges()
+			if near(old, line.OldLine) || near(new, line.NewLine) {
 				return true
 			}
 		}

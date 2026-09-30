@@ -429,6 +429,27 @@ func TestSnapshotAsideCompareSnapshots(tt *testing.T) {
 	t.AssertSnapshot(tt, a, 100, 26, "Comparing snapshots shows only the second round; the earlier comment sits beside the old text")
 }
 
+func TestSnapshotAsideOutdatedCommentsFollowCode(tt *testing.T) {
+	t.SetTheme(t.ThemeNameObsidianTide)
+	a := stableContentApp(tt)
+	first := a.review.Current
+	r, err := a.store.Publish(a.review.ID, "agent", []AnnotationInput{
+		{Key: "renamed", Snapshot: first, Path: "long.txt", Side: "new", Start: 30, End: 30, Kind: "finding", Body: "Use a clearer name."},
+		{Key: "kept", Snapshot: first, Path: "long.txt", Side: "new", Start: 32, End: 32, Kind: "finding", Body: "This line is fine."},
+	}, true)
+	require.NoError(tt, err)
+	a.apply(r)
+	// The next round moves every line down two and rewrites line 30.
+	text, err := os.ReadFile(filepath.Join(a.review.Repo, "long.txt"))
+	require.NoError(tt, err)
+	next := "new 1\nnew 2\n" + strings.Replace(string(text), "line 30 changed", "line 30 renamed", 1)
+	require.NoError(tt, os.WriteFile(filepath.Join(a.review.Repo, "long.txt"), []byte(next), 0600))
+	a.refresh()
+	a.focusComment(r.Threads[1].ID)
+	a.status.Set("")
+	t.AssertSnapshot(tt, a, 110, 44, "Outdated comments stay beside their code: the unchanged line keeps its rail at its new number; the rewritten line's card follows its replacement, unconnected")
+}
+
 // stableContentApp fixes the snapshot capture time and repository name so
 // goldens do not depend on the clock or temporary paths.
 func stableContentApp(tt *testing.T) *Aside {
