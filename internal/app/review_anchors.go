@@ -40,7 +40,10 @@ func commentAnchorColor(theme t.ThemeData, focused bool) t.Color {
 func (a *Aside) commentRanges() []DiffCommentRange {
 	var ranges []DiffCommentRange
 	for _, thread := range a.review.Threads {
-		if anchor, ok := a.displayAnchor(thread.Anchor); ok && anchor.Path == a.active {
+		if thread.Anchor.Path != a.active {
+			continue
+		}
+		if anchor, ok := a.displayAnchor(thread.Anchor); ok {
 			old, new := anchor.Ranges()
 			ranges = append(ranges, DiffCommentRange{old, new, thread.ID == a.activeThread && !(a.editing.Get() && a.compose == composeNew)})
 		}
@@ -358,6 +361,9 @@ func (c commentAnchorConnector) Render(ctx *t.RenderContext) {
 	label := " " + c.label.Label()
 	if c.label.Snapshot != c.app.review.Current {
 		label += " · earlier snapshot"
+		if now := c.anchor.Label(); c.app.compareFrom == "" && now != c.label.Label() {
+			label += " · now " + now
+		}
 	}
 	ctx.DrawStyledText(target+1, 0, ansi.Truncate(label, max(0, end-target-1), ""), style)
 }

@@ -125,6 +125,7 @@ type workspace struct {
 
 	// Full-file context and snapshot comparison (see context_view.go).
 	texts         map[string]textResult
+	lineMaps      map[string]lineMap
 	wholeFile     map[string]bool
 	openGaps      map[string]map[int]bool
 	compareFrom   string
@@ -167,6 +168,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.reviewListScroll = t.NewScrollState()
 	w.positions, w.seen = map[browsePositionKey]browsePosition{}, map[string]string{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
+	w.lineMaps = map[string]lineMap{}
 	w.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
 	w.scroll.OnScrollRight = a.scrollHorizontal
 	a.workspaces[r.ID] = w
@@ -215,6 +217,7 @@ func (a *Aside) rebuildFiles() {
 			doc = compared
 		}
 	}
+	a.forgetFailedMappings()
 	a.files = map[string]*DiffFile{}
 	for _, file := range doc.Files {
 		a.files[file.DisplayPath] = file
@@ -545,7 +548,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 		pending = &a.pending
 	}
 	a.fileUnified, a.fileSplit = unified, split
-	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread, a.displayAnchor)
+	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread, a.cardAnchor)
 	a.threadBounds = nil
 	a.syncReviewNavigator()
 	for _, section := range a.sections {
