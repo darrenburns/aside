@@ -350,7 +350,6 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 		w := a.newWorkspace(r)
 		w.meta = e
 		a.show(w)
-		a.rebuildFiles()
 		return
 	}
 	a.loading = e.ReviewID
@@ -373,16 +372,25 @@ func (a *Aside) finishSwitch(e worktreeEntry, fingerprint string, r *Review, err
 	}
 	w := a.newWorkspace(r)
 	w.meta, w.captured = e, fingerprint
-	a.show(w)
-	a.rebuildFiles()
 	a.status.Set("")
+	a.show(w)
 }
+
+// show activates w and, unless you left a draft or filter there, opens the
+// newest comment that arrived since you last looked.
 func (a *Aside) show(w *workspace) {
 	a.rememberPosition()
 	a.loading = ""
+	seen := a.store.SeenRevisions()[w.review.ID]
 	a.activate(w)
+	if w.files == nil {
+		a.rebuildFiles()
+	}
 	if r, err := a.store.Read(w.review.ID); err == nil && r.Revision > w.review.Revision && !w.editing.Peek() {
 		a.apply(r)
+	}
+	if !w.editing.Peek() && !w.filtering.Peek() {
+		a.revealUnread(seen)
 	}
 	a.markRead()
 	for i := range a.worktrees {

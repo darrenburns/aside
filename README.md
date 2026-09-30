@@ -68,7 +68,7 @@ See the [dvdev comparison and polish verification](docs/polish-verification.md) 
 
 Aside follows every worktree of every project it knows about, so you can watch agents working in parallel from one window. It knows a project once you open it or an agent opens a review in it, and it finds new worktrees as agents create them.
 
-Run `aside` without `--repo` and it opens the worktree whose agent most recently wrote something you haven't seen, wherever you launched it; with nothing unread, it opens the current directory. Pass `--repo` to open a specific checkout, or turn this off with `--open-unread=false` or `open-unread: false` in the config file.
+Run `aside` without `--repo` and it opens the worktree whose agent most recently wrote something you haven't seen, wherever you launched it; with nothing unread, it opens the current directory. Opening a worktree, at launch or with `Ctrl+R`, goes straight to its newest unread comment; with nothing new, you return to where you left off. Pass `--repo` to open a specific checkout, or turn this off with `--open-unread=false` or `open-unread: false` in the config file.
 
 `Ctrl+R` opens the worktree switcher, following editors' Open Recent. Worktrees with unread agent comments come first, newest message first, then the rest by most recent activity (commits, file edits, or review updates). `Ctrl+R` then Enter goes straight to the next worktree that needs you. Type to fuzzy-match project, worktree, or branch names. `●` marks unread agent activity; `◌ changed` marks a worktree whose files moved on since you captured it, and `r` recaptures. Worktrees removed during the session stay readable at the bottom.
 

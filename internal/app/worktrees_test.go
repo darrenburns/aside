@@ -201,6 +201,38 @@ func TestAsideSwitchKeepsEachWorkspaceState(tt *testing.T) {
 	require.Equal(tt, "half-written thought", a.editor.GetText())
 }
 
+func TestSwitchingOpensTheNewestUnreadComment(tt *testing.T) {
+	a := appFixture(tt)
+	diff := "diff --git a/a.go b/a.go\nindex 0000000..1111111 100644\n--- a/a.go\n+++ b/a.go\n@@ -1,1 +1,2 @@\n package a\n+// first\n" + reviewFixture
+	other, err := a.store.Open("/fixture-wt", "Other worktree", "branch:main", ReviewSnapshot{Diff: diff, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	publish := func(key, path string, line int) {
+		other, err = a.store.Publish(other.ID, "agent", []AnnotationInput{{Key: key, Snapshot: other.Current, Path: path, Side: "new", Start: line, End: line, Kind: "finding", Body: key}}, true)
+		require.NoError(tt, err)
+	}
+	publish("older", "a.go", 2)
+	publish("newer", "main.go", 5)
+	here := worktreeEntry{Worktree: Worktree{Path: "/fixture", Main: true}, Project: "fixture", ReviewID: a.review.ID, Source: "worktree"}
+	there := worktreeEntry{Worktree: Worktree{Path: "/fixture-wt", Branch: "fix/login"}, Project: "fixture", ReviewID: other.ID, Source: "branch:main", Removed: true}
+	a.setWorktrees([]worktreeEntry{there, here})
+
+	a.switchWorktree(there)
+	require.Equal(tt, "main.go", a.active, "not the first file, but the newest comment's")
+	require.Equal(tt, digest("agent\x00newer"), a.activeThread)
+
+	// With nothing new, returning keeps your place.
+	a.selectFile("a.go")
+	a.switchWorktree(here)
+	a.switchWorktree(there)
+	require.Equal(tt, "a.go", a.active)
+
+	a.switchWorktree(here)
+	publish("newest", "main.go", 4)
+	a.switchWorktree(there)
+	require.Equal(tt, "main.go", a.active)
+	require.Equal(tt, digest("agent\x00newest"), a.activeThread)
+}
+
 func TestAsideUnreadElsewhereIgnoresCurrentWorktree(tt *testing.T) {
 	a := appFixture(tt)
 	a.setWorktrees([]worktreeEntry{

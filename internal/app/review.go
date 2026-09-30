@@ -382,22 +382,30 @@ func (s ReviewStore) MarkSeen(id string, revision int) error {
 // the newest of it arrived.
 func unreadThreads(r *Review, seen int) (n int, latest time.Time) {
 	for _, thread := range r.Threads {
-		by := thread.UpdatedBy
-		if by == "" {
-			by = thread.Messages[len(thread.Messages)-1].Author
-		}
-		if thread.Submitted && thread.Revision > seen && by != localUser && thread.Status != "resolved" {
+		if at, ok := unreadAt(r, thread, seen); ok {
 			n++
-			at := thread.Updated
-			if at.IsZero() {
-				at = r.Updated
-			}
 			if at.After(latest) {
 				latest = at
 			}
 		}
 	}
 	return n, latest
+}
+
+// unreadAt reports whether an agent changed thread after the seen revision,
+// and when.
+func unreadAt(r *Review, thread ReviewThread, seen int) (time.Time, bool) {
+	by := thread.UpdatedBy
+	if by == "" {
+		by = thread.Messages[len(thread.Messages)-1].Author
+	}
+	if !thread.Submitted || thread.Revision <= seen || by == localUser || thread.Status == "resolved" {
+		return time.Time{}, false
+	}
+	if thread.Updated.IsZero() {
+		return r.Updated, true
+	}
+	return thread.Updated, true
 }
 func snapshotDocument(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	return parseUnifiedDiff(snapshot.Diff)

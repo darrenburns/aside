@@ -136,13 +136,14 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	t.SetTheme(initial.ThemeName)
 	app := NewAside(store, review, initial)
-	app.markRead()
-	if jumped != "" {
-		app.status.Set(jumped)
-	}
 	if *all {
 		app.allFiles.Set(true)
 		app.rebuildFiles()
+	}
+	app.revealUnread(store.SeenRevisions()[review.ID])
+	app.markRead()
+	if jumped != "" {
+		app.status.Set(jumped)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

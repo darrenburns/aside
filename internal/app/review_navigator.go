@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	t "github.com/darrenburns/terma"
@@ -89,6 +90,24 @@ func (a *Aside) selectReviewEntry(thread ReviewThread) {
 		a.selectFile(thread.Anchor.Path)
 	}
 	a.focusComment(thread.ID)
+}
+
+// revealUnread opens the newest comment an agent wrote after the seen revision,
+// so arriving in a worktree lands on what's waiting rather than its first file.
+func (a *Aside) revealUnread(seen int) bool {
+	var newest ReviewThread
+	var at time.Time
+	found := false
+	for _, thread := range a.navigatorThreads() {
+		// Ties, such as one publish's findings, go to the first in reading order.
+		if when, ok := unreadAt(a.review, thread, seen); ok && (!found || when.After(at)) {
+			newest, at, found = thread, when, true
+		}
+	}
+	if found {
+		a.selectReviewEntry(newest)
+	}
+	return found
 }
 
 func (a *Aside) focusReviewNavigator() {
