@@ -26,10 +26,12 @@ type startupConfig struct {
 	View           *string `yaml:"view"`
 	Theme          *string `yaml:"theme"`
 	IntralineStyle *string `yaml:"intraline-style"`
+	OpenUnread     *bool   `yaml:"open-unread"`
 }
 
 type startupFlagValues struct {
 	SidebarVisible, ShowSymbols, Wrap bool
+	OpenUnread                        bool
 	ViewMode                          string
 	ThemeName                         string
 	IntralineStyle                    string
@@ -125,6 +127,9 @@ func applyStartupConfig(values startupFlagValues, cfg startupConfig, explicitlyS
 	}
 	if cfg.Wrap != nil && !explicitlySet["wrap"] {
 		values.Wrap = *cfg.Wrap
+	}
+	if cfg.OpenUnread != nil && !explicitlySet["open-unread"] {
+		values.OpenUnread = *cfg.OpenUnread
 	}
 	if cfg.View != nil && !explicitlySet[flagNameView] {
 		values.ViewMode = *cfg.View

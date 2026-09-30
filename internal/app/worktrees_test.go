@@ -125,14 +125,57 @@ func TestSortWorktrees(tt *testing.T) {
 		{Worktree: Worktree{Path: "/gone"}, ReviewID: "gone", Activity: now, Removed: true},
 		{Worktree: Worktree{Path: "/here"}, ReviewID: "here", Activity: now, Unread: 2},
 		{Worktree: Worktree{Path: "/new"}, ReviewID: "new", Activity: now},
-		{Worktree: Worktree{Path: "/unread"}, ReviewID: "unread", Activity: now.Add(-2 * time.Hour), Unread: 1},
+		{Worktree: Worktree{Path: "/unread"}, ReviewID: "unread", Activity: now.Add(-2 * time.Hour), Waiting: now.Add(-2 * time.Hour), Unread: 1},
+		// Busy editing files, but its message is older than /unread's.
+		{Worktree: Worktree{Path: "/busy"}, ReviewID: "busy", Activity: now, Waiting: now.Add(-3 * time.Hour), Unread: 4},
 	}
 	sortWorktrees(entries, "here")
 	var order []string
 	for _, e := range entries {
 		order = append(order, e.ReviewID)
 	}
-	require.Equal(tt, []string{"unread", "new", "old", "here", "gone"}, order)
+	require.Equal(tt, []string{"unread", "busy", "new", "old", "here", "gone"}, order)
+}
+
+func TestOpenNewestUnreadStartsWhereAnAgentIsWaiting(tt *testing.T) {
+	project, linked := worktreeFixture(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, _, _ := openNewestUnread(store)
+	require.Nil(tt, r, "nothing is waiting")
+
+	publish := func(repo string) *Review {
+		r, err := openReview(store, repo, "", "", "")
+		require.NoError(tt, err)
+		path := "login.go"
+		if repo == project {
+			require.NoError(tt, os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n\nfunc greeting() string {\n    return \"Hey\"\n}\n"), 0600))
+			r, err = openReview(store, repo, "", "", "")
+			require.NoError(tt, err)
+			path = "main.go"
+		}
+		finding := AnnotationInput{Key: "k", Snapshot: r.Current, Path: path, Side: "new", Start: 3, End: 3, Kind: "finding", Body: "Look here."}
+		r, err = store.Publish(r.ID, "agent", []AnnotationInput{finding}, true)
+		require.NoError(tt, err)
+		require.Equal(tt, r.Updated, r.Threads[0].Updated, "threads record when they changed")
+		return r
+	}
+	agentLogin := publish(linked)
+	r, _, status := openNewestUnread(store)
+	require.NotNil(tt, r)
+	require.Equal(tt, agentLogin.ID, r.ID)
+	require.Equal(tt, "Opened agent-login: 1 new", status)
+
+	main := publish(project)
+	r, _, _ = openNewestUnread(store)
+	require.Equal(tt, main.ID, r.ID, "the newest message wins")
+
+	require.NoError(tt, store.MarkSeen(main.ID, r.Revision))
+	r, _, _ = openNewestUnread(store)
+	require.Equal(tt, agentLogin.ID, r.ID, "seen worktrees drop out")
+
+	require.NoError(tt, store.MarkSeen(agentLogin.ID, r.Revision))
+	r, _, _ = openNewestUnread(store)
+	require.Nil(tt, r)
 }
 
 func TestAsideSwitchKeepsEachWorkspaceState(tt *testing.T) {
