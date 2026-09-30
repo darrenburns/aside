@@ -174,9 +174,30 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		children = append(children, DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.cursor = nil; a.selectCode(state) }, OnExpandGap: a.expandGap, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto})
+		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.cursor = nil; a.selectCode(state) }, OnExpandGap: a.expandGap, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+		if a.largeDiffHidden(a.files[a.active]) {
+			// One child per section keeps OnLayout's bounds aligned with a.sections.
+			code = largeDiffPlaceholder{app: a, message: code}
+		}
+		children = append(children, code)
 	}
 	return reviewContent{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: children}, app: a}
+}
+
+// largeDiffPlaceholder stands in for a collapsed large diff: its message, and
+// a button to render it anyway.
+type largeDiffPlaceholder struct {
+	app     *Aside
+	message t.Widget
+}
+
+func (p largeDiffPlaceholder) Build(ctx t.BuildContext) t.Widget {
+	theme := ctx.Theme()
+	show := shortcutButton{Button: t.Button{ID: "show-large-diff", Label: "Show diff", OnPress: func() { p.app.revealLargeDiff() }, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "Enter", Key: "enter"}
+	return t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Spacing: 1, Children: []t.Widget{
+		p.message,
+		t.Row{Style: t.Style{Padding: t.EdgeInsets{Left: 2}}, Children: []t.Widget{show}},
+	}}
 }
 func (a *Aside) selectCode(state *DiffViewState) {
 	for _, section := range a.sections {

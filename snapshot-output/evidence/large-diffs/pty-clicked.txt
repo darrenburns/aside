@@ -1,0 +1,40 @@
+ ASIDE  fixture  main
+ Changes · 25       +45010 −45010 │ big01.go                                                                             +3000 −3000  12/25
+  a00.go                    +1 −1 │            @@ -1,3000 +1,3000 @@
+  a01.go                    +1 −1 │   1      - func f0(x int) int { return x * 0 }
+  a02.go                    +1 −1 │   2      - func f1(x int) int { return x * 1 }
+  a03.go                    +1 −1 │   3      - func f2(x int) int { return x * 2 }
+  a04.go                    +1 −1 │   4      - func f3(x int) int { return x * 3 }
+  a05.go                    +1 −1 │   5      - func f4(x int) int { return x * 4 }
+  a06.go                    +1 −1 │   6      - func f5(x int) int { return x * 5 }
+  a07.go                    +1 −1 │   7      - func f6(x int) int { return x * 6 }
+  a08.go                    +1 −1 │   8      - func f7(x int) int { return x * 7 }
+  a09.go                    +1 −1 │   9      - func f8(x int) int { return x * 8 }
+  big00.go            +3000 −3000 │  10      - func f9(x int) int { return x * 9 }
+  big01.go            +3000 −3000 │  11      - func f10(x int) int { return x * 10 }
+  big02.go            +3000 −3000 │  12      - func f11(x int) int { return x * 11 }
+  big03.go            +3000 −3000 │  13      - func f12(x int) int { return x * 12 }
+  big04.go            +3000 −3000 │  14      - func f13(x int) int { return x * 13 }
+  big05.go            +3000 −3000 │  15      - func f14(x int) int { return x * 14 }
+  big06.go            +3000 −3000 │  16      - func f15(x int) int { return x * 15 }
+  big07.go            +3000 −3000 │  17      - func f16(x int) int { return x * 16 }
+  big08.go            +3000 −3000 │  18      - func f17(x int) int { return x * 17 }
+  big09.go            +3000 −3000 │  19      - func f18(x int) int { return x * 18 }
+  big10.go            +3000 −3000 │  20      - func f19(x int) int { return x * 19 }
+  big11.go            +3000 −3000 │  21      - func f20(x int) int { return x * 20 }
+  big12.go            +3000 −3000 │  22      - func f21(x int) int { return x * 21 }
+  big13.go            +3000 −3000 │  23      - func f22(x int) int { return x * 22 }
+  big14.go            +3000 −3000 │  24      - func f23(x int) int { return x * 23 }
+                                  │  25      - func f24(x int) int { return x * 24 }
+                                  │  26      - func f25(x int) int { return x * 25 }
+                                  │  27      - func f26(x int) int { return x * 26 }
+                                  │  28      - func f27(x int) int { return x * 27 }
+                                  │  29      - func f28(x int) int { return x * 28 }
+                                  │  30      - func f29(x int) int { return x * 29 }
+                                  │  31      - func f30(x int) int { return x * 30 }
+                                  │  32      - func f31(x int) int { return x * 31 }
+                                  │  33      - func f32(x int) int { return x * 32 }
+                                  │  34      - func f33(x int) int { return x * 33 }
+                                  │  35      - func f34(x int) int { return x * 34 }
+                                  │  36      - func f35(x int) int { return x * 35 }
+ BROWSE  Showing the large diff · Enter for hunks and lines                                            c comment  / filter  Ctrl+P commands

@@ -100,7 +100,11 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	}
 	add("Next hunk", "j", inDiff(func() { a.moveCursor(1, false) }))
 	add("Previous hunk", "k", inDiff(func() { a.moveCursor(-1, false) }))
-	add("Toggle hunk / line cursor", "Enter", inDiff(a.toggleCursorMode))
+	if a.largeDiffHidden(a.files[a.active]) {
+		add("Show large diff", "Enter", inDiff(func() { a.revealLargeDiff() }))
+	} else {
+		add("Toggle hunk / line cursor", "Enter", inDiff(a.toggleCursorMode))
+	}
 	add("Toggle all / changed files", "a", a.toggleAllFiles)
 	add("Toggle file seen", "m", a.markSeen)
 	add("Clear all seen marks", "M", a.clearSeen)

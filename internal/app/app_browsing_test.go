@@ -27,7 +27,12 @@ func TestAsideRestoredBrowsingControls(tt *testing.T) {
 	require.True(tt, a.isSeen("main.go"))
 	a.files["README.md"].Additions++
 	require.True(tt, a.isSeen("main.go"))
-	a.files["main.go"].Hunks[0].Lines[0].Content = "package changed"
+	// A new snapshot parses into new files; parsed files are never mutated.
+	changed := *a.files["main.go"]
+	hunk := changed.Hunks[0]
+	hunk.Lines = append([]DiffLine{{Kind: hunk.Lines[0].Kind, Content: "package changed"}}, hunk.Lines[1:]...)
+	changed.Hunks = append([]DiffHunk{hunk}, changed.Hunks[1:]...)
+	a.files["main.go"] = &changed
 	require.False(tt, a.isSeen("main.go"))
 	a.markSeen()
 	a.clearSeen()

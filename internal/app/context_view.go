@@ -90,6 +90,9 @@ func (a *Aside) viewFile(file *DiffFile) (*DiffFile, []string) {
 	if file.IsBinary {
 		return nil, []string{"Binary file changed. Line comments are unavailable."}
 	}
+	if a.largeDiffHidden(file) {
+		return nil, []string{fmt.Sprintf("Large diff not shown · %d changed lines (+%d −%d)", file.Additions+file.Deletions, file.Additions, file.Deletions)}
+	}
 	oldLines, newLines, err := a.displayTexts(file)
 	if len(file.Hunks) == 0 {
 		if err != nil {
@@ -107,6 +110,35 @@ func (a *Aside) viewFile(file *DiffFile) (*DiffFile, []string) {
 	keep := a.keptLines(file.DisplayPath)
 	opened := a.openGaps[a.viewKey(file.DisplayPath)]
 	return expandedView(file, segments, a.wholeFile[file.DisplayPath], func(gap int) bool { return opened[gap] }, keep), nil
+}
+
+// Laying out and highlighting a diff this long takes a noticeable pause, so it
+// stays collapsed until asked for and stepping past it in the file list is quick.
+const largeDiffLines = 2000
+
+func (a *Aside) largeDiffHidden(file *DiffFile) bool {
+	return file != nil && file.Additions+file.Deletions >= largeDiffLines && !a.shownLarge[file.DisplayPath]
+}
+
+// showLargeDiff marks a collapsed diff as shown for the rest of the session,
+// reporting whether it was collapsed.
+func (a *Aside) showLargeDiff(path string) bool {
+	if !a.largeDiffHidden(a.files[path]) {
+		return false
+	}
+	a.shownLarge[path] = true
+	return true
+}
+
+// revealLargeDiff renders the active file's collapsed diff.
+func (a *Aside) revealLargeDiff() bool {
+	if a.editing.Peek() || !a.showLargeDiff(a.active) {
+		return false
+	}
+	a.renderActive(true)
+	a.status.Set("Showing the large diff · Enter for hunks and lines")
+	a.bump()
+	return true
 }
 
 // keptLines are unchanged lines that must stay visible because a comment (or

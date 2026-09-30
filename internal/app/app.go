@@ -114,6 +114,7 @@ type workspace struct {
 	allFiles     t.Signal[bool]
 	positions    map[browsePositionKey]browsePosition
 	seen         map[string]string
+	fingerprints map[*DiffFile]string // Cached per parsed file; cleared on rebuild.
 	files        map[string]*DiffFile
 	paths        []string
 	treePaths    map[string][]int
@@ -127,6 +128,7 @@ type workspace struct {
 	texts         map[string]textResult
 	lineMaps      map[string]lineMap
 	wholeFile     map[string]bool
+	shownLarge    map[string]bool // Large diffs opened despite largeDiffLines.
 	openGaps      map[string]map[int]bool
 	compareFrom   string
 	comparisons   map[string]*DiffDocument
@@ -168,7 +170,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.reviewListScroll = t.NewScrollState()
 	w.positions, w.seen = map[browsePositionKey]browsePosition{}, map[string]string{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
-	w.lineMaps = map[string]lineMap{}
+	w.lineMaps, w.shownLarge = map[string]lineMap{}, map[string]bool{}
 	w.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
 	w.scroll.OnScrollRight = a.scrollHorizontal
 	a.workspaces[r.ID] = w
@@ -218,7 +220,7 @@ func (a *Aside) rebuildFiles() {
 		}
 	}
 	a.forgetFailedMappings()
-	a.files = map[string]*DiffFile{}
+	a.files, a.fingerprints = map[string]*DiffFile{}, nil
 	for _, file := range doc.Files {
 		a.files[file.DisplayPath] = file
 	}
