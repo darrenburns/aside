@@ -72,6 +72,8 @@ Run `aside` without `--repo` and it opens the worktree whose agent most recently
 
 `Ctrl+R` opens the worktree switcher, following editors' Open Recent. Worktrees with unread agent comments come first, newest message first, then the rest by most recent activity (commits, file edits, or review updates). `Ctrl+R` then Enter goes straight to the next worktree that needs you. Type to fuzzy-match project, worktree, or branch names. `●` marks unread agent activity; `◌ changed` marks a worktree whose files moved on since you captured it, and `r` recaptures. Worktrees removed during the session stay readable at the bottom.
 
+The switcher also lists branches you created that no worktree has checked out, newest first, after the worktrees. A branch counts as yours when it isn't merged into the default branch and has commits authored with your email, so a teammate's branch you checked out to review stays out. Opening one shows what its commits changed since it left the default branch, read from Git alone, so nothing is checked out and your main checkout's edits stay out of it. When you add a worktree for the branch, the worktree's row replaces it.
+
 The header shows `project ▸ worktree`, the branch, and what the diff compares against, plus unread activity elsewhere. A linked worktree shows everything its branch changed since the default branch (`origin`'s default branch, or `main`/`master`), including uncommitted and untracked files. The main checkout shows its working changes. Each worktree keeps its own file, scroll position, filter, seen marks, and any half-written comment while you look elsewhere.
 
 ## Inline feedback
