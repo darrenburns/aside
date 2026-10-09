@@ -204,6 +204,18 @@ func isLiveSource(source string) bool {
 	return source == "worktree" || strings.HasPrefix(source, "branch:") || strings.HasPrefix(source, "ref:")
 }
 
+// liveSourceBase is the ref a live source compares against, or "" for the
+// main checkout's working changes.
+func liveSourceBase(source string) string {
+	if _, base, ok := parseRefSource(source); ok {
+		return base
+	}
+	if base, ok := strings.CutPrefix(source, "branch:"); ok {
+		return base
+	}
+	return ""
+}
+
 // refSource names a local branch that no worktree has checked out; its review
 // is read from Git objects alone. Refnames cannot contain ':'.
 func refSource(branch, base string) string { return "ref:" + branch + ":" + base }

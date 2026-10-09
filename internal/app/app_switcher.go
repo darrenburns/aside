@@ -10,8 +10,9 @@ import (
 const switcherID = "aside-switcher"
 
 // The worktree switcher follows editors' Open Recent (Ctrl+R): an empty query
-// lists what needs you first, newest message first, then everything else by
-// recency, so Ctrl+R Enter goes straight to the next worktree with agent activity.
+// lists what needs you first, newest message first, then other worktrees by
+// recency, so Ctrl+R Enter goes straight to the next worktree with agent
+// activity. Your branches without a worktree follow, newest started first.
 func (a *Aside) openSwitcher() {
 	if a.palette.Visible.Peek() {
 		return
@@ -103,8 +104,13 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 			status = append(status, t.ColorSpan(fmt.Sprintf("%d new", e.Unread), accent))
 		case a.stale(e):
 			status = append(status, t.ColorSpan("changed", warn))
+		case e.BranchOnly():
+			status = append(status, t.ColorSpan("no worktree", muted))
 		}
 		age := e.Activity
+		if e.BranchOnly() {
+			age = e.Created
+		}
 		if e.Unread > 0 && !e.Waiting.IsZero() {
 			age = e.Waiting // How long the agent has been waiting on you.
 		}

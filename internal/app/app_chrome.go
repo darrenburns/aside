@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"strings"
 
 	t "github.com/darrenburns/terma"
 )
@@ -76,7 +75,7 @@ func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
 		if e.Branch != "" && e.Branch != e.Name() {
 			spans = append(spans, t.ColorSpan("  "+singleLine(e.Branch), theme.Secondary))
 		}
-		if base, ok := strings.CutPrefix(a.review.Source, "branch:"); ok {
+		if base := liveSourceBase(a.review.Source); base != "" {
 			compare := base
 			if snapshot, ok := a.review.Snapshots[a.review.Current]; ok && len(snapshot.Base) >= 7 {
 				compare += "@" + snapshot.Base[:7]

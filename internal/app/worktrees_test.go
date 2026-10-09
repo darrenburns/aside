@@ -409,10 +409,22 @@ func TestSnapshotAsideWorktreeSwitcher(tt *testing.T) {
 		{Worktree: Worktree{Path: "/w/perf-pass", Branch: "perf/pass"}, Project: "dv", ReviewID: "d", Activity: now.Add(-3 * time.Hour)},
 		{Worktree: Worktree{Path: "/code/aside", Branch: "main", Main: true}, Project: "aside", ReviewID: "e", Activity: now.Add(-26 * time.Hour)},
 		{Worktree: Worktree{Path: "/fixture/agent-login", Branch: "fix/login"}, Project: "aside", ReviewID: a.review.ID, Activity: now.Add(-30 * time.Second)},
+		{Worktree: Worktree{Path: "/code/aside", Branch: "scroll-jank"}, Project: "aside", Source: "ref:scroll-jank:main", ReviewID: "g", Created: now.Add(-5 * time.Hour), Activity: now.Add(-time.Minute)},
+		{Worktree: Worktree{Path: "/code/terma", Branch: "spike/inline-images"}, Project: "terma", Source: "ref:spike/inline-images:main", ReviewID: "h", Created: now.Add(-74 * time.Hour)},
 		{Worktree: Worktree{Path: "/w/old-spike", Branch: "old-spike"}, Project: "aside", ReviewID: "f", Removed: true, Activity: now.Add(-50 * time.Hour)},
 	})
 	a.openSwitcher()
-	t.AssertSnapshot(tt, a, 110, 26, "Ctrl+R lists unread worktrees first across projects; the header shows where you are and activity elsewhere")
+	t.AssertSnapshot(tt, a, 110, 26, "Ctrl+R lists unread worktrees first across projects, then your branches without a worktree by when you started them; the header shows where you are and activity elsewhere")
+}
+
+func TestHeaderNamesABranchWithoutAWorktree(tt *testing.T) {
+	a := appFixture(tt)
+	source := refSource("spike/inline-images", "main")
+	a.review.Source = source
+	a.setWorktrees([]worktreeEntry{{Worktree: Worktree{Path: "/code/terma", Branch: "spike/inline-images"}, Project: "terma", Source: source, ReviewID: a.review.ID}})
+	header := strings.Split(t.RenderToPlainString(a, 120, 20), "\n")[0]
+	require.Contains(tt, header, "terma ▸ spike/inline-images → main")
+	require.Equal(tt, 1, strings.Count(header, "spike/inline-images"), "the branch is the row's name")
 }
 
 func keyNames(keybinds []t.Keybind) []string {
