@@ -13,8 +13,9 @@ import (
 	t "github.com/darrenburns/terma"
 )
 
-// worktreeEntry is one checkout Aside can switch to, across every known
-// project. Its review ID matches what the CLI and MCP open for that checkout.
+// worktreeEntry is one checkout, or one of your branches without a checkout,
+// that Aside can switch to across every known project. A checkout's review ID
+// matches what the CLI and MCP open for it.
 type worktreeEntry struct {
 	Worktree
 	Project     string // Worktree family, named by its main checkout.
@@ -25,27 +26,38 @@ type worktreeEntry struct {
 	Activity    time.Time
 	Fingerprint string
 	Removed     bool
+	Created     time.Time // When you started a branch row's branch.
 }
 
+// BranchOnly reports a branch no worktree has checked out. Path is then the
+// family checkout Aside reads its commits from.
+func (e worktreeEntry) BranchOnly() bool { return strings.HasPrefix(e.Source, "ref:") }
+
 func (e worktreeEntry) Name() string {
+	if e.BranchOnly() {
+		return e.Branch
+	}
 	if e.Main {
 		return e.Project
 	}
 	return filepath.Base(e.Path)
 }
 
-// sortWorktrees puts worktrees with unread agent activity first, newest message
-// first, then the rest by recency. The current worktree follows them so the
-// first entry is always somewhere else worth going; removed worktrees come last.
+// sortWorktrees puts entries with unread agent activity first, newest message
+// first, then other checkouts by recency. The current entry follows them so the
+// first entry is always somewhere else worth going. Branches without a checkout
+// come next, newest started first; removed worktrees come last.
 func sortWorktrees(entries []worktreeEntry, current string) {
 	rank := func(e worktreeEntry) int {
 		switch {
 		case e.Removed:
-			return 3
+			return 4
 		case e.ReviewID == current:
 			return 2
 		case e.Unread > 0:
 			return 0
+		case e.BranchOnly():
+			return 3
 		}
 		return 1
 	}
@@ -58,10 +70,16 @@ func sortWorktrees(entries []worktreeEntry, current string) {
 		if rank(a) == 0 && !a.Waiting.Equal(b.Waiting) {
 			return a.Waiting.After(b.Waiting)
 		}
+		if rank(a) == 3 && !a.Created.Equal(b.Created) {
+			return a.Created.After(b.Created)
+		}
 		if !a.Activity.Equal(b.Activity) {
 			return a.Activity.After(b.Activity)
 		}
-		return a.Path < b.Path
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		return a.Branch < b.Branch
 	})
 }
 
@@ -74,6 +92,22 @@ type polledWorktree struct {
 	fingerprint string
 	latest      time.Time
 }
+type ownBranch struct {
+	branchTip
+	created     time.Time
+	fingerprint string
+}
+type polledBranches struct {
+	at       time.Time
+	branches []ownBranch
+}
+
+// branchFact caches what one branch tip says about ownership and creation.
+type branchFact struct {
+	key    string // Tip, base, and author it was read for.
+	own    bool
+	branch ownBranch
+}
 
 // worktreeScanner discovers projects from the review store and from the
 // repositories Aside was started with, then lists each family's worktrees. It
@@ -85,12 +119,14 @@ type worktreeScanner struct {
 	reviews  map[string]indexedReview
 	polled   map[string]polledWorktree
 	bases    map[string]string // Common directory → default base ref.
-	previous map[string]worktreeEntry
+	branches map[string]polledBranches
+	facts    map[string]map[string]branchFact // Common directory → branch → fact.
+	previous map[string]worktreeEntry         // Review ID → entry.
 	now      func() time.Time
 }
 
 func newWorktreeScanner(store ReviewStore, seeds []string) *worktreeScanner {
-	return &worktreeScanner{store: store, seeds: seeds, families: map[string]string{}, reviews: map[string]indexedReview{}, polled: map[string]polledWorktree{}, bases: map[string]string{}, previous: map[string]worktreeEntry{}, now: time.Now}
+	return &worktreeScanner{store: store, seeds: seeds, families: map[string]string{}, reviews: map[string]indexedReview{}, polled: map[string]polledWorktree{}, bases: map[string]string{}, branches: map[string]polledBranches{}, facts: map[string]map[string]branchFact{}, previous: map[string]worktreeEntry{}, now: time.Now}
 }
 
 func (s *worktreeScanner) indexReviews() {
@@ -132,6 +168,37 @@ func (s *worktreeScanner) family(repo string) string {
 	return dir
 }
 
+// ownBranches lists the family's unmerged branches with your commits, at most
+// every 10 seconds. Each branch tip is read once.
+func (s *worktreeScanner) ownBranches(dir, member, base string, now time.Time) []ownBranch {
+	if poll, ok := s.branches[dir]; ok && now.Sub(poll.at) < 10*time.Second {
+		return poll.branches
+	}
+	poll := polledBranches{at: now}
+	email := authorEmail(member)
+	baseOID, tips, err := unmergedBranches(member, base)
+	facts := map[string]branchFact{}
+	if email != "" && err == nil {
+		for _, tip := range tips {
+			key := tip.Tip + "\x00" + baseOID + "\x00" + email
+			fact, ok := s.facts[dir][tip.Name]
+			if !ok || fact.key != key {
+				fact = branchFact{key: key, branch: ownBranch{branchTip: tip}}
+				fact.branch.created, fact.own = branchOrigin(member, baseOID, tip, email)
+				if fact.own {
+					fact.branch.fingerprint = refFingerprint(member, baseOID, tip.Tip)
+				}
+			}
+			facts[tip.Name] = fact
+			if fact.own {
+				poll.branches = append(poll.branches, fact.branch)
+			}
+		}
+	}
+	s.facts[dir], s.branches[dir] = facts, poll
+	return poll.branches
+}
+
 // scan returns every known worktree, sorted for the switcher. Busy or current
 // worktrees are fingerprinted every few seconds; idle ones less often.
 func (s *worktreeScanner) scan(current string) []worktreeEntry {
@@ -151,7 +218,13 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 	}
 	now := s.now()
 	var entries []worktreeEntry
-	found := map[string]bool{}
+	found := map[string]bool{} // Review IDs.
+	withReview := func(e *worktreeEntry) {
+		if indexed, ok := s.reviews[e.ReviewID]; ok {
+			e.Unread, e.Waiting = unreadThreads(indexed.review, seen[e.ReviewID])
+			e.Activity = indexed.review.Updated
+		}
+	}
 	for dir, member := range members {
 		worktrees, err := listWorktrees(member)
 		if err != nil {
@@ -177,10 +250,7 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 				source = "branch:" + base
 			}
 			e := worktreeEntry{Worktree: w, Project: project, Source: source, ReviewID: liveReviewID(w.Path, source), Removed: w.Prunable}
-			if indexed, ok := s.reviews[e.ReviewID]; ok {
-				e.Unread, e.Waiting = unreadThreads(indexed.review, seen[e.ReviewID])
-				e.Activity = indexed.review.Updated
-			}
+			withReview(&e)
 			if !e.Removed {
 				poll := s.polled[w.Path]
 				interval := 30 * time.Second
@@ -199,21 +269,47 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 					e.Activity = poll.latest
 				}
 			}
-			found[e.Path] = true
+			found[e.ReviewID] = true
+			entries = append(entries, e)
+		}
+		// A checked-out branch is already its worktree's row. The others are
+		// read through the main checkout, else the first one Git lists, so
+		// their review IDs stay put.
+		checkedOut, home := map[string]bool{}, ""
+		for _, w := range worktrees {
+			if !w.Prunable {
+				checkedOut[w.Branch] = true
+				if home == "" {
+					home = w.Path
+				}
+			}
+		}
+		if home == "" || base == "" {
+			continue
+		}
+		for _, b := range s.ownBranches(dir, member, base, now) {
+			if checkedOut[b.Name] {
+				continue
+			}
+			source := refSource(b.Name, base)
+			e := worktreeEntry{Worktree: Worktree{Path: home, Head: b.Tip, Branch: b.Name}, Project: project, Source: source, ReviewID: liveReviewID(home, source), Created: b.created, Fingerprint: b.fingerprint}
+			withReview(&e)
+			found[e.ReviewID] = true
 			entries = append(entries, e)
 		}
 	}
 	// Keep worktrees removed during this session reachable; their reviews
-	// still hold the captured snapshot and any conversation.
-	for path, old := range s.previous {
-		if !found[path] {
+	// still hold the captured snapshot and any conversation. A branch row
+	// just goes: it was deleted, merged, or now has a worktree.
+	for id, old := range s.previous {
+		if !found[id] && !old.BranchOnly() {
 			old.Removed = true
 			entries = append(entries, old)
 		}
 	}
 	s.previous = map[string]worktreeEntry{}
 	for _, e := range entries {
-		s.previous[e.Path] = e
+		s.previous[e.ReviewID] = e
 	}
 	sortWorktrees(entries, current)
 	return entries

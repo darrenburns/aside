@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,8 +39,8 @@ func worktreeFixture(tt *testing.T) (project, linked string) {
 }
 
 // commitOnBranch commits a file to branch through a temporary worktree, so the
-// branch ends with no checkout. A non-empty email authors it as someone else.
-func commitOnBranch(tt *testing.T, project, branch, path, content, email string) {
+// branch ends with no checkout.
+func commitOnBranch(tt *testing.T, project, branch, path, content string, commitArgs ...string) {
 	tt.Helper()
 	dir := filepath.Join(tt.TempDir(), "checkout")
 	if _, err := runGit(context.Background(), project, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
@@ -49,11 +50,7 @@ func commitOnBranch(tt *testing.T, project, branch, path, content, email string)
 	}
 	require.NoError(tt, os.WriteFile(filepath.Join(dir, path), []byte(content), 0600))
 	testGit(tt, dir, "add", path)
-	commit := []string{"commit", "-qm", "work on " + branch}
-	if email != "" {
-		commit = append([]string{"-c", "user.email=" + email}, commit...)
-	}
-	testGit(tt, dir, commit...)
+	testGit(tt, dir, append([]string{"commit", "-qm", "work on " + branch}, commitArgs...)...)
 	testGit(tt, project, "worktree", "remove", "--force", dir)
 }
 
@@ -101,7 +98,7 @@ func TestLinkedWorktreeReviewsBranchWorkSinceDefaultBranch(tt *testing.T) {
 func TestBranchReviewShowsCommittedWorkWithoutACheckout(tt *testing.T) {
 	project, _ := worktreeFixture(tt)
 	store := ReviewStore{Dir: tt.TempDir()}
-	commitOnBranch(tt, project, "feature/cart", "cart.go", "package main\n\nfunc cart() {}\n", "")
+	commitOnBranch(tt, project, "feature/cart", "cart.go", "package main\n\nfunc cart() {}\n")
 	forked := testGit(tt, project, "rev-parse", "main")
 	moveMain := func(name string) {
 		require.NoError(tt, os.WriteFile(filepath.Join(project, name), []byte("package main\n"), 0600))
@@ -129,7 +126,7 @@ func TestBranchReviewShowsCommittedWorkWithoutACheckout(tt *testing.T) {
 	moveMain("more.go")
 	require.Equal(tt, before, liveFingerprint(project, source), "main moving on leaves the branch's diff alone")
 
-	commitOnBranch(tt, project, "feature/cart", "cart.go", "package main\n\nfunc cart() int { return 2 }\n", "")
+	commitOnBranch(tt, project, "feature/cart", "cart.go", "package main\n\nfunc cart() int { return 2 }\n")
 	require.NotEqual(tt, before, liveFingerprint(project, source))
 	r, err = openLiveReview(store, project, source)
 	require.NoError(tt, err)
@@ -171,9 +168,63 @@ func TestWorktreeScannerFindsUnreadActivityAndRemovals(tt *testing.T) {
 
 	testGit(tt, project, "worktree", "remove", "--force", linked)
 	entries = scanner.scan("")
-	require.Len(tt, entries, 2)
-	require.Equal(tt, linked, entries[1].Path)
-	require.True(tt, entries[1].Removed, "removed worktrees stay listed for the session")
+	require.Len(tt, entries, 3)
+	require.Equal(tt, refSource("fix/login", "main"), entries[1].Source, "its branch outlives the worktree")
+	require.Equal(tt, project, entries[1].Path)
+	require.Equal(tt, linked, entries[2].Path)
+	require.True(tt, entries[2].Removed, "removed worktrees stay listed for the session")
+}
+
+func TestWorktreeScannerListsYourBranchesWithoutAWorktree(tt *testing.T) {
+	project, _ := worktreeFixture(tt)
+	now := time.Now()
+	at := func(d time.Duration) string { return "--date=@" + strconv.FormatInt(now.Add(-d).Unix(), 10) }
+	commitOnBranch(tt, project, "feature/old", "old.go", "package main\n", at(2*time.Hour), "--author=Aside tests <ASIDE@Example.test>")
+	commitOnBranch(tt, project, "feature/new", "new.go", "package main\n", at(time.Hour))
+	// Started three hours ago, first committed to just now.
+	tt.Setenv("GIT_COMMITTER_DATE", strings.TrimPrefix(at(3*time.Hour), "--date="))
+	testGit(tt, project, "branch", "feature/started", "main")
+	require.NoError(tt, os.Unsetenv("GIT_COMMITTER_DATE"))
+	commitOnBranch(tt, project, "feature/started", "started.go", "package main\n")
+	commitOnBranch(tt, project, "teammate/pr", "pr.go", "package main\n", "--author=Teammate <teammate@example.test>")
+	commitOnBranch(tt, project, "landed", "landed.go", "package main\n")
+	testGit(tt, project, "merge", "-q", "--ff-only", "landed")
+	testGit(tt, project, "branch", "empty", "main")
+
+	scanner := newWorktreeScanner(ReviewStore{Dir: tt.TempDir()}, []string{project})
+	clock := now
+	scanner.now = func() time.Time { return clock }
+	entries := scanner.scan("")
+	var order []string
+	for i, e := range entries {
+		if !e.BranchOnly() {
+			require.Len(tt, order, 0, "checkouts come before branches")
+			continue
+		}
+		order = append(order, e.Branch)
+		require.Equal(tt, project, e.Path, "read through the main checkout")
+		require.Equal(tt, e.Branch, e.Name())
+		require.Equal(tt, liveReviewID(project, refSource(e.Branch, "main")), e.ReviewID)
+		require.Equal(tt, testGit(tt, project, "rev-parse", e.Branch), e.Head)
+		require.NotEmpty(tt, e.Fingerprint, "entry %d", i)
+	}
+	require.Equal(tt, []string{"feature/new", "feature/old", "feature/started"}, order,
+		"yours, unmerged, and without a worktree, newest started first")
+	require.Equal(tt, now.Add(-time.Hour).Unix(), entries[2].Created.Unix())
+	require.Equal(tt, now.Add(-3*time.Hour).Unix(), entries[4].Created.Unix(), "the reflog remembers when it started")
+
+	commitOnBranch(tt, project, "feature/later", "later.go", "package main\n")
+	require.Len(tt, scanner.scan(""), 5, "branches are relisted at most every 10 seconds")
+	clock = clock.Add(10 * time.Second)
+	require.Len(tt, scanner.scan(""), 6)
+
+	testGit(tt, project, "worktree", "add", "-q", filepath.Join(tt.TempDir(), "later"), "feature/later")
+	entries = scanner.scan("")
+	require.Len(tt, entries, 6, "a worktree for the branch replaces its row")
+	for _, e := range entries {
+		require.False(tt, e.Removed)
+		require.NotEqual(tt, "feature/later", e.Name())
+	}
 }
 
 func TestSortWorktrees(tt *testing.T) {
@@ -186,13 +237,16 @@ func TestSortWorktrees(tt *testing.T) {
 		{Worktree: Worktree{Path: "/unread"}, ReviewID: "unread", Activity: now.Add(-2 * time.Hour), Waiting: now.Add(-2 * time.Hour), Unread: 1},
 		// Busy editing files, but its message is older than /unread's.
 		{Worktree: Worktree{Path: "/busy"}, ReviewID: "busy", Activity: now, Waiting: now.Add(-3 * time.Hour), Unread: 4},
+		{Worktree: Worktree{Path: "/repo", Branch: "started"}, Source: "ref:started:main", ReviewID: "started", Activity: now, Created: now.Add(-2 * time.Hour)},
+		{Worktree: Worktree{Path: "/repo", Branch: "fresh"}, Source: "ref:fresh:main", ReviewID: "fresh", Created: now.Add(-time.Minute)},
+		{Worktree: Worktree{Path: "/repo", Branch: "replied"}, Source: "ref:replied:main", ReviewID: "replied", Created: now.Add(-3 * time.Hour), Waiting: now.Add(-time.Minute), Unread: 1},
 	}
 	sortWorktrees(entries, "here")
 	var order []string
 	for _, e := range entries {
 		order = append(order, e.ReviewID)
 	}
-	require.Equal(tt, []string{"unread", "busy", "new", "old", "here", "gone"}, order)
+	require.Equal(tt, []string{"replied", "unread", "busy", "new", "old", "here", "fresh", "started", "gone"}, order)
 }
 
 func TestOpenNewestUnreadStartsWhereAnAgentIsWaiting(tt *testing.T) {

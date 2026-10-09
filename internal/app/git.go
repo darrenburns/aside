@@ -378,6 +378,76 @@ func refFingerprint(repo, base, tip string) string {
 	return mergeBase + ".." + tip
 }
 
+// authorEmail is who commits in repo, so Aside can tell the user's branches
+// from teammates' ones checked out locally.
+func authorEmail(repo string) string {
+	ident, err := gitQuick(repo, "var", "GIT_AUTHOR_IDENT")
+	if err != nil {
+		return ""
+	}
+	_, rest, _ := strings.Cut(ident, "<")
+	email, _, _ := strings.Cut(rest, ">")
+	return email
+}
+
+type branchTip struct{ Name, Tip string }
+
+// unmergedBranches lists local branches with commits base lacks, and resolves
+// base so callers compare against the same commit.
+func unmergedBranches(repo, base string) (baseOID string, branches []branchTip, err error) {
+	baseOID, err = gitQuick(repo, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+	if err != nil {
+		return "", nil, err
+	}
+	out, err := gitQuick(repo, "for-each-ref", "--no-merged="+baseOID, "--format=%(refname)%00%(objectname)", "refs/heads")
+	if err != nil {
+		return "", nil, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		ref, tip, ok := strings.Cut(line, "\x00")
+		if name, isBranch := strings.CutPrefix(ref, "refs/heads/"); ok && isBranch {
+			branches = append(branches, branchTip{Name: name, Tip: tip})
+		}
+	}
+	return baseOID, branches, nil
+}
+
+// branchOrigin reports when the user started branch: its oldest reflog entry or
+// their oldest commit since base, whichever is earlier, since reflogs expire
+// and reftable repositories may have none. own is false when none of the
+// branch's commits since base are by email.
+func branchOrigin(repo, baseOID string, b branchTip, email string) (created time.Time, own bool) {
+	log, err := gitQuick(repo, "log", "--format=%ae%x00%at", baseOID+".."+b.Tip)
+	if err != nil {
+		return time.Time{}, false
+	}
+	for _, line := range strings.Split(log, "\n") {
+		author, at, _ := strings.Cut(line, "\x00")
+		seconds, err := strconv.ParseInt(at, 10, 64)
+		if err != nil || !strings.EqualFold(author, email) {
+			continue
+		}
+		if t := time.Unix(seconds, 0); !own || t.Before(created) {
+			created, own = t, true
+		}
+	}
+	if !own {
+		return time.Time{}, false
+	}
+	// %gd with unix dates names each entry's own time, as refs/heads/x@{1700000000};
+	// %ct would be the commit's time instead.
+	reflog, err := gitQuick(repo, "reflog", "show", "--date=unix", "--format=%gd", "--end-of-options", "refs/heads/"+b.Name)
+	if err == nil {
+		oldest := reflog[strings.LastIndex(reflog, "\n")+1:]
+		if i := strings.LastIndex(oldest, "@{"); i >= 0 {
+			if seconds, err := strconv.ParseInt(strings.TrimSuffix(oldest[i+2:], "}"), 10, 64); err == nil && time.Unix(seconds, 0).Before(created) {
+				created = time.Unix(seconds, 0)
+			}
+		}
+	}
+	return created, true
+}
+
 // worktreeActivity fingerprints a checkout's state cheaply and reports its most
 // recent change: the HEAD commit time or the newest modified file.
 func worktreeActivity(repo string) (fingerprint string, latest time.Time, err error) {
