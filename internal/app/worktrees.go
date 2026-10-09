@@ -33,7 +33,6 @@ func (e worktreeEntry) Name() string {
 	}
 	return filepath.Base(e.Path)
 }
-func (e worktreeEntry) Base() string { return strings.TrimPrefix(e.Source, "branch:") }
 
 // sortWorktrees puts worktrees with unread agent activity first, newest message
 // first, then the rest by recency. The current worktree follows them so the
