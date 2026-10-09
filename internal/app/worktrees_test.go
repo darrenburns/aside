@@ -37,6 +37,26 @@ func worktreeFixture(tt *testing.T) (project, linked string) {
 	return project, linked
 }
 
+// commitOnBranch commits a file to branch through a temporary worktree, so the
+// branch ends with no checkout. A non-empty email authors it as someone else.
+func commitOnBranch(tt *testing.T, project, branch, path, content, email string) {
+	tt.Helper()
+	dir := filepath.Join(tt.TempDir(), "checkout")
+	if _, err := runGit(context.Background(), project, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		testGit(tt, project, "worktree", "add", "-q", dir, branch)
+	} else {
+		testGit(tt, project, "worktree", "add", "-q", "-b", branch, dir)
+	}
+	require.NoError(tt, os.WriteFile(filepath.Join(dir, path), []byte(content), 0600))
+	testGit(tt, dir, "add", path)
+	commit := []string{"commit", "-qm", "work on " + branch}
+	if email != "" {
+		commit = append([]string{"-c", "user.email=" + email}, commit...)
+	}
+	testGit(tt, dir, commit...)
+	testGit(tt, project, "worktree", "remove", "--force", dir)
+}
+
 func TestParseWorktreeList(tt *testing.T) {
 	list := "worktree /repo\x00HEAD aaa\x00branch refs/heads/main\x00\x00" +
 		"worktree /repo-wt\x00HEAD bbb\x00detached\x00\x00" +
@@ -76,6 +96,44 @@ func TestLinkedWorktreeReviewsBranchWorkSinceDefaultBranch(tt *testing.T) {
 	r, err = openLiveReview(store, linked, r.Source)
 	require.NoError(tt, err)
 	require.NotContains(tt, r.Snapshots[r.Current].Diff, "other.go")
+}
+
+func TestBranchReviewShowsCommittedWorkWithoutACheckout(tt *testing.T) {
+	project, _ := worktreeFixture(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	commitOnBranch(tt, project, "feature/cart", "cart.go", "package main\n\nfunc cart() {}\n", "")
+	forked := testGit(tt, project, "rev-parse", "main")
+	moveMain := func(name string) {
+		require.NoError(tt, os.WriteFile(filepath.Join(project, name), []byte("package main\n"), 0600))
+		testGit(tt, project, "add", name)
+		testGit(tt, project, "commit", "-qm", "main moves")
+	}
+	moveMain("other.go")
+	require.NoError(tt, os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n\nfunc greeting() string {\n    return \"Hey\"\n}\n"), 0600))
+
+	source := refSource("feature/cart", "main")
+	require.True(tt, isLiveSource(source))
+	r, err := openLiveReview(store, project, source)
+	require.NoError(tt, err)
+	require.Equal(tt, liveReviewID(project, source), r.ID)
+	require.Equal(tt, "project · feature/cart since main", r.Title)
+	snapshot := r.Snapshots[r.Current]
+	require.Contains(tt, snapshot.Diff, "b/cart.go", "the branch's commit")
+	require.NotContains(tt, snapshot.Diff, "other.go", "main's later commits")
+	require.NotContains(tt, snapshot.Diff, "Hey", "the main checkout's uncommitted edit")
+	require.Equal(tt, forked, snapshot.Base)
+	require.Equal(tt, testGit(tt, project, "rev-parse", "feature/cart"), snapshot.Head)
+
+	before := liveFingerprint(project, source)
+	require.NotEmpty(tt, before)
+	moveMain("more.go")
+	require.Equal(tt, before, liveFingerprint(project, source), "main moving on leaves the branch's diff alone")
+
+	commitOnBranch(tt, project, "feature/cart", "cart.go", "package main\n\nfunc cart() int { return 2 }\n", "")
+	require.NotEqual(tt, before, liveFingerprint(project, source))
+	r, err = openLiveReview(store, project, source)
+	require.NoError(tt, err)
+	require.Contains(tt, r.Snapshots[r.Current].Diff, "return 2")
 }
 
 func TestWorktreeScannerFindsUnreadActivityAndRemovals(tt *testing.T) {

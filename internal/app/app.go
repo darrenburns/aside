@@ -694,7 +694,7 @@ func (a *Aside) refresh() {
 		return
 	}
 	previous := a.review.Current
-	fingerprint, _, _ := worktreeActivity(a.review.Repo)
+	fingerprint := liveFingerprint(a.review.Repo, a.review.Source)
 	r, err := openLiveReview(a.store, a.review.Repo, a.review.Source)
 	if err != nil {
 		a.status.Set(err.Error())

@@ -201,9 +201,27 @@ func defaultLiveSource(repo string) string {
 	return "worktree"
 }
 func isLiveSource(source string) bool {
-	return source == "worktree" || strings.HasPrefix(source, "branch:")
+	return source == "worktree" || strings.HasPrefix(source, "branch:") || strings.HasPrefix(source, "ref:")
+}
+
+// refSource names a local branch that no worktree has checked out; its review
+// is read from Git objects alone. Refnames cannot contain ':'.
+func refSource(branch, base string) string { return "ref:" + branch + ":" + base }
+func parseRefSource(source string) (branch, base string, ok bool) {
+	rest, ok := strings.CutPrefix(source, "ref:")
+	if !ok {
+		return "", "", false
+	}
+	return strings.Cut(rest, ":")
 }
 func openLiveReview(store ReviewStore, repo, source string) (*Review, error) {
+	if branch, base, ok := parseRefSource(source); ok {
+		snapshot, err := captureRange(repo, base, "refs/heads/"+branch)
+		if err != nil {
+			return nil, err
+		}
+		return store.Open(repo, filepath.Base(repo)+" · "+branch+" since "+base, source, snapshot)
+	}
 	if base, ok := strings.CutPrefix(source, "branch:"); ok {
 		snapshot, err := captureBranchWork(repo, base)
 		if err != nil {
@@ -334,6 +352,30 @@ func defaultBaseRef(repo string) string {
 		}
 	}
 	return ""
+}
+
+// liveFingerprint changes whenever recapturing a live source could show
+// something new.
+func liveFingerprint(repo, source string) string {
+	if branch, base, ok := parseRefSource(source); ok {
+		tip, err := gitQuick(repo, "rev-parse", "--verify", "--end-of-options", "refs/heads/"+branch+"^{commit}")
+		if err != nil {
+			return ""
+		}
+		return refFingerprint(repo, base, tip)
+	}
+	fingerprint, _, _ := worktreeActivity(repo)
+	return fingerprint
+}
+
+// refFingerprint names the range a branch review captures. Keying on the
+// merge-base rather than base keeps the review current while base moves on.
+func refFingerprint(repo, base, tip string) string {
+	mergeBase, err := gitQuick(repo, "merge-base", "--end-of-options", base, tip)
+	if err != nil {
+		return ""
+	}
+	return mergeBase + ".." + tip
 }
 
 // worktreeActivity fingerprints a checkout's state cheaply and reports its most

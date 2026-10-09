@@ -249,7 +249,7 @@ func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string)
 	if !ok {
 		return nil, "", ""
 	}
-	fingerprint, _, _ = worktreeActivity(repo)
+	fingerprint = liveFingerprint(repo, source)
 	r, err := openLiveReview(store, repo, source)
 	if err != nil {
 		return nil, "", ""
@@ -355,7 +355,7 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 	a.status.Set("Capturing " + e.Project + " / " + e.Name() + "…")
 	store := a.store
 	go func() {
-		fingerprint, _, _ := worktreeActivity(e.Path)
+		fingerprint := liveFingerprint(e.Path, e.Source)
 		r, err := openLiveReview(store, e.Path, e.Source)
 		t.Dispatch(func() { a.finishSwitch(e, fingerprint, r, err) })
 	}()
