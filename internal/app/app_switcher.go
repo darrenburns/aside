@@ -75,12 +75,12 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 			row.BackgroundColor = theme.ActiveCursor
 			text, muted, accent, warn = theme.SelectionText, theme.SelectionText, theme.SelectionText, theme.SelectionText
 		}
-		if e.Removed {
+		if e.Removed || e.PRClosed() {
 			text = muted
 		}
 		mark, markColor := " ", muted
 		switch {
-		case e.Unread > 0:
+		case e.Unread > 0 || e.Unviewed:
 			mark, markColor = "●", accent
 		case a.stale(e):
 			mark, markColor = "◌", warn
@@ -114,10 +114,18 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 		switch {
 		case e.Removed:
 			status = append(status, t.ColorSpan("removed", muted))
+		case e.PRClosed():
+			state := "closed"
+			if e.PR != nil && e.PR.State == "MERGED" {
+				state = "merged"
+			}
+			status = append(status, t.ColorSpan(state, muted))
 		case e.ReviewID == a.review.ID:
 			status = append(status, t.ColorSpan("current", muted))
 		case e.Unread > 0:
 			status = append(status, t.ColorSpan(fmt.Sprintf("%d new", e.Unread), accent))
+		case e.Unviewed:
+			status = append(status, t.ColorSpan("new", accent))
 		case a.stale(e):
 			status = append(status, t.ColorSpan("changed", warn))
 		case e.IsPR():

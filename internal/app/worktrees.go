@@ -25,6 +25,7 @@ type worktreeEntry struct {
 	PR          *PRMeta
 	PRTitle     string
 	Unread      int
+	Unviewed    bool // PR review or its latest snapshot has not been opened yet.
 	Waiting     time.Time // When the newest unread agent activity arrived.
 	Activity    time.Time
 	Fingerprint string
@@ -38,6 +39,11 @@ func (e worktreeEntry) BranchOnly() bool { return strings.HasPrefix(e.Source, "r
 
 // IsPR reports a saved GitHub pull request review.
 func (e worktreeEntry) IsPR() bool { return e.PR != nil || isPRSource(e.Source) }
+
+// PRClosed reports a merged or closed PR review that should sink below active work.
+func (e worktreeEntry) PRClosed() bool {
+	return e.IsPR() && e.PR != nil && (e.PR.State == "MERGED" || e.PR.State == "CLOSED")
+}
 
 func (e worktreeEntry) Name() string {
 	if e.IsPR() {
@@ -66,10 +72,12 @@ func sortWorktrees(entries []worktreeEntry, current string) {
 	rank := func(e worktreeEntry) int {
 		switch {
 		case e.Removed:
+			return 5
+		case e.PRClosed() && e.ReviewID != current:
 			return 4
 		case e.ReviewID == current:
 			return 2
-		case e.Unread > 0:
+		case e.Unread > 0 || e.Unviewed:
 			return 0
 		case e.BranchOnly():
 			return 3
@@ -471,9 +479,14 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		}
 	}
 	// Saved PR reviews appear alongside worktrees in the switcher.
+	uiStates := s.store.LoadAllReviewUIStates()
 	for id, indexed := range s.reviews {
 		r := indexed.review
 		if found[id] || !r.IsPR() {
+			continue
+		}
+		st := uiStates[id]
+		if st.Archived && id != current {
 			continue
 		}
 		project := "PR"
@@ -486,6 +499,24 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		if r.PR != nil {
 			branch = r.PR.HeadRef
 		}
+		fingerprint := indexed.head
+		// Detect bare `git push` locally (<2ms, read-only) so `◌ Out of date` lights
+		// up even when an agent forgot to refresh Aside after pushing.
+		if r.Repo != "" && branch != "" && (r.PR == nil || (r.PR.State != "MERGED" && r.PR.State != "CLOSED")) {
+			if remoteHead, err := gitQuick(r.Repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
+				if sha := strings.TrimSpace(remoteHead); sha != "" {
+					fingerprint = sha
+				}
+			}
+		}
+		unviewed := false
+		if id != current && (r.PR == nil || (r.PR.State != "MERGED" && r.PR.State != "CLOSED")) {
+			if seen[id] == 0 && st.LastSeenSnapshot == "" {
+				unviewed = true
+			} else if st.LastSeenSnapshot != "" && st.LastSeenSnapshot != r.Current {
+				unviewed = true
+			}
+		}
 		e := worktreeEntry{
 			Worktree:    Worktree{Path: r.Repo, Head: indexed.head, Branch: branch},
 			Project:     project,
@@ -493,9 +524,13 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			ReviewID:    id,
 			PR:          r.PR,
 			PRTitle:     r.Title,
-			Fingerprint: indexed.head,
+			Unviewed:    unviewed,
+			Fingerprint: fingerprint,
 		}
 		withReview(&e)
+		if e.Unviewed && e.Waiting.IsZero() {
+			e.Waiting = r.Updated
+		}
 		found[id] = true
 		entries = append(entries, e)
 	}
@@ -676,7 +711,40 @@ func (a *Aside) unreadElsewhere() (threads, worktrees int) {
 func (a *Aside) markRead() {
 	if a.review != nil {
 		_ = a.store.MarkSeen(a.review.ID, a.review.Revision)
+		_ = a.store.UpdateReviewUIState(a.review.ID, func(st *reviewUIState) {
+			st.LastSeenSnapshot = a.review.Current
+		})
 	}
+}
+
+func (a *Aside) archiveCurrentReview() {
+	if a.review == nil {
+		return
+	}
+	id := a.review.ID
+	_ = a.store.UpdateReviewUIState(id, func(st *reviewUIState) {
+		st.Archived = true
+	})
+	kept := a.worktrees[:0]
+	var next *worktreeEntry
+	for i := range a.worktrees {
+		if a.worktrees[i].ReviewID == id {
+			continue
+		}
+		kept = append(kept, a.worktrees[i])
+		if next == nil && !a.worktrees[i].PRClosed() && !a.worktrees[i].Removed {
+			e := a.worktrees[i]
+			next = &e
+		}
+	}
+	a.worktrees = kept
+	if next != nil {
+		a.switchWorktree(*next)
+		a.status.Set("Review archived")
+		return
+	}
+	a.status.Set("Review archived · hidden from Ctrl+R switcher")
+	a.bump()
 }
 
 // switchWorktree shows the entry's workspace, keeping any other workspace's

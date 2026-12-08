@@ -314,8 +314,12 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		}
 		threads := []ReviewThread{}
 		for _, thread := range r.Threads {
-			if thread.Submitted && thread.Revision > input.Since && thread.Status != "resolved" {
-				threads = append(threads, thread)
+			if !thread.Submitted {
+				continue
+			}
+			visible := submittedThread(thread)
+			if visible.Revision > input.Since && visible.Status != "resolved" {
+				threads = append(threads, visible)
 			}
 		}
 		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdown(r, input.Since)}, nil
@@ -561,7 +565,7 @@ func submittedReview(r *Review) *Review {
 	copy.Threads = []ReviewThread{}
 	for _, thread := range r.Threads {
 		if thread.Submitted {
-			copy.Threads = append(copy.Threads, thread)
+			copy.Threads = append(copy.Threads, submittedThread(thread))
 		}
 	}
 	return &copy

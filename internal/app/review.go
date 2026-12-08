@@ -112,6 +112,8 @@ func (a ReviewAnchor) wellFormed() bool {
 type ReviewMessage struct {
 	Author string `json:"author"`
 	Body   string `json:"body"`
+	// Draft replies stay private to the Aside user until f submits the turn.
+	Draft bool `json:"draft,omitempty"`
 }
 type ReviewThread struct {
 	ID        string          `json:"id"`
@@ -121,6 +123,9 @@ type ReviewThread struct {
 	Submitted bool            `json:"submitted"`
 	Messages  []ReviewMessage `json:"messages"`
 	Revision  int             `json:"revision"`
+	// PendingReopen marks a thread reopened locally that has not yet been
+	// submitted to agents via f.
+	PendingReopen bool `json:"pending_reopen,omitempty"`
 	// UpdatedBy names who made the latest change, so waiting agents can tell
 	// the user's feedback from their own replies and status updates.
 	UpdatedBy string `json:"updated_by,omitempty"`
@@ -845,12 +850,121 @@ func (s ReviewStore) SetStatus(id, threadID, status, actor string) (*Review, err
 		return errors.New("thread not found")
 	})
 }
-func (s ReviewStore) Submit(id string) (*Review, error) {
+// DraftReply appends a local draft reply without advancing the thread's
+// agent-visible revision until Submit runs.
+func (s ReviewStore) DraftReply(id, threadID, author, body string) (*Review, error) {
+	if err := validMessage(author, body); err != nil {
+		return nil, err
+	}
 	return s.Update(id, nil, func(r *Review) error {
 		for i := range r.Threads {
+			if r.Threads[i].ID == threadID {
+				r.Threads[i].Messages = append(r.Threads[i].Messages, ReviewMessage{
+					Author: author,
+					Body:   strings.TrimSpace(body),
+					Draft:  true,
+				})
+				return nil
+			}
+		}
+		return errors.New("thread not found")
+	})
+}
+
+// DraftReopen reopens a resolved thread locally without waking agents until Submit.
+func (s ReviewStore) DraftReopen(id, threadID string) (*Review, error) {
+	return s.Update(id, nil, func(r *Review) error {
+		for i := range r.Threads {
+			if r.Threads[i].ID == threadID {
+				r.Threads[i].Status = "open"
+				r.Threads[i].PendingReopen = true
+				return nil
+			}
+		}
+		return errors.New("thread not found")
+	})
+}
+
+// UndoDraftReopen restores a pending reopen back to resolved before submission.
+func (s ReviewStore) UndoDraftReopen(id, threadID string) (*Review, error) {
+	return s.Update(id, nil, func(r *Review) error {
+		for i := range r.Threads {
+			if r.Threads[i].ID == threadID {
+				r.Threads[i].Status = "resolved"
+				r.Threads[i].PendingReopen = false
+				return nil
+			}
+		}
+		return errors.New("thread not found")
+	})
+}
+
+// submittedThread returns the agent-visible projection of a thread: draft
+// replies are omitted and unsubmitted reopens remain resolved.
+func submittedThread(thread ReviewThread) ReviewThread {
+	out := thread
+	if len(thread.Messages) > 0 {
+		msgs := make([]ReviewMessage, 0, len(thread.Messages))
+		for _, m := range thread.Messages {
+			if !m.Draft {
+				msgs = append(msgs, m)
+			}
+		}
+		out.Messages = msgs
+	}
+	if out.PendingReopen {
+		out.Status = "resolved"
+		out.PendingReopen = false
+	}
+	return out
+}
+
+// pendingSubmitCount counts unsubmitted draft threads, draft replies, and
+// pending reopens waiting for f to release them as one batch.
+func pendingSubmitCount(r *Review) int {
+	if r == nil {
+		return 0
+	}
+	n := 0
+	for _, thread := range r.Threads {
+		if !thread.Submitted {
+			n++
+			continue
+		}
+		if thread.PendingReopen {
+			n++
+		}
+		for _, m := range thread.Messages {
+			if m.Draft {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (s ReviewStore) Submit(id string) (*Review, error) {
+	return s.Update(id, nil, func(r *Review) error {
+		nextRev := r.Revision + 1
+		for i := range r.Threads {
+			changed := false
 			if !r.Threads[i].Submitted {
 				r.Threads[i].Submitted = true
-				r.Threads[i].Revision = r.Revision + 1
+				changed = true
+			}
+			if r.Threads[i].PendingReopen {
+				r.Threads[i].PendingReopen = false
+				r.Threads[i].Status = "open"
+				changed = true
+			}
+			for j := range r.Threads[i].Messages {
+				if r.Threads[i].Messages[j].Draft {
+					r.Threads[i].Messages[j].Draft = false
+					changed = true
+				}
+			}
+			if changed {
+				r.Threads[i].Revision = nextRev
 				r.Threads[i].UpdatedBy = localUser
 			}
 		}
@@ -901,8 +1015,12 @@ func draftIndex(r *Review, threadID string) (int, error) {
 func feedbackMarkdown(r *Review, after int) string {
 	threads := []ReviewThread{}
 	for _, thread := range r.Threads {
-		if thread.Submitted && thread.Revision > after && thread.Status != "resolved" {
-			threads = append(threads, thread)
+		if !thread.Submitted {
+			continue
+		}
+		visible := submittedThread(thread)
+		if visible.Revision > after && visible.Status != "resolved" {
+			threads = append(threads, visible)
 		}
 	}
 	return feedbackMarkdownFor(r, threads)

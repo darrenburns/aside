@@ -354,6 +354,10 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if thread.Status == "resolved" {
 		color = theme.Success
 	}
+	if thread.PendingReopen {
+		status = "REOPEN (DRAFT)"
+		color = theme.Warning
+	}
 	if !thread.Submitted {
 		status = "DRAFT"
 		color = theme.Warning
@@ -388,6 +392,11 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			t.Text{ID: "anchor-" + thread.ID, Content: "· " + a.Label(), Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: border}},
 		)
 	}
+	if c.app.isThreadUnread(thread) {
+		headerChildren = append(headerChildren,
+			t.Text{Content: " ● NEW ", Style: t.Style{Bold: true, ForegroundColor: theme.Accent, BackgroundColor: theme.Background}},
+		)
+	}
 	headerChildren = append(headerChildren,
 		t.Text{Content: " " + status + " ", Style: t.Style{Bold: true, ForegroundColor: color, BackgroundColor: theme.Background}},
 	)
@@ -410,8 +419,15 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		if i > 0 {
 			children = append(children, t.Spacer{Height: t.Cells(1)})
 		}
+		authorLine := t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Secondary}}
+		if message.Draft {
+			authorLine = t.Text{Spans: []t.Span{
+				t.StyledSpan(safeText(message.Author), t.SpanStyle{Foreground: theme.Secondary, Bold: true}),
+				t.ColorSpan("  DRAFT", theme.Warning),
+			}, Style: t.Style{Width: t.Flex(1)}}
+		}
 		children = append(children,
-			t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Secondary}},
+			authorLine,
 			markdownBody(message.Body, theme),
 		)
 	}
@@ -591,6 +607,7 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 		t.Text{Content: label, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Primary}},
 		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(a.composerHeight()), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, Border: t.RoundedBorder(theme.Border)}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
 			{Key: "ctrl+s", Name: saveLabel, Hidden: true, Action: a.saveComment},
+			{Key: "ctrl+enter", Name: "Save and submit", Hidden: true, Action: a.saveAndSubmitComment},
 			{Key: "escape", Name: "Cancel", Hidden: true, Action: a.cancelComment},
 			{Key: "ctrl+u", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
 			{Key: "ctrl+d", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},

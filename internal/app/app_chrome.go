@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	t "github.com/darrenburns/terma"
 )
@@ -49,6 +50,9 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		thumb = theme.Primary
 	}
 	viewerTop := []t.Widget{a.viewerTitle(theme)}
+	if banner := a.buildRoundBanner(theme); banner != nil {
+		viewerTop = append(viewerTop, banner)
+	}
 	if bar := a.buildViewerPromptBar(theme); bar != nil {
 		viewerTop = append(viewerTop, bar)
 	}
@@ -160,13 +164,54 @@ func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
 		}
 	}
 	if a.compareFrom != "" {
-		spans = append(spans, t.ColorSpan("  since "+shortID(a.compareFrom), theme.Warning))
+		since := shortID(a.compareFrom)
+		if a.review.IsPR() {
+			since = fmt.Sprintf("Round %d", snapshotRound(a.review, a.compareFrom))
+		}
+		spans = append(spans, t.ColorSpan("  since "+since, theme.Warning))
 	}
 	location := ellipsisText{Text: t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}}
 	if len(a.worktrees) > 1 {
 		location.Click = func(t.MouseEvent) { a.openSwitcher() }
 	}
 	return location
+}
+
+func (a *Aside) buildRoundBanner(theme t.ThemeData) t.Widget {
+	if a.roundBanner == nil {
+		return nil
+	}
+	b := a.roundBanner
+	summary := fmt.Sprintf("Updated to Round %d", b.Round)
+	parts := []string{}
+	if b.Files == 1 {
+		parts = append(parts, "1 file")
+	} else if b.Files > 1 {
+		parts = append(parts, fmt.Sprintf("%d files", b.Files))
+	}
+	if b.Replies == 1 {
+		parts = append(parts, "1 reply")
+	} else if b.Replies > 1 {
+		parts = append(parts, fmt.Sprintf("%d replies", b.Replies))
+	}
+	if len(parts) > 0 {
+		summary += " · " + strings.Join(parts, ", ")
+	}
+	actionLabel := "s view turn diff"
+	if a.compareFrom != "" {
+		actionLabel = "s view full diff"
+	}
+	bg := theme.Surface.Blend(theme.Primary, .12)
+	return t.Row{
+		ID:      "aside-round-banner",
+		Spacing: 2,
+		Style:   t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: bg},
+		Children: []t.Widget{
+			t.Text{Content: summary, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}},
+			t.Text{ID: "aside-round-compare", Content: actionLabel, Click: func(t.MouseEvent) { a.toggleCompare() }, Style: t.Style{Bold: true, ForegroundColor: theme.Primary}},
+			t.Text{ID: "aside-round-dismiss", Content: "Dismiss", Click: func(t.MouseEvent) { a.dismissRoundBanner() }, Style: t.Style{ForegroundColor: theme.TextMuted}},
+		},
+	}
 }
 func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {
 	spans := []t.Span{}

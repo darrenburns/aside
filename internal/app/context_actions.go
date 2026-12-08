@@ -93,12 +93,48 @@ func (a *Aside) toggleCompare() {
 		a.bump()
 		return
 	}
-	previous := previousSnapshot(a.review)
+	previous := a.turnBaselineSnapshot()
 	if previous == "" {
 		a.status.Set("No earlier snapshot yet · press r after changes to capture one")
 		return
 	}
 	a.compareWith(previous)
+}
+
+// snapshotRound returns the 1-based round number of snapshot id in r.History.
+func snapshotRound(r *Review, id string) int {
+	if r == nil || id == "" {
+		return 1
+	}
+	for i, hist := range r.History {
+		if hist == id {
+			return i + 1
+		}
+	}
+	if len(r.History) > 0 {
+		return len(r.History)
+	}
+	return 1
+}
+
+// turnBaselineSnapshot prefers the snapshot Darren last submitted feedback on
+// (so multi-push agent turns diff as one round), falling back to the previous
+// snapshot in history.
+func (a *Aside) turnBaselineSnapshot() string {
+	if a.review == nil {
+		return ""
+	}
+	if a.roundBanner != nil && a.roundBanner.FromSnapshot != "" && a.roundBanner.FromSnapshot != a.review.Current {
+		if _, ok := a.review.Snapshots[a.roundBanner.FromSnapshot]; ok {
+			return a.roundBanner.FromSnapshot
+		}
+	}
+	if st := a.store.LoadReviewUIState(a.review.ID); st.LastReviewedSnapshot != "" && st.LastReviewedSnapshot != a.review.Current {
+		if _, ok := a.review.Snapshots[st.LastReviewedSnapshot]; ok {
+			return st.LastReviewedSnapshot
+		}
+	}
+	return previousSnapshot(a.review)
 }
 
 func (a *Aside) compareWith(id string) {
@@ -191,6 +227,9 @@ func (a *Aside) snapshotItems() []t.CommandPaletteItem {
 		// Everything goes in the label: Terma's palette clips labels that share
 		// a row with a hint.
 		label := "snapshot " + shortID(id)
+		if a.review.IsPR() {
+			label = fmt.Sprintf("Round %d · %s", snapshotRound(a.review, id), shortID(id))
+		}
 		if when := capturedTime(snap); when != "" {
 			label += " · " + when
 		}

@@ -110,6 +110,9 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	if a.host != nil && a.selfEndpoint.Endpoint != "" {
 		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
 	}
+	if a.review.IsPR() {
+		add("Archive review", "", a.archiveCurrentReview)
+	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
 	add("Find in file", "Ctrl+F", func() {
 		a.palette.SetNextFocusIDOnClose(diffSearchID)

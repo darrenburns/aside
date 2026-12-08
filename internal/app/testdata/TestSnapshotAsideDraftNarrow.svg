@@ -2227,8 +2227,9 @@
   <text x="234.8" y="586.2" fill="#8EA2BA">·</text>
   <text x="251.6" y="586.2" fill="#8EA2BA">f</text>
   <text x="268.4" y="586.2" fill="#8EA2BA">su…</text>
-  <text x="302.0" y="586.2" class="bold" fill="#5CC8FF">[/]</text>
-  <text x="335.6" y="586.2" fill="#8EA2BA">comments</text>
+  <text x="302.0" y="586.2" class="bold" fill="#5CC8FF">f</text>
+  <text x="318.8" y="586.2" fill="#8EA2BA">submit</text>
+  <text x="377.6" y="586.2" fill="#8EA2BA">(1)</text>
   <text x="419.6" y="586.2" class="bold" fill="#5CC8FF">Ctrl+P</text>
   <text x="478.4" y="586.2" fill="#8EA2BA">commands</text>
 </svg>

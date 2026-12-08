@@ -20,8 +20,63 @@ type uiPrefs struct {
 	HideResolved     bool    `json:"hide_resolved,omitempty"`
 }
 
-func (s ReviewStore) seenFilesPath() string { return filepath.Join(s.Dir, "ui", "seen_files.json") }
-func (s ReviewStore) prefsPath() string     { return filepath.Join(s.Dir, "ui", "prefs.json") }
+// reviewUIState tracks per-review local UI state outside review files:
+// the pinned turn-compare baseline, last viewed snapshot, unread thread
+// markers, and archive flag.
+type reviewUIState struct {
+	LastReviewedSnapshot string         `json:"last_reviewed_snapshot,omitempty"`
+	LastSeenSnapshot     string         `json:"last_seen_snapshot,omitempty"`
+	UnreadThreads        map[string]int `json:"unread_threads,omitempty"`
+	Archived             bool           `json:"archived,omitempty"`
+}
+
+func (s ReviewStore) seenFilesPath() string   { return filepath.Join(s.Dir, "ui", "seen_files.json") }
+func (s ReviewStore) prefsPath() string       { return filepath.Join(s.Dir, "ui", "prefs.json") }
+func (s ReviewStore) reviewStatePath() string { return filepath.Join(s.Dir, "ui", "review_state.json") }
+
+func (s ReviewStore) LoadAllReviewUIStates() map[string]reviewUIState {
+	all := map[string]reviewUIState{}
+	if s.Dir == "" {
+		return all
+	}
+	if data, err := os.ReadFile(s.reviewStatePath()); err == nil {
+		_ = json.Unmarshal(data, &all)
+	}
+	return all
+}
+
+func (s ReviewStore) LoadReviewUIState(reviewID string) reviewUIState {
+	if s.Dir == "" || reviewID == "" {
+		return reviewUIState{}
+	}
+	return s.LoadAllReviewUIStates()[reviewID]
+}
+
+func (s ReviewStore) UpdateReviewUIState(reviewID string, fn func(*reviewUIState)) error {
+	if s.Dir == "" || !reviewIDPattern.MatchString(reviewID) {
+		return nil
+	}
+	path := s.reviewStatePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(path + ".lock")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil || !ok {
+		return errors.New("review UI state is busy; retry")
+	}
+	defer lock.Unlock()
+	all := s.LoadAllReviewUIStates()
+	st := all[reviewID]
+	fn(&st)
+	all[reviewID] = st
+	data, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, data, ".review-state-*")
+}
 
 // SeenFiles returns the persisted file-path -> diff-fingerprint map for one review.
 func (s ReviewStore) SeenFiles(reviewID string) map[string]string {

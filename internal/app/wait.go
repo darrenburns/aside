@@ -8,6 +8,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -39,11 +42,66 @@ func (thread ReviewThread) lastActor() string {
 func userFeedback(r *Review, since int) []ReviewThread {
 	threads := []ReviewThread{}
 	for _, thread := range r.Threads {
-		if thread.Submitted && thread.Status != "resolved" && thread.Revision > since && thread.lastActor() == localUser {
-			threads = append(threads, thread)
+		if !thread.Submitted {
+			continue
+		}
+		visible := submittedThread(thread)
+		if visible.Status != "resolved" && visible.Revision > since && visible.lastActor() == localUser {
+			threads = append(threads, visible)
 		}
 	}
 	return threads
+}
+
+func (s ReviewStore) waitersDir() string { return filepath.Join(s.Dir, "ui", "waiters") }
+
+func (s ReviewStore) registerWaiter(id string) func() {
+	if s.Dir == "" || !reviewIDPattern.MatchString(id) {
+		return func() {}
+	}
+	dir := s.waitersDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return func() {}
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%s-%d.pid", id, os.Getpid()))
+	_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0600)
+	return func() { _ = os.Remove(path) }
+}
+
+// HasActiveWaiter reports whether a live `aside review wait` or MCP `aside_wait`
+// process is currently blocked on reviewID, reaping any stale PID files.
+func (s ReviewStore) HasActiveWaiter(reviewID string) bool {
+	if s.Dir == "" || !reviewIDPattern.MatchString(reviewID) {
+		return false
+	}
+	entries, err := os.ReadDir(s.waitersDir())
+	if err != nil {
+		return false
+	}
+	prefix := reviewID + "-"
+	active := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".pid") {
+			continue
+		}
+		path := filepath.Join(s.waitersDir(), name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || pid <= 0 {
+			_ = os.Remove(path)
+			continue
+		}
+		if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+			_ = os.Remove(path)
+			continue
+		}
+		active = true
+	}
+	return active
 }
 
 // waitForFeedback blocks until userFeedback is non-empty or ctx ends. Writers
@@ -57,6 +115,8 @@ func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, si
 	if err != nil {
 		return FeedbackResult{}, err
 	}
+	unregister := store.registerWaiter(id)
+	defer unregister()
 	var seen os.FileInfo
 	for {
 		info, err := os.Stat(path)

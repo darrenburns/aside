@@ -273,6 +273,7 @@ func (a *Aside) focusComment(id string) {
 			a.discarding = ""
 		}
 		a.activeThread = id
+		a.markThreadRead(id)
 		if a.showLargeDiff(thread.Anchor.Path) {
 			a.renderActive(true) // A comment's code should be on screen with it.
 		} else {

@@ -93,6 +93,9 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	if a.activeStale() {
 		hints = append([]struct{ key, label string }{{"r", "refresh"}}, hints...)
 	}
+	if pending := pendingSubmitCount(a.review); pending > 0 {
+		hints = append([]struct{ key, label string }{{"f", fmt.Sprintf("submit (%d)", pending)}}, hints...)
+	}
 	if a.editing.Get() || a.searching.Get() || a.jumping.Get() {
 		hints = nil
 	} // Editing/prompt shortcuts are already inside the controls.

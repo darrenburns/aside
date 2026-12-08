@@ -102,6 +102,7 @@ func (a *Aside) selectReviewEntry(thread ReviewThread) {
 // revealUnread opens the newest comment an agent wrote after the seen revision,
 // so arriving in a worktree lands on what's waiting rather than its first file.
 func (a *Aside) revealUnread(seen int) bool {
+	a.recordUnreadSince(a.review, seen)
 	var newest ReviewThread
 	var at time.Time
 	found := false

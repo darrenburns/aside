@@ -20,6 +20,36 @@ Line numbers are source coordinates on a diff side, not terminal rows. A one-sid
 
 Publication is atomic, with at most 100 annotations per call. Retrying identical author/key/content does not duplicate a thread. Reusing a key for different content fails; make a new key for a separate finding. Correct validation errors before retrying.
 
+## Review a PR you opened (PR-author loop)
+
+When you open or update a GitHub pull request for the user to review locally in Aside:
+
+1. Immediately after `gh pr create` or pushing a round of fixes, pull the PR up in Aside with `aside_open` (`{"repo":"/abs/path","pr":"123","show":true}`) or `aside review open --pr 123 --show`. Passing `show` refreshes Aside's local snapshot and routes the PR into the user's paired Aside pane (or spawns one to the right in the same tab) without checking out branches or posting anything to GitHub.
+2. When the user submits feedback (`f`), Aside wakes your session (via an active `aside review wait` or your terminal host) with the review ID and revision cursor. Read the submitted batch with `aside_feedback` (or `aside review feedback --id REVIEW_ID --since REVISION`), apply the requested changes locally, reply to each thread with `aside_reply` and mark it `addressed` with `aside_status`, push the updated branch, and call `aside_open` with `show: true` again so Aside updates to the next round.
+3. Keep all review comments strictly local to Aside. Never post review replies or comments to GitHub unless the user explicitly asks to publish them.
+
+### Optional Claude Code `PostToolUse` hook
+
+To open Aside automatically whenever Claude Code runs `gh pr create` even without invoking the skill, add a `PostToolUse` hook in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_response.stdout // empty' | grep -Eo 'https://github\\.com/[^/]+/[^/]+/pull/[0-9]+' | head -n 1 | xargs -r -I{} aside show --pr {}"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
 ## Address user feedback
 
 Read `aside_feedback` with the review ID and optional `since` revision cursor. When the user has not given an ID, pass only `repo`: Aside picks this checkout's review with the newest pending feedback and returns its `id`. Only submitted, non-resolved threads are returned. Read all new messages and their original quoted code. For outdated threads, inspect the saved snapshot and current source before deciding whether the issue still applies.

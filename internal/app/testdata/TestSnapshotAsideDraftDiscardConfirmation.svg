@@ -3899,10 +3899,10 @@
   <text x="226.4" y="625.4" fill="#8EA2BA">draft?</text>
   <text x="285.2" y="625.4" fill="#8EA2BA">x</text>
   <text x="302.0" y="625.4" fill="#8EA2BA">confirms</text>
-  <text x="377.6" y="625.4" fill="#8EA2BA">·</text>
-  <text x="394.4" y="625.4" fill="#8EA2BA">Esc</text>
-  <text x="428.0" y="625.4" fill="#8EA2BA">keeps</text>
-  <text x="478.4" y="625.4" fill="#8EA2BA">it</text>
+  <text x="377.6" y="625.4" fill="#8EA2BA">·…</text>
+  <text x="402.8" y="625.4" class="bold" fill="#5CC8FF">f</text>
+  <text x="419.6" y="625.4" fill="#8EA2BA">submit</text>
+  <text x="478.4" y="625.4" fill="#8EA2BA">(1)</text>
   <text x="520.4" y="625.4" class="bold" fill="#5CC8FF">[/]</text>
   <text x="554.0" y="625.4" fill="#8EA2BA">comments</text>
   <text x="638.0" y="625.4" class="bold" fill="#5CC8FF">e</text>
