@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	t "github.com/darrenburns/terma"
@@ -116,7 +117,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	if len(a.worktrees) > 0 {
 		add("Switch review", "Ctrl+R", a.openSwitcher)
 	}
-	if a.host != nil && a.selfEndpoint.Endpoint != "" {
+	if a.host != nil {
 		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
 	}
 	if a.review.IsPR() {
@@ -218,46 +219,85 @@ func (a *Aside) dismissPalette() {
 }
 
 func (a *Aside) openPairPicker() {
-	if a.host == nil || a.selfEndpoint.Endpoint == "" {
+	if a.host == nil {
 		a.palette.Close()
-		a.status.Set("No terminal host available for pairing")
+		a.status.Set(`Cannot pair: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
 		return
+	}
+	hostName := a.host.Name()
+	self := a.selfEndpoint.Endpoint
+	if self == "" {
+		switch hostName {
+		case "none":
+			a.palette.Close()
+			a.status.Set(`Cannot pair: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
+			return
+		case "hc":
+			a.palette.Close()
+			a.status.Set(`Cannot pair (host: hc): HC_TERMINAL_ID is not set in this pane`)
+			return
+		case "custom":
+			a.palette.Close()
+			a.status.Set(`Cannot pair (host: custom): ASIDE_ENDPOINT is not set (also configure siblings-command in ~/.config/aside/config.yaml)`)
+			return
+		default:
+			a.palette.Close()
+			a.status.Set(fmt.Sprintf("Cannot pair (host: %s): no current terminal endpoint detected", hostName))
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	siblings, err := a.host.Siblings(ctx, a.selfEndpoint.Endpoint)
-	if err != nil {
-		a.palette.Close()
-		a.status.Set(fmt.Sprintf("Could not list tab terminals: %v", err))
-		return
+	var options []siblingOption
+	if dh, ok := a.host.(detailedSiblingsHost); ok {
+		var err error
+		options, err = dh.DetailedSiblings(ctx, self)
+		if err != nil {
+			a.palette.Close()
+			a.status.Set(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
+			return
+		}
+	} else {
+		siblings, err := a.host.Siblings(ctx, self)
+		if err != nil {
+			a.palette.Close()
+			a.status.Set(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
+			return
+		}
+		for _, ep := range siblings {
+			options = append(options, siblingOption{Endpoint: ep})
+		}
 	}
 	var items []t.CommandPaletteItem
-	for _, ep := range siblings {
-		if ep == a.selfEndpoint.Endpoint {
+	for _, opt := range options {
+		if opt.Endpoint == self {
 			continue
 		}
-		target := ep
-		hint := ""
-		if a.owner.Host == a.host.Name() && a.owner.Endpoint == target {
-			hint = "paired"
+		target := opt.Endpoint
+		var hintParts []string
+		if opt.Description != "" {
+			hintParts = append(hintParts, opt.Description)
+		}
+		if a.owner.Host == hostName && a.owner.Endpoint == target {
+			hintParts = append(hintParts, "paired")
 		}
 		items = append(items, t.CommandPaletteItem{
-			Label: fmt.Sprintf("%s:%s", a.host.Name(), target),
-			Hint:  hint,
+			Label: fmt.Sprintf("%s:%s", hostName, target),
+			Hint:  strings.Join(hintParts, " · "),
 			Action: a.paletteAction(func() {
-				a.owner = HostEndpoint{Host: a.host.Name(), Endpoint: target}
-				_ = a.store.SavePaneBinding(a.host.Name(), target, a.instanceID, a.selfEndpoint.Endpoint)
-				if a.review != nil {
-					_ = a.store.SaveReviewOwner(a.review.ID, a.host.Name(), target)
+				a.owner = HostEndpoint{Host: hostName, Endpoint: target}
+				_ = a.store.SavePaneBinding(hostName, target, a.instanceID, self)
+				if a.review != nil && a.review.ID != "" {
+					_ = a.store.SaveReviewOwner(a.review.ID, hostName, target)
 				}
 				a.syncControlInfo()
-				a.status.Set(fmt.Sprintf("Paired with %s:%s", a.host.Name(), target))
+				a.status.Set(fmt.Sprintf("Paired with %s:%s", hostName, target))
 			}),
 		})
 	}
 	if len(items) == 0 {
 		a.palette.Close()
-		a.status.Set("No sibling terminals found in this tab")
+		a.status.Set(fmt.Sprintf("No other terminals in this tab (host: %s, only %s found)", hostName, self))
 		return
 	}
 	a.palette.PushLevel("Pair with agent", items)

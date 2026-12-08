@@ -87,10 +87,10 @@ func hostByName(name string, cfg hostConfig) TerminalHost {
 // noneHost serves plain terminals (Ghostty, iTerm2, Terminal.app, etc.).
 type noneHost struct{}
 
-func (noneHost) Name() string                  { return "none" }
-func (noneHost) Self() (string, bool)          { return "", false }
+func (noneHost) Name() string         { return "none" }
+func (noneHost) Self() (string, bool) { return "", false }
 func (noneHost) Siblings(context.Context, string) ([]string, error) {
-	return nil, nil
+	return nil, errors.New(`active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
 }
 func (noneHost) SpawnRight(context.Context, string, []string, string, bool) (string, error) {
 	return "", ErrHostUnavailable
@@ -115,7 +115,7 @@ func (customHost) Self() (string, bool) {
 
 func (h customHost) Siblings(ctx context.Context, self string) ([]string, error) {
 	if strings.TrimSpace(h.cfg.SiblingsCommand) == "" {
-		return nil, nil
+		return nil, errors.New(`active host is "custom" without siblings-command — set siblings-command in ~/.config/aside/config.yaml`)
 	}
 	cmdStr := expandCommandTemplate(h.cfg.SiblingsCommand, map[string]string{
 		"self":     self,

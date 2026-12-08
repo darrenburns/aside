@@ -105,6 +105,23 @@ func TestParseHerdrAppPanesAndSplitTerminal(t *testing.T) {
 		want int
 	}{
 		{
+			name: "real herdr-app spaces tabs terminals",
+			raw: `{
+				"spaces": [{
+					"id": "sp1", "name": "aside", "folder": "/tmp/aside", "active": true,
+					"tabs": [{
+						"id": "tab1", "name": "1", "active": true, "settled": false,
+						"terminals": [
+							{"terminal": "t1", "pane": "p1", "status": "idle", "app": "claude", "name": "fix login", "sub_agents": []},
+							{"terminal": "t2", "pane": "p2", "status": "working", "app": null, "name": "aside", "sub_agents": []}
+						]
+					}]
+				}],
+				"recent": []
+			}`,
+			want: 2,
+		},
+		{
 			name: "flat array",
 			raw:  `[{"id":"p1","tab":"tab1","terminal":"t1"},{"id":"p2","tab":"tab1","terminal":"t2"}]`,
 			want: 2,
@@ -129,8 +146,12 @@ func TestParseHerdrAppPanesAndSplitTerminal(t *testing.T) {
 			t.Fatalf("%s: got %d panes, want %d", tc.name, len(panes), tc.want)
 		}
 	}
+	// Real herdr-app pane.split returns {"pane": "p15", "terminal": "t9"} where pane is a string.
+	if got := parseHerdrAppSplitTerminal([]byte(`{"pane":"p15","terminal":"t9"}`)); got != "t9" {
+		t.Fatalf("parseHerdrAppSplitTerminal(real) = %q, want t9", got)
+	}
 	if got := parseHerdrAppSplitTerminal([]byte(`{"result":{"pane":{"terminal":"t9"}}}`)); got != "t9" {
-		t.Fatalf("parseHerdrAppSplitTerminal = %q, want t9", got)
+		t.Fatalf("parseHerdrAppSplitTerminal(nested) = %q, want t9", got)
 	}
 }
 
@@ -142,11 +163,11 @@ func TestHCHostCLIAdapterAndUnsetsHCTerminalIDOnSend(t *testing.T) {
 	herdrAppScript := `#!/bin/sh
 echo "herdr-app $*" >> "` + logPath + `"
 if [ "$1" = "ls" ]; then
-  echo '{"tabs":[{"id":"tab1","panes":[{"id":"pane-1","terminal":"t1"},{"id":"pane-2","terminal":"t2"}]},{"id":"tab2","panes":[{"id":"pane-3","terminal":"t3"}]}]}'
+  echo '{"spaces":[{"id":"sp1","name":"aside","tabs":[{"id":"tab1","name":"1","active":true,"terminals":[{"terminal":"t1","pane":"pane-1","status":"idle","app":"claude","name":null,"sub_agents":[]},{"terminal":"t2","pane":"pane-2","status":"working","app":null,"name":"aside","sub_agents":[]}]},{"id":"tab2","name":"2","active":false,"terminals":[{"terminal":"t3","pane":"pane-3","status":"idle","app":"claude","name":null,"sub_agents":[]}]}]}],"recent":[]}'
   exit 0
 fi
 if [ "$1" = "do" ] && [ "$2" = "pane.split" ]; then
-  echo '{"terminal":"t9"}'
+  echo '{"pane":"pane-9","terminal":"t9"}'
   exit 0
 fi
 echo '{"ok":true}'
@@ -177,6 +198,13 @@ echo "hc_env=${HC_TERMINAL_ID:-UNSET} $*" >> "` + logPath + `"
 	if strings.Join(siblings, ",") != "t1,t2" {
 		t.Fatalf("Siblings = %v, want [t1 t2] (tab2 t3 must be excluded)", siblings)
 	}
+	detailed, err := h.DetailedSiblings(context.Background(), "t1")
+	if err != nil {
+		t.Fatalf("DetailedSiblings: %v", err)
+	}
+	if len(detailed) != 2 || detailed[0].Description != "claude · idle" || detailed[1].Description != "aside · working" {
+		t.Fatalf("DetailedSiblings = %+v, want claude · idle and aside · working", detailed)
+	}
 	spawned, err := h.SpawnRight(context.Background(), "t1", []string{"aside", "--review", "pr-1"}, "/tmp/repo", false)
 	if err != nil || spawned != "t9" {
 		t.Fatalf("SpawnRight = (%q, %v), want (t9, nil)", spawned, err)
@@ -196,11 +224,65 @@ echo "hc_env=${HC_TERMINAL_ID:-UNSET} $*" >> "` + logPath + `"
 	if !strings.Contains(logText, `"direction":"right"`) || !strings.Contains(logText, `"pane":"pane-1"`) {
 		t.Fatalf("expected pane.split JSON payload with pane-1 and direction right, got:\n%s", logText)
 	}
+	// herdr-app strictly rejects unknown args on pane.split (cwd, focus, env).
+	if strings.Contains(logText, `"cwd":`) || strings.Contains(logText, `"focus":`) || strings.Contains(logText, `"env":`) {
+		t.Fatalf("pane.split must not send unsupported cwd/focus/env fields:\n%s", logText)
+	}
+	// focus=false should restore focus to caller pane-1.
+	if !strings.Contains(logText, `pane.focus {"pane":"pane-1"}`) {
+		t.Fatalf("expected focus=false to restore focus to pane-1, got:\n%s", logText)
+	}
 	if !strings.Contains(logText, `"terminal":"t9"`) {
 		t.Fatalf("expected pane.focus payload for t9, got:\n%s", logText)
 	}
 	if !strings.Contains(logText, "hc_env=UNSET send t1 Review submitted") {
 		t.Fatalf("expected hc send with HC_TERMINAL_ID unset, got:\n%s", logText)
+	}
+}
+
+func TestPairPickerDiagnosticsAndDescriptions(t *testing.T) {
+	a := appFixture(t)
+
+	// 1. Active host is none -> explains active host and config path.
+	a.host = noneHost{}
+	a.selfEndpoint = HostEndpoint{}
+	a.openPairPicker()
+	if got := a.status.Peek(); !strings.Contains(got, `active host is "none"`) || !strings.Contains(got, "config.yaml") {
+		t.Fatalf("noneHost pair status = %q, want active host and config hint", got)
+	}
+
+	// 2. Host is hc but HC_TERMINAL_ID unset -> explains missing env var.
+	a.host = hcHost{}
+	a.selfEndpoint = HostEndpoint{}
+	a.openPairPicker()
+	if got := a.status.Peek(); !strings.Contains(got, "HC_TERMINAL_ID") {
+		t.Fatalf("hc unset env pair status = %q, want HC_TERMINAL_ID hint", got)
+	}
+
+	// 3. Host is custom without siblings-command -> explains active host and config option.
+	a.host = customHost{cfg: hostConfig{Launcher: "custom"}}
+	a.selfEndpoint = HostEndpoint{Host: "custom", Endpoint: "pane-1"}
+	a.openPairPicker()
+	if got := a.status.Peek(); !strings.Contains(got, "siblings-command") {
+		t.Fatalf("custom host pair status = %q, want siblings-command hint", got)
+	}
+
+	// 4. Real herdr-app ls output lists sibling with app/status hint.
+	binDir := t.TempDir()
+	herdrApp := filepath.Join(binDir, "herdr-app")
+	script := `#!/bin/sh
+echo '{"spaces":[{"id":"sp1","tabs":[{"id":"tab1","terminals":[{"terminal":"t1","pane":"p1","status":"idle","app":"claude","name":null},{"terminal":"t2","pane":"p2","status":"working","app":null,"name":"aside"}]}]}]}'
+`
+	if err := os.WriteFile(herdrApp, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a.host = hcHost{}
+	a.selfEndpoint = HostEndpoint{Host: "hc", Endpoint: "t2"}
+	a.openPairPicker()
+	lvl := a.palette.CurrentLevel()
+	if lvl == nil || len(lvl.Items) != 1 || lvl.Items[0].Label != "hc:t1" || lvl.Items[0].Hint != "claude · idle" {
+		t.Fatalf("pair picker items = %+v, want single hc:t1 with hint 'claude · idle'", lvl)
 	}
 }
 
