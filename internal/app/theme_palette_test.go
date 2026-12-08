@@ -320,7 +320,7 @@ func expectedDarkThemePunctuationForeground(theme t.ThemeData) t.Color {
 func expectedDefaultNonSyntaxForegrounds(theme t.ThemeData) map[TokenRole]t.Color {
 	lineNumberFg := theme.TextMuted.Blend(theme.TextDisabled, 0.35)
 	hunkFg := theme.TextMuted.Blend(theme.InfoText, 0.35)
-	hatchFg := theme.Background.Blend(theme.TextDisabled, 0.26)
+	hatchFg := theme.Background.Blend(theme.TextDisabled, 0.13)
 	return map[TokenRole]t.Color{
 		TokenRoleOldLineNumber:     lineNumberFg,
 		TokenRoleNewLineNumber:     lineNumberFg,

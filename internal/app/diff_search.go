@@ -52,6 +52,10 @@ func (a *Aside) openDiffSearch() {
 	if a.editing.Peek() {
 		return
 	}
+	if a.showingOverview() {
+		a.status.Set("Open a file first to search in diff")
+		return
+	}
 	a.jumping.Set(false)
 	a.searching.Set(true)
 	a.updateSearchMatches(false)
@@ -72,6 +76,10 @@ func (a *Aside) closeDiffSearch() {
 
 func (a *Aside) openJumpToLine() {
 	if a.editing.Peek() {
+		return
+	}
+	if a.showingOverview() {
+		a.status.Set("Open a file first to jump to a line")
 		return
 	}
 	a.searching.Set(false)

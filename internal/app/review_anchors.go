@@ -295,6 +295,13 @@ func (a *Aside) focusComment(id string) {
 		if a.discarding != id {
 			a.discarding = ""
 		}
+		if thread.Anchor.Path != a.active {
+			if _, visible := a.treePaths[thread.Anchor.Path]; !visible && a.filter.GetText() != "" {
+				a.filter.SetText("")
+				a.rebuildFiles()
+			}
+			a.selectFile(thread.Anchor.Path)
+		}
 		a.activeThread = id
 		a.markThreadRead(id)
 		if a.showLargeDiff(thread.Anchor.Path) {

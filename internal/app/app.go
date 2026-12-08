@@ -124,6 +124,7 @@ type Aside struct {
 	reviewDividerActive t.Signal[bool]
 
 	termWidth            t.Signal[int]
+	viewerWidth          t.Signal[int]
 	wideViewer           t.Signal[bool]
 	sidebarAutoHidden    bool
 	narrowSplitFallback  bool
@@ -162,7 +163,9 @@ type workspace struct {
 	files        map[string]*DiffFile
 	paths        []string
 	treePaths    map[string][]int
+	dirTreePaths map[string][]int
 	active       string
+	activeDir    string
 	activeThread string
 	pending      ReviewAnchor
 	compose      composeMode
@@ -237,11 +240,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	if prefs.ReviewSplitRatio > .05 && prefs.ReviewSplitRatio < .95 {
 		reviewRatio = prefs.ReviewSplitRatio
 	}
-	initialStatus := "j/k hunks · Enter lines · select, then c to comment"
-	if r.ID == "" {
-		initialStatus = ""
-	}
-	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(initialStatus), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
+	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
 	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
@@ -251,6 +250,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.sidebarVisible = t.NewSignal(!initial.HideSidebar)
 	a.dividerActive, a.dividerHovered = t.NewSignal(false), t.NewSignal(false)
 	a.termWidth = t.NewSignal(0)
+	a.viewerWidth = t.NewSignal(0)
 	a.wideViewer = t.NewSignal(false)
 	a.palette = t.NewCommandPaletteState("Commands", nil)
 	a.switcher = t.NewCommandPaletteState("Reviews", nil)
@@ -538,7 +538,7 @@ func (a *Aside) apply(r *Review) {
 	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
 		a.discarding = ""
 	}
-	if prevSnapshot == r.Current && a.files != nil && a.fileUnified != nil {
+	if prevSnapshot == r.Current && a.files != nil && (a.fileUnified != nil || a.active == "") {
 		// Snapshot did not change: avoid re-parsing the diff and re-lexing unless
 		// a thread added a missing file path or changed which hidden lines stay visible.
 		missingPath := false
@@ -549,7 +549,9 @@ func (a *Aside) apply(r *Review) {
 			}
 		}
 		if !missingPath {
-			if a.keptLinesSignature(a.active) == a.renderedKeepSig {
+			if a.active == "" {
+				a.syncReviewNavigator()
+			} else if a.keptLinesSignature(a.active) == a.renderedKeepSig {
 				a.resectionActive(true)
 			} else {
 				a.renderActive(true)
@@ -659,19 +661,33 @@ func (a *Aside) filterFiles(forceRender bool) {
 	roots, paths, ordered := buildDiffTree(files)
 	a.tree.Nodes.Set(roots)
 	a.treePaths = paths
+	a.dirTreePaths = collectDirTreePaths(roots)
 	a.paths = ordered
-	if _, ok := paths[a.active]; !ok {
-		a.active = ""
-		if len(ordered) > 0 {
-			a.active = ordered[0]
+	if a.active != "" {
+		if _, ok := paths[a.active]; !ok {
+			a.active = ""
+			a.activeThread = ""
+			if len(ordered) > 0 {
+				a.active = ordered[0]
+			}
 		}
 	}
-	if p, ok := paths[a.active]; ok {
-		a.tree.CursorPath.Set(p)
-	} else {
+	if a.activeDir != "" {
+		if _, ok := a.dirTreePaths[a.activeDir]; !ok {
+			a.activeDir = ""
+		}
+	}
+	switch {
+	case a.active != "":
+		a.tree.CursorPath.Set(paths[a.active])
+	case a.activeDir != "":
+		a.tree.CursorPath.Set(a.dirTreePaths[a.activeDir])
+	default:
 		a.tree.CursorPath.Set([]int{})
 	}
-	if forceRender || a.active != prevActive || a.fileUnified == nil {
+	if a.active == "" {
+		a.renderActive(false)
+	} else if forceRender || a.active != prevActive || a.fileUnified == nil {
 		a.renderActive(a.active == prevActive)
 	}
 }
@@ -680,9 +696,14 @@ func (a *Aside) renderActive(preserve bool) {
 	y := a.scroll.Offset.Peek()
 	file := a.files[a.active]
 	if file == nil {
-		u := buildMetaRenderedFile("Aside", []string{"No files in this view.", "Press r to refresh, / to filter, or a to browse all files."})
+		a.clearSelection()
+		a.fileUnified = nil
+		a.fileSplit = nil
+		a.sections = nil
+		a.threadBounds = nil
+		a.codeBounds = nil
 		a.renderedKeepSig = ""
-		a.setSections(u, buildSideBySideFromRendered(u))
+		a.syncReviewNavigator()
 		return
 	}
 	var unified *RenderedFile
@@ -729,6 +750,7 @@ func (a *Aside) selectFile(path string) {
 	}
 	a.rememberPosition()
 	a.active = path
+	a.activeDir = ""
 	a.activeThread = ""
 	if p, ok := a.treePaths[path]; ok {
 		a.tree.CursorPath.Set(p)
@@ -739,6 +761,24 @@ func (a *Aside) selectFile(path string) {
 }
 func (a *Aside) nextFile(delta int) {
 	if len(a.paths) == 0 {
+		return
+	}
+	if a.active == "" {
+		if a.activeDir != "" {
+			if dirPaths := a.dirFilePaths(a.activeDir); len(dirPaths) > 0 {
+				if delta < 0 {
+					a.selectFile(dirPaths[len(dirPaths)-1])
+				} else {
+					a.selectFile(dirPaths[0])
+				}
+				return
+			}
+		}
+		if delta < 0 {
+			a.selectFile(a.paths[len(a.paths)-1])
+		} else {
+			a.selectFile(a.paths[0])
+		}
 		return
 	}
 	i := 0
@@ -916,6 +956,10 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 func (a *Aside) beginComment() {
 	if a.standby() {
 		a.openSwitcher()
+		return
+	}
+	if a.showingOverview() {
+		a.status.Set("Open a file first to leave a comment")
 		return
 	}
 	anchor, err := a.selectionAnchor()

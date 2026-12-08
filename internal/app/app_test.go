@@ -13,6 +13,9 @@ func appFixture(tt *testing.T) *Aside {
 	store, r := newTestReview(tt)
 	r.Title = "Greeting review"
 	app := NewAside(store, r, DefaultAsideInitialState())
+	if len(app.paths) > 0 {
+		app.selectFile(app.paths[0])
+	}
 	return app
 }
 func selectNewLine(app *Aside) {

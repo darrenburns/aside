@@ -306,11 +306,17 @@ func TestAsideSwitchKeepsEachWorkspaceState(tt *testing.T) {
 	a.switchWorktree(there)
 	require.Equal(tt, other.ID, a.review.ID)
 	require.False(tt, a.editing.Peek())
+	require.Empty(tt, a.active, "freshly switched worktree without unread comments opens on its review overview")
+	require.True(tt, a.showingOverview())
+	a.selectFile("main.go")
 	require.Equal(tt, "main.go", a.active)
 
 	a.switchWorktree(here)
 	require.True(tt, a.editing.Peek(), "the draft is still open on return")
 	require.Equal(tt, "half-written thought", a.editor.GetText())
+
+	a.switchWorktree(there)
+	require.Equal(tt, "main.go", a.active, "returning to a visited worktree restores its active file")
 }
 
 func TestSwitchingOpensTheNewestUnreadComment(tt *testing.T) {

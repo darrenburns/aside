@@ -35,7 +35,9 @@ func calcApp(tt *testing.T) *Aside {
 	store := ReviewStore{Dir: tt.TempDir()}
 	r, err := store.Open("/calc", "Calc review", "worktree", ReviewSnapshot{Diff: calcFixture, Base: "base", Head: "working-tree", Files: []string{"calc.go"}})
 	require.NoError(tt, err)
-	return NewAside(store, r, DefaultAsideInitialState())
+	a := NewAside(store, r, DefaultAsideInitialState())
+	a.selectFile("calc.go")
+	return a
 }
 
 func selectedFileRows(tt *testing.T, a *Aside) (int, int) {

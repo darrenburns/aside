@@ -65,7 +65,7 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 	hunkFg := theme.TextMuted.Blend(theme.InfoText, 0.35)
 	headerBg := theme.Background.Blend(theme.Primary, 0.11)
 	lineNumberFg := theme.TextMuted.Blend(theme.TextDisabled, 0.35)
-	hatchFg := theme.Background.Blend(theme.TextDisabled, 0.26)
+	hatchFg := theme.Background.Blend(theme.TextDisabled, 0.13)
 	addIntralineBg := theme.Background.Blend(theme.Success, 0.28)
 	removeIntralineBg := theme.Background.Blend(theme.Error, 0.28)
 

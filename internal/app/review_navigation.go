@@ -26,6 +26,9 @@ func (v reviewViewport) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 		}
 	}
 	a.reviewViewportWidth, a.reviewViewportHeight = width, height
+	if width > 0 && width != a.viewerWidth.Peek() {
+		a.viewerWidth.Set(width)
+	}
 	if wide := width >= 54; wide != a.wideViewer.Peek() {
 		a.wideViewer.Set(wide)
 	}

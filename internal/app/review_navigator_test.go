@@ -85,6 +85,7 @@ func TestReviewNavigatorListsEveryFilesComments(tt *testing.T) {
 	}, true)
 	require.NoError(tt, err)
 	a := NewAside(store, r, DefaultAsideInitialState())
+	a.selectFile("alpha.go")
 	require.Equal(tt, "alpha.go", a.active)
 	var bodies []string
 	for _, thread := range a.reviewList.GetItems() {
@@ -116,6 +117,7 @@ func TestSnapshotAsideReviewNavigatorAllFiles(tt *testing.T) {
 	}, true)
 	require.NoError(tt, err)
 	a := NewAside(store, r, DefaultAsideInitialState())
+	a.selectFile("alpha.go")
 	t.AssertSnapshot(tt, a, 110, 24, "The review panel lists every file's comments under file headers; the open file's header is emphasised")
 }
 

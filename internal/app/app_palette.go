@@ -125,6 +125,9 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		add("Archive review", "", a.archiveCurrentReview)
 	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
+	if a.active != "" || a.activeDir != "" {
+		add("Show review overview", "", a.showOverview)
+	}
 	add("Find in file", "Ctrl+F", func() {
 		a.palette.SetNextFocusIDOnClose(diffSearchID)
 		a.openDiffSearch()

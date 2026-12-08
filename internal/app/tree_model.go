@@ -297,6 +297,24 @@ func walkTreeForFileLookups(nodes []t.TreeNode[DiffTreeNodeData], parentPath []i
 	}
 }
 
+func collectDirTreePaths(roots []t.TreeNode[DiffTreeNodeData]) map[string][]int {
+	dirPaths := map[string][]int{}
+	var walk func(nodes []t.TreeNode[DiffTreeNodeData], parent []int)
+	walk = func(nodes []t.TreeNode[DiffTreeNodeData], parent []int) {
+		for idx, node := range nodes {
+			tp := append(clonePath(parent), idx)
+			if node.Data.IsDir {
+				if node.Data.Path != "" {
+					dirPaths[node.Data.Path] = clonePath(tp)
+				}
+				walk(node.Children, tp)
+			}
+		}
+	}
+	walk(roots, nil)
+	return dirPaths
+}
+
 func clonePath(path []int) []int {
 	if len(path) == 0 {
 		return nil

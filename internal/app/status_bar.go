@@ -88,8 +88,25 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 			context = anchorSummary(a.pending) + " · Ctrl+U/D scrolls diff"
 		}
 	}
+	if !a.standby() && !reviewing && !a.editing.Get() && !a.searching.Get() && !a.jumping.Get() && a.showingOverview() {
+		if a.activeDir != "" {
+			badge = "DIRECTORY"
+			if context == "" {
+				context = "Enter open first file · m toggle dir seen · y copy path"
+			}
+		} else {
+			badge = "OVERVIEW"
+			if context == "" {
+				if len(a.paths) > 0 {
+					context = "Enter start reviewing · / filter · Ctrl+R switch"
+				} else {
+					context = "Press a to browse all files, r to refresh, or Ctrl+R to switch"
+				}
+			}
+		}
+	}
 	if context == "" {
-		context = "Select code to leave feedback"
+		context = "j/k hunks · Enter lines · select, then c to comment"
 	}
 	hints := []struct{ key, label string }{{"c", "comment"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
 	if a.standby() {
@@ -109,6 +126,15 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 				lbl = "hide old"
 			}
 			hints = append(hints[:len(hints)-1], struct{ key, label string }{"O", lbl}, hints[len(hints)-1])
+		}
+	}
+	if !a.standby() && !reviewing && a.showingOverview() {
+		if a.activeDir != "" {
+			hints = []struct{ key, label string }{{"Enter", "open"}, {"m", "seen"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
+		} else if len(a.paths) > 0 {
+			hints = []struct{ key, label string }{{"Enter", "review"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
+		} else {
+			hints = []struct{ key, label string }{{"a", "all files"}, {"r", "refresh"}, {"Ctrl+P", "commands"}}
 		}
 	}
 	if !reviewing && a.reviewList.ItemCount() > 0 {

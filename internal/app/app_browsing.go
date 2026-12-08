@@ -125,10 +125,22 @@ func (a *Aside) escape() {
 	a.clearSelection()
 }
 func (a *Aside) copySelectionOrPath() {
-	text := a.view.SelectedText()
+	text := ""
 	label := "Selected code"
+	if !a.showingOverview() && a.view != nil {
+		text = a.view.SelectedText()
+	}
 	if text == "" {
-		text, label = a.active, "File path"
+		switch {
+		case a.active != "":
+			text, label = a.active, "File path"
+		case a.activeDir != "":
+			text, label = a.activeDir+"/", "Directory path"
+		case a.review != nil && a.review.IsPR() && a.review.PR != nil && a.review.PR.URL != "":
+			text, label = a.review.PR.URL, "PR URL"
+		case a.review != nil && a.review.Repo != "":
+			text, label = a.review.Repo, "Repository path"
+		}
 	}
 	if text == "" {
 		return
@@ -185,6 +197,10 @@ func (a *Aside) shiftSplit(delta float64) {
 	a.diffRatio.Set(clampSideBySideSplitRatio(a.diffRatio.Peek() + delta))
 }
 func (a *Aside) markSeen() {
+	if a.active == "" && a.activeDir != "" {
+		a.toggleDirSeen(a.activeDir)
+		return
+	}
 	if file := a.files[a.active]; file != nil {
 		if a.isSeen(a.active) {
 			delete(a.seen, a.active)
@@ -223,6 +239,17 @@ func (a *Aside) clearSeen() {
 func (a *Aside) nextUnseenFile() {
 	if len(a.paths) == 0 {
 		return
+	}
+	if a.active == "" && a.activeDir != "" {
+		for _, p := range a.dirFilePaths(a.activeDir) {
+			if !a.isSeen(p) {
+				a.selectFile(p)
+				idx := a.fileRank(p)
+				seen, total := a.seenProgress()
+				a.status.Set(fmt.Sprintf("Unseen file %d/%d (%d/%d seen)", idx+1, len(a.paths), seen, total))
+				return
+			}
+		}
 	}
 	start := 0
 	for i, p := range a.paths {

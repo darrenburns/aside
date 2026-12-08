@@ -7,6 +7,7 @@ import t "github.com/darrenburns/terma"
 type viewerEmptySpaceHatch struct {
 	Style      t.Style
 	Foreground t.ColorProvider
+	FullFill   bool
 }
 
 func (v viewerEmptySpaceHatch) Build(t.BuildContext) t.Widget { return v }
@@ -24,7 +25,7 @@ func (v viewerEmptySpaceHatch) Render(ctx *t.RenderContext) {
 		return
 	}
 	for y := startY; y < endY; y++ {
-		if y >= 1 && ctx.Width >= 3 {
+		if !v.FullFill && y >= 1 && ctx.Width >= 3 {
 			// Rows below the top connector margin are covered by the opaque card
 			// body except for the 1-cell side margins.
 			if startX == 0 {
@@ -49,9 +50,12 @@ func (v viewerEmptySpaceHatch) Render(ctx *t.RenderContext) {
 		}
 	}
 }
+func hatchGradient(theme t.ThemeData) t.ColorProvider {
+	return t.NewGradient(theme.Background.Blend(theme.TextDisabled, .14), theme.Background.Blend(theme.Primary, .09)).WithAngle(45)
+}
 func hatchedFrame(theme t.ThemeData, card t.Widget, lead t.Widget) t.Widget {
 	return t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{
-		t.PositionedFill(viewerEmptySpaceHatch{Style: t.Style{BackgroundColor: theme.Background}, Foreground: t.NewGradient(theme.Background.Blend(theme.TextDisabled, .28), theme.Background.Blend(theme.Primary, .18)).WithAngle(45)}),
+		t.PositionedFill(viewerEmptySpaceHatch{Style: t.Style{BackgroundColor: theme.Background}, Foreground: hatchGradient(theme)}),
 		t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{lead, t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{card}}}},
 	}}
 }

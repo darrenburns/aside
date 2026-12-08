@@ -47,8 +47,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	if a.standby() {
 		body = a.buildStandbyBody(theme)
 	} else {
-		content := a.buildReviewContent()
-		// The scrollbar keeps its focused colour while the diff content has focus.
+		// The scrollbar keeps its focused colour while the viewer content has focus.
 		var thumb t.Color
 		if id, ok := ctx.Focused().(t.Identifiable); ok && id.WidgetID() == viewerScrollID {
 			thumb = theme.Primary
@@ -60,10 +59,17 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		if bar := a.buildViewerPromptBar(theme); bar != nil {
 			viewerTop = append(viewerTop, bar)
 		}
-		right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
-			t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
-			t.Spacer{},
-		}}, app: a}}
+		var viewportChildren []t.Widget
+		if a.showingOverview() {
+			viewportChildren = []t.Widget{a.buildOverviewPane(theme, thumb)}
+		} else {
+			content := a.buildReviewContent()
+			viewportChildren = []t.Widget{
+				t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
+				t.Spacer{},
+			}
+		}
+		right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: viewportChildren}, app: a}}
 		body = right
 		if a.sidebarVisible.Get() {
 			divider := theme.TextDisabled
@@ -268,18 +274,27 @@ func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {
 	return spans
 }
 
-// openTreeFile handles Enter in the file tree: a collapsed large diff is shown
-// without moving focus to it.
+// openTreeFile handles Enter in the file tree: a collapsed directory expands,
+// an expanded directory opens its first file, and a collapsed large diff is
+// shown without moving focus to it.
 func (a *Aside) openTreeFile(n DiffTreeNodeData) {
-	if !n.IsDir {
-		a.selectFile(n.Path)
-		a.revealLargeDiff()
+	if n.IsDir {
+		if tp, ok := a.dirTreePaths[n.Path]; ok && a.tree.IsCollapsed(tp) {
+			a.tree.Expand(tp)
+			return
+		}
+		a.openDirFirstFile(n.Path)
+		return
 	}
+	a.selectFile(n.Path)
+	a.revealLargeDiff()
 }
 func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	fileTree := t.Tree[DiffTreeNodeData]{ID: filesTreeID, State: a.tree, ScrollState: a.treeScroll, NodeID: func(n DiffTreeNodeData) string { return n.NodeKey }, HasChildren: func(n DiffTreeNodeData) bool { return n.IsDir },
 		OnCursorChange: func(n DiffTreeNodeData) {
-			if !n.IsDir {
+			if n.IsDir {
+				a.selectDir(n.Path)
+			} else {
 				a.selectFile(n.Path)
 			}
 		},
@@ -292,7 +307,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		if n.IsDir {
 			fg = theme.TextMuted
 		}
-		if c.Active {
+		if c.Active && (focused || a.active != "" || a.activeDir != "") {
 			rowStyle.BackgroundColor = theme.ActiveCursor.WithAlpha(.25)
 			if focused {
 				rowStyle.BackgroundColor = theme.ActiveCursor
@@ -418,23 +433,65 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 }
 func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 	bg := t.ColorProvider(theme.Surface)
-	if a.isSeen(a.active) {
-		bg = t.NewGradient(theme.SuccessBg, theme.Background).WithAngle(90)
-	}
 	meta := []t.Span{}
-	if file := a.files[a.active]; file != nil {
+	title := singleLine(a.active)
+	switch {
+	case a.active != "" && a.files[a.active] != nil:
+		if a.isSeen(a.active) {
+			bg = t.NewGradient(theme.SuccessBg, theme.Background).WithAngle(90)
+		}
+		file := a.files[a.active]
 		meta = changeStatSpans(file.Additions, file.Deletions, theme)
-	}
-	for i, p := range a.paths {
-		if p == a.active {
-			meta = append(meta, t.ColorSpan(fmt.Sprintf("  %d/%d", i+1, len(a.paths)), theme.TextMuted))
-			break
+		for i, p := range a.paths {
+			if p == a.active {
+				meta = append(meta, t.ColorSpan(fmt.Sprintf("  %d/%d", i+1, len(a.paths)), theme.TextMuted))
+				break
+			}
+		}
+	case a.activeDir != "":
+		title = singleLine(a.activeDir) + "/"
+		seen, total := a.dirSeenProgress(a.activeDir)
+		if seen > 0 && seen == total {
+			bg = t.NewGradient(theme.SuccessBg, theme.Background).WithAngle(90)
+		}
+		add, del := 0, 0
+		for _, p := range a.dirFilePaths(a.activeDir) {
+			if f := a.files[p]; f != nil {
+				add += f.Additions
+				del += f.Deletions
+			}
+		}
+		meta = changeStatSpans(add, del, theme)
+		if total > 0 {
+			if len(meta) > 0 {
+				meta = append(meta, t.PlainSpan("  "))
+			}
+			meta = append(meta, t.ColorSpan(fmt.Sprintf("%d %s", total, pluralize(total, "file", "files")), theme.TextMuted))
+		}
+	default:
+		title = "Review overview"
+		if len(a.paths) == 0 {
+			title = a.emptyStateTag()
+		}
+		add, del := 0, 0
+		for _, p := range a.paths {
+			if f := a.files[p]; f != nil {
+				add += f.Additions
+				del += f.Deletions
+			}
+		}
+		meta = changeStatSpans(add, del, theme)
+		if len(a.paths) > 0 {
+			if len(meta) > 0 {
+				meta = append(meta, t.PlainSpan("  "))
+			}
+			meta = append(meta, t.ColorSpan(fmt.Sprintf("%d %s", len(a.paths), pluralize(len(a.paths), "file", "files")), theme.TextMuted))
 		}
 	}
 	children := []t.Widget{
-		viewerPathText{Text: t.Text{Content: singleLine(a.active), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: singleLine(a.active), EllipsisColor: theme.TextMuted},
+		viewerPathText{Text: t.Text{Content: title, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: title, EllipsisColor: theme.TextMuted},
 	}
-	if a.mouseSelected && !a.editing.Get() && a.view != nil && a.view.selectionAnchor.Get() != nil {
+	if !a.showingOverview() && a.mouseSelected && !a.editing.Get() && a.view != nil && a.view.selectionAnchor.Get() != nil {
 		children = append(children,
 			t.Spacer{Width: t.Cells(1)},
 			t.Text{ID: "aside-click-comment", Content: " + Comment (c) ", Click: func(t.MouseEvent) { a.beginComment() }, Style: t.Style{Bold: true, ForegroundColor: theme.Primary, BackgroundColor: theme.Background}},
