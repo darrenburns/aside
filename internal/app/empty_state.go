@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -20,9 +19,9 @@ const (
 )
 
 // overviewContent hosts the Review Overview / Empty View and Directory Overview
-// widgets in the viewer pane. It takes the viewerScrollID focus target so
-// startup, worktree switches, and keyboard scrolling work seamlessly without
-// putting non-code UI inside DiffView.
+// widgets in the viewer pane, keeping non-code UI out of DiffView. Focus lives
+// on the card's buttons and lists (see overviewNav); the first button takes
+// viewerScrollID, so startup and worktree switches land on the primary action.
 type overviewContent struct {
 	t.Column
 	app *Aside
@@ -30,21 +29,12 @@ type overviewContent struct {
 
 func (o overviewContent) Build(t.BuildContext) t.Widget { return o }
 func (o overviewContent) ChildWidgets() []t.Widget      { return o.Children }
-func (o overviewContent) WidgetID() string              { return viewerScrollID }
-func (o overviewContent) IsFocusable() bool             { return true }
-func (o overviewContent) OnKey(t.KeyEvent) bool         { return false }
+func (o overviewContent) WidgetID() string              { return overviewFocusPrefix + "content" }
 func (o overviewContent) Keybinds() []t.Keybind {
 	if o.app.editing.Get() {
 		return nil
 	}
-	return []t.Keybind{
-		{Key: "down", Name: "Scroll down", Hidden: true, Action: func() { o.app.scroll.ScrollDown(1) }},
-		{Key: "j", Name: "Scroll down", Hidden: true, Action: func() { o.app.scroll.ScrollDown(1) }},
-		{Key: "up", Name: "Scroll up", Hidden: true, Action: func() { o.app.scroll.ScrollUp(1) }},
-		{Key: "k", Name: "Scroll up", Hidden: true, Action: func() { o.app.scroll.ScrollUp(1) }},
-		{Key: "enter", Name: "Open", Hidden: true, Action: o.app.overviewPrimaryAction},
-		{Key: "escape", Name: "Back", Hidden: true, Action: o.app.escape},
-	}
+	return []t.Keybind{{Key: "escape", Name: "Back", Hidden: true, Action: o.app.escape}}
 }
 
 func (a *Aside) showingOverview() bool {
@@ -70,14 +60,18 @@ func (a *Aside) overviewCardInnerWidth() int {
 	return max(16, cardW-2-2*padX)
 }
 
-func (a *Aside) buildOverviewPane(theme t.ThemeData, thumb t.Color) t.Widget {
+func (a *Aside) buildOverviewPane(ctx t.BuildContext, theme t.ThemeData, thumb t.Color) t.Widget {
 	wide := a.wideViewer.Get()
+	b := &overviewBuild{ctx: ctx, theme: theme, wide: wide, nav: &overviewNav{app: a, lists: map[string]*t.ListState[overviewRow]{}}}
+	if id, ok := ctx.Focused().(t.Identifiable); ok {
+		b.focusedID = id.WidgetID()
+	}
 	vpW := a.viewerWidth.Get()
 	var card t.Widget
 	if a.activeDir != "" {
-		card = a.buildDirectoryCard(theme, wide)
+		card = a.buildDirectoryCard(b)
 	} else {
-		card = a.buildReviewOverviewCard(theme, wide)
+		card = a.buildReviewOverviewCard(b)
 	}
 	padX := 2
 	if !wide || (vpW > 0 && vpW < 68) {
@@ -129,7 +123,7 @@ func (a *Aside) overviewCardFrame(theme t.ThemeData, leftTitle, rightTitle strin
 	if !a.wideViewer.Get() || (a.viewerWidth.Get() > 0 && a.viewerWidth.Get() < 68) {
 		padX = 1
 	}
-	return t.Column{
+	return overviewCard{app: a, Column: t.Column{
 		ID: "aside-overview-card",
 		Style: t.Style{
 			Width:           t.Flex(1),
@@ -140,14 +134,15 @@ func (a *Aside) overviewCardFrame(theme t.ThemeData, leftTitle, rightTitle strin
 			BackgroundColor: theme.Surface,
 		},
 		Children: children,
-	}
+	}}
 }
 
 // buildReviewOverviewCard renders the first-open / no-file-open card, covering
 // both active reviews (with summary, needs-attention, notable files, active
 // elsewhere, and key hints) and context-aware empty states (clean tree, empty
 // filter, empty round compare, or whitespace-only hidden).
-func (a *Aside) buildReviewOverviewCard(theme t.ThemeData, wide bool) t.Widget {
+func (a *Aside) buildReviewOverviewCard(b *overviewBuild) t.Widget {
+	theme, wide := b.theme, b.wide
 	hasFiles := len(a.paths) > 0
 	leftTitle := "[b $Text]Review overview[/]"
 	if !hasFiles {
@@ -163,27 +158,25 @@ func (a *Aside) buildReviewOverviewCard(theme t.ThemeData, wide bool) t.Widget {
 
 	if hasFiles {
 		children = append(children, t.Spacer{Height: t.Cells(1)})
-		children = append(children, a.buildReviewStatsSection(theme, wide)...)
+		children = append(children, a.buildReviewStatsSection(b)...)
 	} else {
 		children = append(children, t.Spacer{Height: t.Cells(1)})
-		children = append(children, a.buildEmptyReasonSection(theme, wide)...)
+		children = append(children, a.buildEmptyReasonSection(b)...)
 	}
 
-	if attention := a.buildAttentionSection(theme, wide); len(attention) > 0 {
-		children = append(children, messageDivider{theme: theme})
-		children = append(children, attention...)
+	filesHeading := "Files"
+	if items := a.overview.files.GetItems(); len(items) > 0 && items[len(items)-1].kind == overviewMoreFilesRow {
+		filesHeading = "Notable files"
 	}
-
-	if hasFiles {
-		if notable := a.buildNotableFilesSection(theme, wide); len(notable) > 0 {
+	for _, section := range [][]t.Widget{
+		a.overviewListSection(b, "attention", "Needs attention", a.overview.attention),
+		a.overviewListSection(b, "files", filesHeading, a.overview.files),
+		a.overviewListSection(b, "elsewhere", "Active elsewhere", a.overview.elsewhere),
+	} {
+		if len(section) > 0 {
 			children = append(children, messageDivider{theme: theme})
-			children = append(children, notable...)
+			children = append(children, section...)
 		}
-	}
-
-	if elsewhere := a.buildActiveElsewhereSection(theme, !hasFiles); len(elsewhere) > 0 {
-		children = append(children, messageDivider{theme: theme})
-		children = append(children, elsewhere...)
 	}
 
 	children = append(children, messageDivider{theme: theme})
@@ -366,7 +359,8 @@ func (a *Aside) buildReviewOverviewHeader(theme t.ThemeData) []t.Widget {
 	return rows
 }
 
-func (a *Aside) buildReviewStatsSection(theme t.ThemeData, wide bool) []t.Widget {
+func (a *Aside) buildReviewStatsSection(b *overviewBuild) []t.Widget {
+	theme, wide := b.theme, b.wide
 	visibleFiles := make([]*DiffFile, 0, len(a.paths))
 	add, del := 0, 0
 	for _, p := range a.paths {
@@ -420,8 +414,8 @@ func (a *Aside) buildReviewStatsSection(theme t.ThemeData, wide bool) []t.Widget
 		startLabel = "Open first file"
 	}
 	btnBg := theme.Surface
-	actions := []t.Widget{
-		shortcutButton{
+	actions := []shortcutButton{
+		{
 			Button: t.Button{
 				ID:      "overview-start-review",
 				Label:   startLabel,
@@ -479,14 +473,15 @@ func (a *Aside) buildReviewStatsSection(theme t.ThemeData, wide bool) []t.Widget
 			Key:      "s",
 		})
 	}
-	rows = append(rows, t.Spacer{Height: t.Cells(1)}, overviewButtonBar(actions, a.overviewCardInnerWidth()))
+	rows = append(rows, t.Spacer{Height: t.Cells(1)}, a.overviewButtonBar(b, actions))
 	return rows
 }
 
-func (a *Aside) buildEmptyReasonSection(theme t.ThemeData, wide bool) []t.Widget {
+func (a *Aside) buildEmptyReasonSection(b *overviewBuild) []t.Widget {
+	theme := b.theme
 	var heading, detail string
 	btnBg := theme.Surface
-	var actions []t.Widget
+	var actions []shortcutButton
 
 	switch {
 	case a.filter.GetText() != "":
@@ -564,320 +559,7 @@ func (a *Aside) buildEmptyReasonSection(theme t.ThemeData, wide bool) []t.Widget
 		t.Text{Content: heading, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}},
 		t.Text{Content: detail, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
 		t.Spacer{Height: t.Cells(1)},
-		overviewButtonBar(actions, a.overviewCardInnerWidth()),
-	}
-	return rows
-}
-
-// buildAttentionSection surfaces unread agent threads, pending drafts, and open
-// conversations that need the reviewer's attention.
-func (a *Aside) buildAttentionSection(theme t.ThemeData, _ bool) []t.Widget {
-	if a.review == nil || len(a.review.Threads) == 0 {
-		return nil
-	}
-	type rankedThread struct {
-		thread ReviewThread
-		rank   int
-	}
-	candidates := make([]rankedThread, 0, len(a.review.Threads))
-	for _, thread := range a.review.Threads {
-		if thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
-			continue
-		}
-		rank := 2
-		switch {
-		case a.isThreadUnread(thread):
-			rank = 0
-		case !thread.Submitted || thread.PendingReopen:
-			rank = 1
-		}
-		candidates = append(candidates, rankedThread{thread: thread, rank: rank})
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].rank != candidates[j].rank {
-			return candidates[i].rank < candidates[j].rank
-		}
-		return a.fileRank(candidates[i].thread.Anchor.Path) < a.fileRank(candidates[j].thread.Anchor.Path)
-	})
-
-	rows := []t.Widget{
-		t.Text{Content: "Needs attention", Style: t.Style{Bold: true, ForegroundColor: theme.TextMuted}},
-	}
-	shown := min(len(candidates), overviewMaxAttentionItems)
-	for i := 0; i < shown; i++ {
-		thread := candidates[i].thread
-		rows = append(rows, a.buildOverviewThreadRow(thread, "", theme))
-	}
-	if remaining := len(candidates) - shown; remaining > 0 {
-		rows = append(rows, t.Text{
-			Content: fmt.Sprintf("  … and %d more (press o for comments)", remaining),
-			Click:   func(t.MouseEvent) { a.focusReviewNavigator() },
-			Style:   t.Style{ForegroundColor: theme.TextMuted},
-		})
-	}
-	return rows
-}
-
-func (a *Aside) buildOverviewThreadRow(thread ReviewThread, stripDir string, theme t.ThemeData) t.Widget {
-	unread := a.isThreadUnread(thread)
-	status, statusColor := reviewEntryStatus(thread, theme)
-	dot, dotColor := "●", statusColor
-	if unread {
-		status, statusColor, dotColor = "new", theme.Accent, theme.Accent
-	} else if thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
-		dot = "○"
-	}
-
-	displayPath := singleLine(thread.Anchor.Path)
-	if stripDir != "" {
-		displayPath = strings.TrimPrefix(displayPath, stripDir+"/")
-	}
-	summary := reviewEntrySummary(thread)
-
-	openThread := func(t.MouseEvent) {
-		a.selectReviewEntry(thread)
-		if !a.editing.Peek() {
-			t.RequestFocus(viewerScrollID)
-		}
-	}
-
-	leftSpans := []t.Span{
-		t.ColorSpan(dot+" ", dotColor),
-		t.StyledSpan(displayPath, t.SpanStyle{Foreground: theme.Text}),
-		t.ColorSpan(" · "+compactAnchorLabel(thread.Anchor), theme.TextMuted),
-		t.ColorSpan("  "+summary, theme.TextMuted),
-	}
-	return t.Row{
-		ID:      "overview-thread-" + thread.ID,
-		Click:   openThread,
-		Spacing: 1,
-		Style:   t.Style{Width: t.Flex(1)},
-		Children: []t.Widget{
-			ellipsisText{Text: t.Text{Spans: leftSpans, Click: openThread, Style: t.Style{Width: t.Flex(1)}}},
-			t.Text{Content: status, Click: openThread, Style: t.Style{ForegroundColor: statusColor}},
-		},
-	}
-}
-
-func (a *Aside) buildNotableFilesSection(theme t.ThemeData, wide bool) []t.Widget {
-	if len(a.paths) == 0 {
-		return nil
-	}
-	commentCounts := a.fileCommentCounts()
-	type fileEntry struct {
-		path     string
-		file     *DiffFile
-		comments int
-		churn    int
-		order    int
-	}
-	entries := make([]fileEntry, 0, len(a.paths))
-	maxChurn := 0
-	for i, p := range a.paths {
-		f := a.files[p]
-		if f == nil {
-			continue
-		}
-		cc := commentCounts[p]
-		churn := f.Additions + f.Deletions
-		if churn > maxChurn {
-			maxChurn = churn
-		}
-		entries = append(entries, fileEntry{
-			path:     p,
-			file:     f,
-			comments: cc[0] + cc[1],
-			churn:    churn,
-			order:    i,
-		})
-	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].comments != entries[j].comments {
-			return entries[i].comments > entries[j].comments
-		}
-		if entries[i].churn != entries[j].churn {
-			return entries[i].churn > entries[j].churn
-		}
-		return entries[i].order < entries[j].order
-	})
-
-	heading := "Notable files"
-	if len(entries) <= overviewMaxNotableFiles {
-		heading = "Files"
-	}
-	rows := []t.Widget{
-		t.Text{Content: heading, Style: t.Style{Bold: true, ForegroundColor: theme.TextMuted}},
-	}
-	shown := min(len(entries), overviewMaxNotableFiles)
-	for i := 0; i < shown; i++ {
-		e := entries[i]
-		rows = append(rows, a.buildOverviewFileRow(e.path, e.path, e.file, commentCounts[e.path], maxChurn, wide, theme))
-	}
-	if remaining := len(entries) - shown; remaining > 0 {
-		rows = append(rows, t.Text{
-			Content: fmt.Sprintf("  … and %d more files in sidebar (n / p or / to filter)", remaining),
-			Click:   func(t.MouseEvent) { a.sidebarVisible.Set(true); t.RequestFocus(filesTreeID) },
-			Style:   t.Style{ForegroundColor: theme.TextMuted},
-		})
-	}
-	return rows
-}
-
-func (a *Aside) buildOverviewFileRow(fullPath, displayName string, file *DiffFile, cc [3]int, maxChurn int, wide bool, theme t.ThemeData) t.Widget {
-	seen := a.isSeen(fullPath)
-	fg := theme.Text
-	if seen {
-		fg = theme.TextMuted
-	}
-	openFile := func(t.MouseEvent) {
-		a.selectFile(fullPath)
-		if !a.editing.Peek() {
-			t.RequestFocus(viewerScrollID)
-		}
-	}
-
-	var leftSpans []t.Span
-	if badge, kind := diffFileStatus(file); badge != "" {
-		leftSpans = append(leftSpans, t.StyledSpan(badge, t.SpanStyle{Foreground: fileStatusColor(kind, theme), Bold: true}), t.PlainSpan(" "))
-	} else {
-		leftSpans = append(leftSpans, t.PlainSpan("  "))
-	}
-	leftSpans = append(leftSpans, t.StyledSpan(singleLine(displayName), t.SpanStyle{Foreground: fg, Strikethrough: seen}))
-
-	var trailing []t.Span
-	activeComments := cc[0] + cc[1]
-	if activeComments > 0 {
-		badgeColor := theme.Info
-		if cc[0] == 0 && cc[1] > 0 {
-			badgeColor = theme.Warning
-		}
-		trailing = append(trailing, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
-	} else if cc[2] > 0 {
-		trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc[2]), theme.TextMuted))
-	}
-	if file != nil && (file.Additions > 0 || file.Deletions > 0) {
-		if len(trailing) > 0 {
-			trailing = append(trailing, t.PlainSpan("  "))
-		}
-		trailing = append(trailing, changeStatSpans(file.Additions, file.Deletions, theme)...)
-		if wide && maxChurn > 0 {
-			barW := scaledBarWidth(file.Additions+file.Deletions, maxChurn, 6)
-			if barW > 0 {
-				trailing = append(trailing, t.PlainSpan(" "))
-				trailing = append(trailing, diffStatBarSpans(file.Additions, file.Deletions, barW, theme)...)
-			}
-		}
-	}
-
-	children := []t.Widget{
-		ellipsisText{Text: t.Text{Spans: leftSpans, Click: openFile, Style: t.Style{Width: t.Flex(1)}}},
-	}
-	if len(trailing) > 0 {
-		children = append(children, t.Text{Spans: trailing, Click: openFile})
-	}
-	return t.Row{
-		ID:       "overview-file-" + fullPath,
-		Click:    openFile,
-		Spacing:  1,
-		Style:    t.Style{Width: t.Flex(1)},
-		Children: children,
-	}
-}
-
-func (a *Aside) buildActiveElsewhereSection(theme t.ThemeData, includeQuiet bool) []t.Widget {
-	if len(a.worktrees) == 0 {
-		return nil
-	}
-	now := time.Now()
-	others := make([]worktreeEntry, 0, overviewMaxActiveElsewhere)
-	for _, e := range a.worktrees {
-		if e.ReviewID == a.review.ID || e.Removed || e.PRClosed() {
-			continue
-		}
-		urgent := e.Unread > 0 || e.Unviewed || a.stale(e)
-		if !includeQuiet && !urgent {
-			continue
-		}
-		others = append(others, e)
-		if len(others) >= overviewMaxActiveElsewhere {
-			break
-		}
-	}
-	if len(others) == 0 {
-		return nil
-	}
-
-	rows := []t.Widget{
-		t.Text{Content: "Active elsewhere", Style: t.Style{Bold: true, ForegroundColor: theme.TextMuted}},
-	}
-	for _, entry := range others {
-		e := entry
-		switchTo := func(t.MouseEvent) { a.switchWorktree(e) }
-		mark, markColor := "·", theme.TextMuted
-		statusText, statusColor := "", theme.TextMuted
-		switch {
-		case e.Unread > 0:
-			mark, markColor = "●", theme.Accent
-			statusText, statusColor = fmt.Sprintf("%d new", e.Unread), theme.Accent
-		case e.Unviewed:
-			mark, markColor = "●", theme.Accent
-			statusText, statusColor = "new", theme.Accent
-		case a.stale(e):
-			mark, markColor = "◌", theme.Warning
-			statusText, statusColor = "changed", theme.Warning
-		case e.IsPR():
-			statusText = "PR"
-			if e.PR != nil && e.PR.Draft {
-				statusText = "draft PR"
-			}
-		case e.BranchOnly():
-			statusText = "branch"
-		}
-
-		label := e.Project
-		if !e.Main {
-			label += " / " + e.Name()
-		}
-		leftSpans := []t.Span{
-			t.ColorSpan(mark+" ", markColor),
-			t.ColorSpan(singleLine(label), theme.Text),
-		}
-		detail := e.Branch
-		if e.IsPR() {
-			detail = e.PRTitle
-		} else if detail == e.Name() {
-			detail = ""
-		}
-		if detail != "" {
-			leftSpans = append(leftSpans, t.ColorSpan("  "+singleLine(detail), theme.TextMuted))
-		}
-
-		age := e.Activity
-		if e.BranchOnly() {
-			age = e.Created
-		}
-		if e.Unread > 0 && !e.Waiting.IsZero() {
-			age = e.Waiting
-		}
-		rowChildren := []t.Widget{
-			ellipsisText{Text: t.Text{Spans: leftSpans, Click: switchTo, Style: t.Style{Width: t.Flex(1)}}},
-		}
-		if statusText != "" {
-			rowChildren = append(rowChildren, t.Text{Content: statusText, Click: switchTo, Style: t.Style{ForegroundColor: statusColor}})
-		}
-		if ageStr := relativeAge(age, now); ageStr != "" {
-			rowChildren = append(rowChildren, t.Text{Content: fmt.Sprintf("%3s", ageStr), Click: switchTo, Style: t.Style{ForegroundColor: theme.TextMuted}})
-		}
-		rows = append(rows, t.Row{
-			ID:       "overview-wt-" + e.ReviewID,
-			Click:    switchTo,
-			Spacing:  1,
-			Style:    t.Style{Width: t.Flex(1)},
-			Children: rowChildren,
-		})
+		a.overviewButtonBar(b, actions),
 	}
 	return rows
 }
@@ -912,7 +594,8 @@ func (a *Aside) buildOverviewKeyHints(theme t.ThemeData, wide bool, hasFiles boo
 
 // buildDirectoryCard renders the live Directory Overview when a directory node
 // is highlighted in the sidebar file tree.
-func (a *Aside) buildDirectoryCard(theme t.ThemeData, wide bool) t.Widget {
+func (a *Aside) buildDirectoryCard(b *overviewBuild) t.Widget {
+	theme, wide := b.theme, b.wide
 	dirPath := a.activeDir
 	node, hasNode := a.dirNode(dirPath)
 
@@ -1009,7 +692,7 @@ func (a *Aside) buildDirectoryCard(theme t.ThemeData, wide bool) t.Widget {
 	if len(descPaths) > 0 && seenCount == len(descPaths) {
 		seenLabel = "Unmark dir seen"
 	}
-	var actions []t.Widget
+	var actions []shortcutButton
 	if len(descPaths) > 0 {
 		actions = append(actions,
 			shortcutButton{
@@ -1029,18 +712,17 @@ func (a *Aside) buildDirectoryCard(theme t.ThemeData, wide bool) t.Widget {
 		Shortcut: "y",
 		Key:      "y",
 	})
-	children = append(children, t.Spacer{Height: t.Cells(1)}, overviewButtonBar(actions, a.overviewCardInnerWidth()))
+	children = append(children, t.Spacer{Height: t.Cells(1)}, a.overviewButtonBar(b, actions))
 
-	// Direct contents breakdown.
-	if hasNode && len(node.Children) > 0 {
-		children = append(children, messageDivider{theme: theme})
-		children = append(children, a.buildDirectoryContentsSection(node.Children, wide, theme)...)
-	}
-
-	// Comments in this directory.
-	if comments := a.buildDirectoryCommentsSection(dirPath, dirThreads, theme); len(comments) > 0 {
-		children = append(children, messageDivider{theme: theme})
-		children = append(children, comments...)
+	// Direct contents, then the comments in this directory.
+	for _, section := range [][]t.Widget{
+		a.overviewListSection(b, "contents", "Contents", a.overview.contents),
+		a.overviewListSection(b, "comments", "Comments in this directory", a.overview.comments),
+	} {
+		if len(section) > 0 {
+			children = append(children, messageDivider{theme: theme})
+			children = append(children, section...)
+		}
 	}
 
 	// Contextual hints.
@@ -1053,164 +735,6 @@ func (a *Aside) buildDirectoryCard(theme t.ThemeData, wide bool) t.Widget {
 	}, wide, theme)...)
 
 	return a.overviewCardFrame(theme, leftTitle, rightTitle, children)
-}
-
-func (a *Aside) buildDirectoryContentsSection(kids []t.TreeNode[DiffTreeNodeData], wide bool, theme t.ThemeData) []t.Widget {
-	commentCounts := a.fileCommentCounts()
-	maxChurn := 0
-	for _, child := range kids {
-		if churn := child.Data.Additions + child.Data.Deletions; churn > maxChurn {
-			maxChurn = churn
-		}
-	}
-	rows := []t.Widget{
-		t.Text{Content: "Contents", Style: t.Style{Bold: true, ForegroundColor: theme.TextMuted}},
-	}
-	shown := min(len(kids), overviewMaxDirChildren)
-	for i := 0; i < shown; i++ {
-		child := kids[i].Data
-		if child.IsDir {
-			rows = append(rows, a.buildOverviewSubdirRow(child, commentCounts, maxChurn, wide, theme))
-		} else {
-			rows = append(rows, a.buildOverviewFileRow(child.Path, child.Name, child.File, commentCounts[child.Path], maxChurn, wide, theme))
-		}
-	}
-	if remaining := len(kids) - shown; remaining > 0 {
-		rows = append(rows, t.Text{
-			Content: fmt.Sprintf("  … and %d more items in tree", remaining),
-			Click:   func(t.MouseEvent) { a.sidebarVisible.Set(true); t.RequestFocus(filesTreeID) },
-			Style:   t.Style{ForegroundColor: theme.TextMuted},
-		})
-	}
-	return rows
-}
-
-func (a *Aside) buildOverviewSubdirRow(dir DiffTreeNodeData, commentCounts map[string][3]int, maxChurn int, wide bool, theme t.ThemeData) t.Widget {
-	prefix := dir.Path + "/"
-	var cc [3]int
-	for path, counts := range commentCounts {
-		if strings.HasPrefix(path, prefix) {
-			cc[0] += counts[0]
-			cc[1] += counts[1]
-			cc[2] += counts[2]
-		}
-	}
-	openSubdir := func(t.MouseEvent) {
-		a.selectDir(dir.Path)
-		if tp, ok := a.dirTreePaths[dir.Path]; ok {
-			// Ensure parent directories are expanded so the cursor row is visible.
-			for depth := 1; depth < len(tp); depth++ {
-				a.tree.Expand(tp[:depth])
-			}
-			a.tree.CursorPath.Set(tp)
-		}
-	}
-
-	leftSpans := []t.Span{
-		t.ColorSpan("▸ ", theme.Primary),
-		t.ColorSpan(singleLine(dir.Name)+"/", theme.Text),
-		t.ColorSpan(fmt.Sprintf("  %d %s", dir.TouchedFiles, pluralize(dir.TouchedFiles, "file", "files")), theme.TextMuted),
-	}
-	var trailing []t.Span
-	activeComments := cc[0] + cc[1]
-	if activeComments > 0 {
-		badgeColor := theme.Info
-		if cc[0] == 0 && cc[1] > 0 {
-			badgeColor = theme.Warning
-		}
-		trailing = append(trailing, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
-	} else if cc[2] > 0 {
-		trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc[2]), theme.TextMuted))
-	}
-	if dir.Additions > 0 || dir.Deletions > 0 {
-		if len(trailing) > 0 {
-			trailing = append(trailing, t.PlainSpan("  "))
-		}
-		trailing = append(trailing, changeStatSpans(dir.Additions, dir.Deletions, theme)...)
-		if wide && maxChurn > 0 {
-			barW := scaledBarWidth(dir.Additions+dir.Deletions, maxChurn, 6)
-			if barW > 0 {
-				trailing = append(trailing, t.PlainSpan(" "))
-				trailing = append(trailing, diffStatBarSpans(dir.Additions, dir.Deletions, barW, theme)...)
-			}
-		}
-	}
-
-	children := []t.Widget{
-		ellipsisText{Text: t.Text{Spans: leftSpans, Click: openSubdir, Style: t.Style{Width: t.Flex(1)}}},
-	}
-	if len(trailing) > 0 {
-		children = append(children, t.Text{Spans: trailing, Click: openSubdir})
-	}
-	return t.Row{
-		ID:       "overview-dir-" + dir.Path,
-		Click:    openSubdir,
-		Spacing:  1,
-		Style:    t.Style{Width: t.Flex(1)},
-		Children: children,
-	}
-}
-
-func (a *Aside) buildDirectoryCommentsSection(dirPath string, threads []ReviewThread, theme t.ThemeData) []t.Widget {
-	if len(threads) == 0 {
-		return nil
-	}
-	hideResolved := a.hideResolved.Get()
-	visible := make([]ReviewThread, 0, len(threads))
-	hiddenResolved := 0
-	for _, thread := range threads {
-		if hideResolved && thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
-			hiddenResolved++
-			continue
-		}
-		visible = append(visible, thread)
-	}
-	if len(visible) == 0 {
-		return []t.Widget{
-			t.Text{Content: "Comments in this directory", Style: t.Style{Bold: true, ForegroundColor: theme.TextMuted}},
-			t.Text{
-				Content: fmt.Sprintf("  %d resolved %s hidden · press H to show", hiddenResolved, pluralize(hiddenResolved, "comment", "comments")),
-				Click:   func(t.MouseEvent) { a.toggleHideResolved() },
-				Style:   t.Style{ForegroundColor: theme.TextMuted},
-			},
-		}
-	}
-
-	// Surface unread and pending threads before open and resolved ones.
-	sort.SliceStable(visible, func(i, j int) bool {
-		rank := func(th ReviewThread) int {
-			switch {
-			case a.isThreadUnread(th):
-				return 0
-			case !th.Submitted || th.PendingReopen:
-				return 1
-			case th.Status != "resolved":
-				return 2
-			default:
-				return 3
-			}
-		}
-		if ri, rj := rank(visible[i]), rank(visible[j]); ri != rj {
-			return ri < rj
-		}
-		return a.fileRank(visible[i].Anchor.Path) < a.fileRank(visible[j].Anchor.Path)
-	})
-
-	rows := []t.Widget{
-		t.Text{Content: "Comments in this directory", Style: t.Style{Bold: true, ForegroundColor: theme.TextMuted}},
-	}
-	shown := min(len(visible), overviewMaxDirComments)
-	for i := 0; i < shown; i++ {
-		rows = append(rows, a.buildOverviewThreadRow(visible[i], dirPath, theme))
-	}
-	if remaining := len(visible) - shown; remaining > 0 {
-		rows = append(rows, t.Text{
-			Content: fmt.Sprintf("  … and %d more (press o for comments)", remaining),
-			Click:   func(t.MouseEvent) { a.focusReviewNavigator() },
-			Style:   t.Style{ForegroundColor: theme.TextMuted},
-		})
-	}
-	return rows
 }
 
 // --- Shared visual helpers ---
@@ -1362,53 +886,6 @@ func (a *Aside) threadSummarySpans(threads []ReviewThread, theme t.ThemeData) []
 	return spans
 }
 
-func overviewButtonWidth(w t.Widget) int {
-	if sb, ok := w.(shortcutButton); ok {
-		// Terma Button wraps "[ " + label + "  " + shortcut + " ]".
-		return len(sb.Label) + len(sb.Shortcut) + 6
-	}
-	return 16
-}
-
-func overviewButtonBar(actions []t.Widget, maxWidth int) t.Widget {
-	if len(actions) == 0 {
-		return t.Spacer{Height: t.Cells(0)}
-	}
-	var rows [][]t.Widget
-	var current []t.Widget
-	used := 0
-	for _, btn := range actions {
-		bw := overviewButtonWidth(btn)
-		needed := bw
-		if len(current) > 0 {
-			needed += 2 // Row spacing.
-		}
-		if len(current) > 0 && maxWidth > 0 && used+needed > maxWidth {
-			rows = append(rows, current)
-			current = []t.Widget{btn}
-			used = bw
-			continue
-		}
-		current = append(current, btn)
-		used += needed
-	}
-	if len(current) > 0 {
-		rows = append(rows, current)
-	}
-	if len(rows) == 1 {
-		return t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: rows[0]}
-	}
-	rowWidgets := make([]t.Widget, len(rows))
-	for i, r := range rows {
-		rowWidgets[i] = t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: r}
-	}
-	return t.Column{
-		Spacing:  1,
-		Style:    t.Style{Width: t.Flex(1)},
-		Children: rowWidgets,
-	}
-}
-
 func keyHintGrid(pairs []overviewHint, wide bool, theme t.ThemeData) []t.Widget {
 	renderCell := func(key, desc string) t.Widget {
 		return ellipsisText{
@@ -1523,7 +1000,7 @@ func (a *Aside) selectDir(dirPath string) {
 		a.tree.CursorPath.Set(tp)
 	}
 	a.scroll.Offset.Set(0)
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 }
 
 func (a *Aside) showOverview() {
@@ -1538,7 +1015,7 @@ func (a *Aside) showOverview() {
 	a.clearSelection()
 	a.tree.CursorPath.Set([]int{})
 	a.scroll.Offset.Set(0)
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 	t.RequestFocus(viewerScrollID)
 }
 

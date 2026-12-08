@@ -212,6 +212,7 @@ func TestSnapshotAsideReviewOverview(tt *testing.T) {
 		{Worktree: Worktree{Path: "/aside", Branch: "main", Main: true}, Project: "aside", Source: "worktree", ReviewID: a.review.ID},
 		{Worktree: Worktree{Path: "/aside-auth", Branch: "fix-auth"}, Project: "aside", Source: "worktree", ReviewID: "wt-auth", Unread: 2, Waiting: time.Now().Add(-(3*time.Minute + 30*time.Second))},
 	}
+	a.bump() // Rows derive from the state set directly above.
 	a.wideViewer.Set(true)
 	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 118, 36, "Review overview card centered over halved hatched backdrop")
@@ -249,4 +250,72 @@ func TestSnapshotAsideEmptyFilter(tt *testing.T) {
 	a.wideViewer.Set(true)
 	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 100, 24, "Empty filter state explains why no files match and offers clear/all actions")
+}
+
+func TestAsideOverviewRowListsFollowState(tt *testing.T) {
+	tt.Cleanup(func() { t.RequestFocus("") }) // Focus requests must not leak into later snapshots.
+	a := multiDirApp(tt)
+	files := a.overview.files.GetItems()
+	require.Len(tt, files, 5, "every file fits, so there is no trailing more row")
+	require.Equal(tt, overviewFileRow, files[len(files)-1].kind)
+	require.Zero(tt, a.overview.elsewhere.ItemCount())
+
+	// Another review needing attention appears once a handler re-renders.
+	other := worktreeEntry{Worktree: Worktree{Path: "/aside-auth", Branch: "fix-auth"}, Project: "aside", Source: "worktree", ReviewID: "wt-auth", Unread: 2}
+	a.worktrees = []worktreeEntry{other}
+	a.bump()
+	elsewhere := a.overview.elsewhere.GetItems()
+	require.Len(tt, elsewhere, 1)
+	require.Equal(tt, "wt-auth", elsewhere[0].worktree.ReviewID)
+
+	// A directory shows its own lists, and the review's are emptied.
+	a.selectDir("internal/app")
+	require.Zero(tt, a.overview.files.ItemCount())
+	require.Zero(tt, a.overview.elsewhere.ItemCount())
+	contents := a.overview.contents.GetItems()
+	require.Len(tt, contents, 3)
+	require.Equal(tt, overviewDirRow, contents[0].kind)
+
+	// Activating rows does what clicking them did: open the subdirectory, then a file.
+	a.activateOverviewRow(contents[0])
+	require.Equal(tt, "internal/app/sub", a.activeDir)
+	a.activateOverviewRow(a.overview.contents.GetItems()[0])
+	require.Equal(tt, "internal/app/sub/helper.go", a.active)
+	require.False(tt, a.showingOverview())
+	require.Zero(tt, a.overview.contents.ItemCount(), "lists are emptied once a file is open")
+}
+
+func TestAsideOverviewArrowKeysCrossListEnds(tt *testing.T) {
+	tt.Cleanup(func() { t.RequestFocus("") }) // Focus requests must not leak into later snapshots.
+	a := multiDirApp(tt)
+	state := a.overview.files
+	nav := &overviewNav{app: a, rows: [][]string{{viewerScrollID, "second"}, {"files"}}, lists: map[string]*t.ListState[overviewRow]{"files": state}}
+	list := overviewList{List: t.List[overviewRow]{ID: "files", State: state}, nav: nav, row: 1}
+	press := func(key string) {
+		tt.Helper()
+		for _, bind := range list.Keybinds() {
+			if bind.Key == key {
+				bind.Action()
+				return
+			}
+		}
+		tt.Fatalf("no binding for %q", key)
+	}
+
+	// Entering from above lands on the first row; from below, on the last.
+	state.SelectIndex(3)
+	nav.vertical(0, 1, 1)
+	require.Equal(tt, 0, state.CursorIndex.Peek())
+	nav.vertical(2, 0, -1)
+	require.Equal(tt, 4, state.CursorIndex.Peek())
+
+	// Inside the list the cursor moves; at either end it stays put while focus leaves.
+	press("up")
+	require.Equal(tt, 3, state.CursorIndex.Peek())
+	press("down")
+	press("down")
+	require.Equal(tt, 4, state.CursorIndex.Peek())
+	state.SelectFirst()
+	press("up")
+	require.Equal(tt, 0, state.CursorIndex.Peek())
 }

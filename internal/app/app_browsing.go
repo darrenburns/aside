@@ -94,7 +94,12 @@ func (a *Aside) toggleWrap() {
 	}
 	a.bump()
 }
-func (a *Aside) bump() { a.version.Update(func(v int) int { return v + 1 }) }
+// bump re-renders after a handler changed state. The overview card's row lists
+// derive from that state, so they are refreshed here rather than in Build.
+func (a *Aside) bump() {
+	a.syncOverviewLists()
+	a.version.Update(func(v int) int { return v + 1 })
+}
 func (a *Aside) toggleSidebar() {
 	a.sidebarAutoHidden = false
 	a.sidebarVisible.Update(func(v bool) bool { return !v })

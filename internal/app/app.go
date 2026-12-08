@@ -80,6 +80,8 @@ type Aside struct {
 
 	palette            *t.CommandPaletteState
 	switcher           *t.CommandPaletteState
+	overview           overviewLists
+	overviewStopY      map[string]int // Scroll-content row of each overview focus stop, from the last layout.
 	themeBeforePreview string
 	hardWrap            t.Signal[bool]
 	hideSigns           t.Signal[bool]
@@ -241,6 +243,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 		reviewRatio = prefs.ReviewSplitRatio
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
+	a.overview = newOverviewLists()
 	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
@@ -256,6 +259,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.switcher = t.NewCommandPaletteState("Reviews", nil)
 	a.activate(a.newWorkspace(r))
 	a.rebuildFiles()
+	a.syncOverviewLists()
 	return a
 }
 func (a *Aside) newWorkspace(r *Review) *workspace {
@@ -556,12 +560,12 @@ func (a *Aside) apply(r *Review) {
 			} else {
 				a.renderActive(true)
 			}
-			a.version.Update(func(v int) int { return v + 1 })
+			a.bump()
 			return
 		}
 	}
 	a.rebuildFiles()
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 }
 
 func (a *Aside) keptLinesSignature(path string) string {
@@ -757,7 +761,7 @@ func (a *Aside) selectFile(path string) {
 	}
 	a.renderActive(false)
 	a.restorePosition(0)
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 }
 func (a *Aside) nextFile(delta int) {
 	if len(a.paths) == 0 {
@@ -976,7 +980,7 @@ func (a *Aside) beginComment() {
 	a.editing.Set(true)
 	a.resectionActive(true)
 	a.pendingScroll = editorID
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 	t.RequestFocus(editorID)
 }
 func (a *Aside) cancelComment() {
@@ -987,7 +991,7 @@ func (a *Aside) cancelComment() {
 	a.editing.Set(false)
 	a.pendingScroll = ""
 	a.resectionActive(true)
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 	t.RequestFocus(viewerScrollID)
 }
 func (a *Aside) saveComment() {
@@ -1290,7 +1294,7 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 	a.editing.Set(true)
 	a.resectionActive(true)
 	a.pendingScroll = thread.ID
-	a.version.Update(func(v int) int { return v + 1 })
+	a.bump()
 	t.RequestFocus(editorID)
 }
 

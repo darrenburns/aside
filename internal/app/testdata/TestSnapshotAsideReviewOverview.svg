@@ -1903,11 +1903,11 @@
   <text x="268.4" y="272.6" fill="#161F2B">╱</text>
   <rect x="276.80" y="262.80" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="262.80" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="272.6" fill="#50ADDD">[</text>
+  <text x="302.0" y="272.6" fill="#387698">[</text>
   <text x="310.4" y="272.6" fill="#0B111A">Next</text>
   <text x="352.4" y="272.6" fill="#0B111A">unseen</text>
   <text x="419.6" y="272.6" fill="#0B111A">Enter</text>
-  <text x="461.6" y="272.6" fill="#50ADDD">]</text>
+  <text x="461.6" y="272.6" fill="#387698">]</text>
   <rect x="974.00" y="262.80" width="2.10" height="19.60" fill="#3E7295"/>
   <text x="982.4" y="272.6" fill="#13212E">╱╱</text>
   <rect x="8.0" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>

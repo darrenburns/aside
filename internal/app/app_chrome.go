@@ -49,7 +49,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	} else {
 		// The scrollbar keeps its focused colour while the viewer content has focus.
 		var thumb t.Color
-		if id, ok := ctx.Focused().(t.Identifiable); ok && id.WidgetID() == viewerScrollID {
+		if id, ok := ctx.Focused().(t.Identifiable); ok && (id.WidgetID() == viewerScrollID || strings.HasPrefix(id.WidgetID(), overviewFocusPrefix)) {
 			thumb = theme.Primary
 		}
 		viewerTop := []t.Widget{a.viewerTitle(theme)}
@@ -61,7 +61,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		}
 		var viewportChildren []t.Widget
 		if a.showingOverview() {
-			viewportChildren = []t.Widget{a.buildOverviewPane(theme, thumb)}
+			viewportChildren = []t.Widget{a.buildOverviewPane(ctx, theme, thumb)}
 		} else {
 			content := a.buildReviewContent()
 			viewportChildren = []t.Widget{

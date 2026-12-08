@@ -671,6 +671,7 @@ func (a *Aside) setWorktrees(entries []worktreeEntry) {
 	changed := !reflect.DeepEqual(entries, a.worktrees)
 	if changed {
 		a.worktrees = entries
+		a.syncOverviewLists()
 		if a.switcher.Visible.Peek() {
 			a.switcher.SetItems(a.switcherItems())
 		}

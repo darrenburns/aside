@@ -1573,11 +1573,11 @@
   <text x="226.4" y="272.6" fill="#151F2B">╱</text>
   <rect x="234.80" y="262.80" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="234.80" y="262.80" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="260.0" y="272.6" fill="#50ADDD">[</text>
+  <text x="260.0" y="272.6" fill="#387698">[</text>
   <text x="268.4" y="272.6" fill="#0B111A">Clear</text>
   <text x="318.8" y="272.6" fill="#0B111A">filter</text>
   <text x="386.0" y="272.6" fill="#0B111A">Esc</text>
-  <text x="411.2" y="272.6" fill="#50ADDD">]</text>
+  <text x="411.2" y="272.6" fill="#387698">]</text>
   <text x="436.4" y="272.6" fill="#353D49">[</text>
   <text x="444.8" y="272.6" fill="#F5F5F6">Search</text>
   <text x="503.6" y="272.6" fill="#F5F5F6">all</text>
