@@ -20,12 +20,13 @@ const (
 )
 
 type AsideInitialState struct {
-	LayoutMode      DiffLayoutMode
-	ThemeName       string
-	IntralineStyle  IntralineStyleMode
-	HideSidebar     bool
-	NoWrap          bool
-	HideChangeSigns bool
+	LayoutMode       DiffLayoutMode
+	ThemeName        string
+	IntralineStyle   IntralineStyleMode
+	HideSidebar      bool
+	NoWrap           bool
+	HideChangeSigns  bool
+	IgnoreWhitespace bool
 }
 
 func DefaultAsideInitialState() AsideInitialState {
@@ -73,27 +74,39 @@ type Aside struct {
 	palette            *t.CommandPaletteState
 	switcher           *t.CommandPaletteState
 	themeBeforePreview string
-	hardWrap           t.Signal[bool]
-	hideSigns          t.Signal[bool]
-	sidebarVisible     t.Signal[bool]
-	dividerActive      t.Signal[bool]
-	dividerHovered     t.Signal[bool]
-	diffRatio          t.Signal[float64]
-	store              ReviewStore
-	split              *t.SplitPaneState
-	version            t.Signal[int]
-	mode               t.Signal[DiffLayoutMode]
-	status             t.Signal[string]
-	intra              IntralineStyleMode
-	copyFeedback       func(string) error
+	hardWrap            t.Signal[bool]
+	hideSigns           t.Signal[bool]
+	hideResolved        t.Signal[bool]
+	ignoreWhitespace    t.Signal[bool]
+	sidebarVisible      t.Signal[bool]
+	dividerActive       t.Signal[bool]
+	dividerHovered      t.Signal[bool]
+	diffRatio           t.Signal[float64]
+	store               ReviewStore
+	configPath          string
+	split               *t.SplitPaneState
+	version             t.Signal[int]
+	mode                t.Signal[DiffLayoutMode]
+	status              t.Signal[string]
+	intra               IntralineStyleMode
+	copyFeedback        func(string) error
 
-	worktrees []worktreeEntry // Latest discovery results, most urgent first.
-	loading   string          // Review ID being captured for a switch.
-	watchedID atomic.Pointer[string]
+	worktrees  []worktreeEntry // Latest discovery results, most urgent first.
+	loading    string          // Review ID being captured for a switch.
+	watchedID  atomic.Pointer[string]
+	watchedRev atomic.Int64
+	async      bool // Run Git refresh/comparison off the UI loop when t.Run is active.
+	refreshID  uint64
+	compareID  uint64
 
 	reviewSplit         *t.SplitPaneState
 	reviewDividerActive t.Signal[bool]
 
+	termWidth            t.Signal[int]
+	wideViewer           t.Signal[bool]
+	sidebarAutoHidden    bool
+	narrowSplitFallback  bool
+	lastSavedPrefs       uiPrefs
 	reviewViewportWidth  int
 	reviewViewportHeight int
 }
@@ -143,21 +156,48 @@ type workspace struct {
 	pendingCursorReveal bool
 	fileUnified         *RenderedFile
 	fileSplit           *SideBySideRenderedFile
+	renderedKeepSig     string // Signature of keptLines for the currently rendered active file.
+	parsedSnapshotID    string
+	parsedDiffLen       int
+	parsedDoc           *DiffDocument
 
 	reviewList          *t.ListState[ReviewThread]
 	reviewListScroll    *t.ScrollState
 	reviewContentHeight int
 	captured            string // Worktree fingerprint when the snapshot was captured.
+
+	// Resolved thread expansion, in-diff search, jump-to-line, and scroll anchoring.
+	expandedResolved    map[string]bool
+	diffSearch          *t.TextInputState
+	searching           t.Signal[bool]
+	searchMatches       []diffSearchMatch
+	searchIndex         int
+	jumpInput           *t.TextInputState
+	jumping             t.Signal[bool]
+	pendingAnchorScroll *sourceScrollTarget
 }
 
 func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
-	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(.25), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("j/k hunks · Enter lines · select, then c to comment"), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5)}
-	a.reviewSplit = t.NewSplitPaneState(.55)
+	prefs := store.LoadUIPrefs()
+	sidebarRatio := .25
+	if prefs.SidebarRatio > .05 && prefs.SidebarRatio < .95 {
+		sidebarRatio = prefs.SidebarRatio
+	}
+	reviewRatio := .55
+	if prefs.ReviewSplitRatio > .05 && prefs.ReviewSplitRatio < .95 {
+		reviewRatio = prefs.ReviewSplitRatio
+	}
+	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("j/k hunks · Enter lines · select, then c to comment"), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
+	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
 	a.hideSigns = t.NewSignal(initial.HideChangeSigns)
+	a.hideResolved = t.NewSignal(prefs.HideResolved)
+	a.ignoreWhitespace = t.NewSignal(initial.IgnoreWhitespace)
 	a.sidebarVisible = t.NewSignal(!initial.HideSidebar)
 	a.dividerActive, a.dividerHovered = t.NewSignal(false), t.NewSignal(false)
+	a.termWidth = t.NewSignal(0)
+	a.wideViewer = t.NewSignal(false)
 	a.palette = t.NewCommandPaletteState("Commands", nil)
 	a.switcher = t.NewCommandPaletteState("Worktrees", nil)
 	a.activate(a.newWorkspace(r))
@@ -165,10 +205,11 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	return a
 }
 func (a *Aside) newWorkspace(r *Review) *workspace {
-	w := &workspace{review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), editing: t.NewSignal(false), filtering: t.NewSignal(false), allFiles: t.NewSignal(false)}
+	w := &workspace{review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), diffSearch: t.NewTextInputState(""), jumpInput: t.NewTextInputState(""), editing: t.NewSignal(false), filtering: t.NewSignal(false), searching: t.NewSignal(false), jumping: t.NewSignal(false), allFiles: t.NewSignal(false)}
 	w.reviewList = t.NewListState[ReviewThread](nil)
 	w.reviewListScroll = t.NewScrollState()
-	w.positions, w.seen = map[browsePositionKey]browsePosition{}, map[string]string{}
+	w.positions, w.seen = map[browsePositionKey]browsePosition{}, a.store.SeenFiles(r.ID)
+	w.expandedResolved = map[string]bool{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	w.lineMaps, w.shownLarge = map[string]lineMap{}, map[string]bool{}
 	w.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
@@ -177,14 +218,26 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	return w
 }
 
+// displayMode is the layout actually rendered: split falls back to unified
+// when the viewer pane is too narrow to show two readable columns.
+func (a *Aside) displayMode() DiffLayoutMode {
+	if a.mode.Peek() == DiffLayoutSideBySide && a.narrowSplitFallback {
+		return DiffLayoutUnified
+	}
+	return a.mode.Peek()
+}
+
 // activate makes w the embedded workspace and points store polling at it.
 func (a *Aside) activate(w *workspace) {
 	a.workspace = w
 	id := w.review.ID
+	a.watchedRev.Store(int64(w.review.Revision))
 	a.watchedID.Store(&id)
 }
+var singleLineReplacer = strings.NewReplacer("\n", "↵", "\r", "", "\t", "⇥")
+
 func singleLine(s string) string {
-	return strings.NewReplacer("\n", "↵", "\r", "", "\t", "⇥").Replace(safeText(s))
+	return singleLineReplacer.Replace(safeText(s))
 }
 func safeText(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -195,17 +248,75 @@ func safeText(s string) string {
 	}, s)
 }
 func (a *Aside) apply(r *Review) {
+	prevSnapshot := ""
+	if a.review != nil {
+		prevSnapshot = a.review.Current
+	}
 	a.review = r
+	a.watchedRev.Store(int64(r.Revision))
 	a.markRead()
 	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
 		a.discarding = ""
 	}
+	if prevSnapshot == r.Current && a.files != nil && a.fileUnified != nil {
+		// Snapshot did not change: avoid re-parsing the diff and re-lexing unless
+		// a thread added a missing file path or changed which hidden lines stay visible.
+		missingPath := false
+		for _, thread := range r.Threads {
+			if a.files[thread.Anchor.Path] == nil {
+				missingPath = true
+				break
+			}
+		}
+		if !missingPath {
+			if a.keptLinesSignature(a.active) == a.renderedKeepSig {
+				a.resectionActive(true)
+			} else {
+				a.renderActive(true)
+			}
+			a.version.Update(func(v int) int { return v + 1 })
+			return
+		}
+	}
 	a.rebuildFiles()
 	a.version.Update(func(v int) int { return v + 1 })
 }
+
+func (a *Aside) keptLinesSignature(path string) string {
+	if path == "" || a.review == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, thread := range a.review.Threads {
+		if thread.Anchor.Path != path {
+			continue
+		}
+		if anchor, ok := a.cardAnchor(thread.Anchor); ok {
+			old, new := anchor.Ranges()
+			fmt.Fprintf(&b, "%d:%d-%d:%d;", old.Start, old.End, new.Start, new.End)
+		}
+	}
+	return b.String()
+}
+
+func (a *Aside) snapshotDoc(snapshot ReviewSnapshot) (*DiffDocument, error) {
+	key := snapshot.ID + "\x00" + snapshot.DiffBlob
+	if a.parsedDoc != nil && a.parsedSnapshotID == key && a.parsedDiffLen == len(snapshot.Diff) {
+		return a.parsedDoc, nil
+	}
+	doc, err := a.store.snapshotDocument(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	a.parsedSnapshotID = key
+	a.parsedDiffLen = len(snapshot.Diff)
+	a.parsedDoc = doc
+	return doc, nil
+}
+
 func (a *Aside) rebuildFiles() {
 	snapshot := a.review.Snapshots[a.review.Current]
-	doc, err := snapshotDocument(snapshot)
+	doc, err := a.snapshotDoc(snapshot)
 	if err != nil {
 		a.status.Set(err.Error())
 		return
@@ -219,15 +330,21 @@ func (a *Aside) rebuildFiles() {
 			doc = compared
 		}
 	}
+	if a.ignoreWhitespace.Peek() {
+		doc = filterWhitespaceDocument(doc)
+	}
 	a.forgetFailedMappings()
 	a.files, a.fingerprints = map[string]*DiffFile{}, nil
 	for _, file := range doc.Files {
 		a.files[file.DisplayPath] = file
 	}
 	if a.allFiles.Peek() {
-		for _, path := range snapshot.Files {
-			if a.files[path] == nil {
-				a.files[path] = &DiffFile{DisplayPath: path}
+		files, err := a.store.snapshotFiles(snapshot)
+		if err == nil {
+			for _, path := range files {
+				if a.files[path] == nil {
+					a.files[path] = &DiffFile{DisplayPath: path}
+				}
 			}
 		}
 	}
@@ -238,6 +355,20 @@ func (a *Aside) rebuildFiles() {
 			a.files[p] = &DiffFile{DisplayPath: p}
 		}
 	}
+	a.filterFiles(true)
+}
+
+func (a *Aside) onFilterChange() {
+	if a.files == nil {
+		a.rebuildFiles()
+	} else {
+		a.filterFiles(false)
+	}
+	a.bump()
+}
+
+func (a *Aside) filterFiles(forceRender bool) {
+	prevActive := a.active
 	var files []*DiffFile
 	query := strings.ToLower(a.filter.GetText())
 	for path, file := range a.files {
@@ -260,26 +391,46 @@ func (a *Aside) rebuildFiles() {
 	} else {
 		a.tree.CursorPath.Set([]int{})
 	}
-	a.renderActive(true)
+	if forceRender || a.active != prevActive || a.fileUnified == nil {
+		a.renderActive(a.active == prevActive)
+	}
 }
+
 func (a *Aside) renderActive(preserve bool) {
 	y := a.scroll.Offset.Peek()
 	file := a.files[a.active]
 	if file == nil {
 		u := buildMetaRenderedFile("Aside", []string{"No files in this view.", "Press r to refresh, / to filter, or a to browse all files."})
+		a.renderedKeepSig = ""
 		a.setSections(u, buildSideBySideFromRendered(u))
 		return
 	}
 	var unified *RenderedFile
 	var split *SideBySideRenderedFile
 	if view, message := a.viewFile(file); view != nil {
-		unified = buildRenderedFileWithIntraline(view, true)
-		split = buildSideBySideRenderedFile(view)
+		unified, split = buildRenderedPair(view, true)
 	} else {
 		unified = buildMetaRenderedFile(file.DisplayPath, message)
 		split = buildSideBySideFromRendered(unified)
 	}
+	a.renderedKeepSig = a.keptLinesSignature(a.active)
 	a.setSections(unified, split)
+	if preserve {
+		a.scroll.Offset.Set(y)
+	} else {
+		a.scroll.Offset.Set(0)
+	}
+}
+
+// resectionActive rebuilds interleaved code/comment sections from the already
+// highlighted active file without re-lexing or re-computing intraline diffs.
+func (a *Aside) resectionActive(preserve bool) {
+	if a.fileUnified == nil || a.fileSplit == nil {
+		a.renderActive(preserve)
+		return
+	}
+	y := a.scroll.Offset.Peek()
+	a.setSections(a.fileUnified, a.fileSplit)
 	if preserve {
 		a.scroll.Offset.Set(y)
 	} else {
@@ -325,7 +476,7 @@ func (a *Aside) Keybinds() []t.Keybind {
 	}
 	// Switching keeps a draft or filter in its own workspace for your return.
 	switchKey := t.Keybind{Key: "ctrl+r", Name: "Worktrees", Action: a.openSwitcher}
-	if a.editing.Get() || a.filtering.Get() {
+	if a.editing.Get() || a.filtering.Get() || a.searching.Get() || a.jumping.Get() {
 		return []t.Keybind{switchKey}
 	}
 	return append(a.browseKeybinds(), append([]t.Keybind{switchKey}, []t.Keybind{
@@ -337,7 +488,13 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "v", Name: "Split/unified", Hidden: true, Action: a.toggleLayout},
 		{Key: "n", Name: "Next file", Hidden: true, Action: func() { a.nextFile(1) }},
 		{Key: "p", Name: "Previous file", Hidden: true, Action: func() { a.nextFile(-1) }},
+		{Key: "u", Name: "Next unseen file", Hidden: true, Action: a.nextUnseenFile},
 		{Key: "/", Name: "Filter", Action: a.openFilter},
+		{Key: "ctrl+f", Name: "Find in file", Hidden: true, Action: a.openDiffSearch},
+		{Key: "ctrl+g", Name: "Go to line", Hidden: true, Action: a.openJumpToLine},
+		{Key: ":", Name: "Go to line", Hidden: true, Action: a.openJumpToLine},
+		{Key: "W", Name: "Ignore whitespace", Hidden: true, Action: a.toggleIgnoreWhitespace},
+		{Key: "H", Name: "Hide/show resolved", Hidden: true, Action: a.toggleHideResolved},
 		{Key: "a", Name: "All/changed files", Hidden: true, Action: a.toggleAllFiles},
 		{Key: "]", Name: "Next comment", Hidden: true, Action: func() { a.nextThread(1) }},
 		{Key: "[", Name: "Previous comment", Hidden: true, Action: func() { a.nextThread(-1) }},
@@ -371,7 +528,7 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 			r.End = number
 		}
 	}
-	unified := track == DiffSelectionTrackUnified || (track == DiffSelectionTrackLines && a.mode.Peek() == DiffLayoutUnified)
+	unified := track == DiffSelectionTrackUnified || (track == DiffSelectionTrackLines && a.displayMode() == DiffLayoutUnified)
 	if unified {
 		r := a.view.Rendered.Peek()
 		for i := start.Row; i <= last && i < len(r.Lines); i++ {
@@ -396,6 +553,10 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 		}
 	}
 	snapshot := a.review.Snapshots[a.review.Current]
+	doc, err := a.snapshotDoc(snapshot)
+	if err != nil {
+		return ReviewAnchor{}, err
+	}
 	text := func(side string) ([]string, error) {
 		file := a.sideText(a.review.Current, a.active, side)
 		return file.lines, file.err
@@ -408,15 +569,15 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 		if !new.valid() {
 			return ReviewAnchor{}, fmt.Errorf("Comments attach to the current version; select the new side")
 		}
-		return anchorFor(snapshot, a.active, "new", new.Start, new.End, fileText(text).side("new"))
+		return anchorForDoc(snapshot.ID, doc, a.active, "new", new.Start, new.End, fileText(text).side("new"))
 	case removed && added:
 		// The selection spans a change: anchor both sides of it.
-		return anchorForRanges(snapshot, a.active, old, new, text)
+		return anchorForRangesDoc(snapshot.ID, doc, a.active, old, new, text)
 	case removed || !new.valid():
 		// Removed and context lines all exist on the old side.
-		return anchorFor(snapshot, a.active, "old", old.Start, old.End, fileText(text).side("old"))
+		return anchorForDoc(snapshot.ID, doc, a.active, "old", old.Start, old.End, fileText(text).side("old"))
 	}
-	return anchorFor(snapshot, a.active, "new", new.Start, new.End, fileText(text).side("new"))
+	return anchorForDoc(snapshot.ID, doc, a.active, "new", new.Start, new.End, fileText(text).side("new"))
 }
 func (a *Aside) beginComment() {
 	anchor, err := a.selectionAnchor()
@@ -430,7 +591,7 @@ func (a *Aside) beginComment() {
 	a.status.Set("")
 	a.editor.SetText("")
 	a.editing.Set(true)
-	a.renderActive(true)
+	a.resectionActive(true)
 	a.pendingScroll = editorID
 	a.version.Update(func(v int) int { return v + 1 })
 	t.RequestFocus(editorID)
@@ -442,7 +603,7 @@ func (a *Aside) cancelComment() {
 	}
 	a.editing.Set(false)
 	a.pendingScroll = ""
-	a.renderActive(true)
+	a.resectionActive(true)
 	a.version.Update(func(v int) int { return v + 1 })
 	t.RequestFocus(viewerScrollID)
 }
@@ -550,7 +711,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 		pending = &a.pending
 	}
 	a.fileUnified, a.fileSplit = unified, split
-	a.sections = reviewSections(unified, split, a.review, a.active, a.mode.Peek(), pending, a.activeThread, a.cardAnchor)
+	a.sections = reviewSections(unified, split, a.review, a.active, a.displayMode(), pending, a.activeThread, a.cardAnchor)
 	a.threadBounds = nil
 	a.syncReviewNavigator()
 	for _, section := range a.sections {
@@ -564,6 +725,9 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 			a.view = section.Code
 			break
 		}
+	}
+	if a.searching.Peek() {
+		a.updateSearchMatches(false)
 	}
 	a.applyCursor()
 }
@@ -617,10 +781,11 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 	a.pending = thread.Anchor
 	a.compose = mode
 	a.discarding = ""
+	a.expandedResolved[thread.ID] = true
 	a.status.Set("")
 	a.editor.SetText(text)
 	a.editing.Set(true)
-	a.renderActive(true)
+	a.resectionActive(true)
 	a.pendingScroll = thread.ID
 	a.version.Update(func(v int) int { return v + 1 })
 	t.RequestFocus(editorID)
@@ -674,6 +839,9 @@ func (a *Aside) toggleResolved() {
 				a.status.Set(err.Error())
 				return
 			}
+			if status == "resolved" {
+				delete(a.expandedResolved, thread.ID)
+			}
 			a.apply(r)
 			a.status.Set("Comment " + status)
 			return
@@ -682,22 +850,50 @@ func (a *Aside) toggleResolved() {
 	a.status.Set("Use [ or ] to select a comment first")
 }
 func (a *Aside) refresh() {
-	// Refresh the review store in all modes; only working changes are live.
-	if !isLiveSource(a.review.Source) {
-		r, err := a.store.Read(a.review.ID)
-		if err != nil {
-			a.status.Set(err.Error())
-			return
+	reviewID := a.review.ID
+	source := a.review.Source
+	repo := a.review.Repo
+	previous := a.review.Current
+	live := isLiveSource(source)
+
+	doWork := func() (string, *Review, error) {
+		if !live {
+			r, err := a.store.Read(reviewID)
+			return "", r, err
 		}
-		a.apply(r)
-		a.status.Set("Review reloaded (pinned snapshot)")
+		fingerprint := liveFingerprint(repo, source)
+		r, err := openLiveReview(a.store, repo, source)
+		return fingerprint, r, err
+	}
+
+	if !a.async {
+		fingerprint, r, err := doWork()
+		a.finishRefresh(a.refreshID, reviewID, previous, live, fingerprint, r, err)
 		return
 	}
-	previous := a.review.Current
-	fingerprint := liveFingerprint(a.review.Repo, a.review.Source)
-	r, err := openLiveReview(a.store, a.review.Repo, a.review.Source)
+
+	a.refreshID++
+	seq := a.refreshID
+	a.status.Set("Refreshing…")
+	go func() {
+		fingerprint, r, err := doWork()
+		t.Dispatch(func() {
+			a.finishRefresh(seq, reviewID, previous, live, fingerprint, r, err)
+		})
+	}()
+}
+
+func (a *Aside) finishRefresh(seq uint64, reviewID, previous string, live bool, fingerprint string, r *Review, err error) {
+	if seq != a.refreshID || a.review.ID != reviewID {
+		return
+	}
 	if err != nil {
 		a.status.Set(err.Error())
+		return
+	}
+	if !live {
+		a.apply(r)
+		a.status.Set("Review reloaded (pinned snapshot)")
 		return
 	}
 	a.captured = fingerprint
@@ -743,6 +939,9 @@ func (a *Aside) Watch(ctx context.Context) {
 					}
 					seen, latest = info, r
 				}
+				if latest == nil || int64(latest.Revision) <= a.watchedRev.Load() {
+					continue
+				}
 				r := latest
 				t.Dispatch(func() {
 					a.receiveReview(r)
@@ -765,7 +964,7 @@ func (a *Aside) receiveReview(r *Review) {
 	}
 	if !a.cursorValid() {
 		if anchor, head, ok := a.cursorRows(); ok {
-			a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.mode.Peek(), Anchor: anchor, Head: head}
+			a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.displayMode(), Anchor: anchor, Head: head}
 		}
 	}
 	a.apply(r)

@@ -27,32 +27,76 @@ func (a *Aside) restorePosition(fallback int) {
 	}
 	a.scroll.Offset.Set(fallback)
 }
+const (
+	narrowSplitSidebarHideWidth = 104
+	minSplitViewerWidth         = 80
+)
+
 func (a *Aside) toggleLayout() {
 	a.rememberPosition()
 	y := a.scroll.Offset.Peek()
-	a.mode.Update(func(mode DiffLayoutMode) DiffLayoutMode {
-		if mode == DiffLayoutUnified {
-			return DiffLayoutSideBySide
+	anchor, hasAnchor := a.topVisibleSourceLine()
+	nextMode := DiffLayoutSideBySide
+	if a.mode.Peek() == DiffLayoutSideBySide {
+		nextMode = DiffLayoutUnified
+	}
+	a.mode.Set(nextMode)
+
+	termW := a.termWidth.Peek()
+	if nextMode == DiffLayoutSideBySide {
+		if termW > 0 && termW < narrowSplitSidebarHideWidth && a.sidebarVisible.Peek() {
+			a.sidebarVisible.Set(false)
+			a.sidebarAutoHidden = true
 		}
-		return DiffLayoutUnified
-	})
-	a.renderActive(false)
-	a.restorePosition(y)
+		availW := termW
+		if availW > 0 && a.sidebarVisible.Peek() {
+			availW = int(float64(termW) * (1.0 - a.split.DividerPosition.Peek()))
+		}
+		if availW > 0 && availW < minSplitViewerWidth {
+			a.narrowSplitFallback = true
+			a.status.Set("Narrow · unified (<80c)")
+		} else {
+			a.narrowSplitFallback = false
+			if a.sidebarAutoHidden {
+				a.status.Set("Split view · sidebar hidden (b)")
+			}
+		}
+	} else {
+		a.narrowSplitFallback = false
+		if a.sidebarAutoHidden {
+			a.sidebarAutoHidden = false
+			a.sidebarVisible.Set(true)
+		}
+	}
+
+	a.resectionActive(false)
+	if hasAnchor {
+		a.pendingAnchorScroll = &anchor
+	} else {
+		a.restorePosition(y)
+	}
 	a.bump()
 }
 func (a *Aside) toggleWrap() {
 	a.rememberPosition()
 	y := a.scroll.Offset.Peek()
+	anchor, hasAnchor := a.topVisibleSourceLine()
 	a.hardWrap.Update(func(v bool) bool { return !v })
-	a.restorePosition(y)
+	if hasAnchor {
+		a.pendingAnchorScroll = &anchor
+	} else {
+		a.restorePosition(y)
+	}
 	if a.hardWrap.Peek() {
 		a.status.Set("Line wrap on")
 	} else {
 		a.status.Set("Line wrap off · left/right to scroll")
 	}
+	a.bump()
 }
 func (a *Aside) bump() { a.version.Update(func(v int) int { return v + 1 }) }
 func (a *Aside) toggleSidebar() {
+	a.sidebarAutoHidden = false
 	a.sidebarVisible.Update(func(v bool) bool { return !v })
 	if !a.sidebarVisible.Peek() {
 		t.RequestFocus(viewerScrollID)
@@ -66,8 +110,7 @@ func (a *Aside) openFilter() {
 func (a *Aside) clearFilter() {
 	a.filter.SetText("")
 	a.filtering.Set(false)
-	a.rebuildFiles()
-	a.bump()
+	a.onFilterChange()
 	t.RequestFocus(filesTreeID)
 }
 func (a *Aside) escape() {
@@ -100,16 +143,40 @@ func (a *Aside) scrollHorizontal(delta int) bool {
 	if a.hardWrap.Peek() {
 		return false
 	}
-	moved := false
+	// Share one file-wide horizontal scroll offset and max scroll across all
+	// comment-split code sections so scrolling right then left never drifts.
+	mode := a.displayMode()
+	hideSigns := a.hideSigns.Peek()
+	maxScrollX := 0
+	current := 0
+	hasSection := false
 	for _, section := range a.sections {
 		state := section.Code
 		if state == nil {
 			continue
 		}
-		before := state.ScrollX.Peek()
-		d := DiffView{State: state, LayoutMode: a.mode.Peek(), HideChangeSigns: a.hideSigns.Peek()}
-		state.MoveX(delta, d.currentSelectionGutterWidth())
-		moved = moved || before != state.ScrollX.Peek()
+		if !hasSection {
+			current = state.ScrollX.Peek()
+			hasSection = true
+		}
+		d := DiffView{State: state, LayoutMode: mode, HideChangeSigns: hideSigns}
+		if m := state.MaxScrollX(d.currentSelectionGutterWidth()); m > maxScrollX {
+			maxScrollX = m
+		}
+	}
+	if !hasSection {
+		return false
+	}
+	next := clampInt(current+delta, 0, maxScrollX)
+	moved := false
+	for _, section := range a.sections {
+		if section.Code == nil {
+			continue
+		}
+		if section.Code.ScrollX.Peek() != next {
+			section.Code.ScrollX.Set(next)
+			moved = true
+		}
 	}
 	return moved
 }
@@ -124,6 +191,7 @@ func (a *Aside) markSeen() {
 		} else {
 			a.seen[a.active] = a.fingerprint(file)
 		}
+		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
 		a.bump()
 	}
 }
@@ -147,7 +215,105 @@ func (a *Aside) isSeen(path string) bool {
 	file, marked := a.files[path], a.seen[path]
 	return file != nil && marked != "" && marked == a.fingerprint(file)
 }
-func (a *Aside) clearSeen() { a.seen = map[string]string{}; a.bump() }
+func (a *Aside) clearSeen() {
+	a.seen = map[string]string{}
+	_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
+	a.bump()
+}
+func (a *Aside) nextUnseenFile() {
+	if len(a.paths) == 0 {
+		return
+	}
+	start := 0
+	for i, p := range a.paths {
+		if p == a.active {
+			start = (i + 1) % len(a.paths)
+			break
+		}
+	}
+	for offset := 0; offset < len(a.paths); offset++ {
+		idx := (start + offset) % len(a.paths)
+		p := a.paths[idx]
+		if !a.isSeen(p) {
+			a.selectFile(p)
+			seen, total := a.seenProgress()
+			a.status.Set(fmt.Sprintf("Unseen file %d/%d (%d/%d seen)", idx+1, len(a.paths), seen, total))
+			return
+		}
+	}
+	a.status.Set("All files marked seen")
+}
+func (a *Aside) toggleIgnoreWhitespace() {
+	if a.editing.Peek() {
+		return
+	}
+	a.ignoreWhitespace.Update(func(v bool) bool { return !v })
+	a.rebuildFiles()
+	if a.ignoreWhitespace.Peek() {
+		a.status.Set("Ignoring whitespace changes (-w)")
+	} else {
+		a.status.Set("Showing all whitespace changes")
+	}
+	a.bump()
+}
+func (a *Aside) toggleHideResolved() {
+	if a.editing.Peek() {
+		return
+	}
+	a.hideResolved.Update(func(v bool) bool { return !v })
+	a.syncReviewNavigator()
+	a.persistUIPrefs()
+	if a.hideResolved.Peek() {
+		a.status.Set("Hiding resolved comments in navigator and [/]")
+	} else {
+		a.status.Set("Showing resolved comments")
+	}
+	a.bump()
+}
+func (a *Aside) persistUIPrefs() {
+	prefs := uiPrefs{
+		SidebarRatio:     a.split.DividerPosition.Peek(),
+		ReviewSplitRatio: a.reviewSplit.DividerPosition.Peek(),
+		HideResolved:     a.hideResolved.Peek(),
+	}
+	if prefs == a.lastSavedPrefs {
+		return
+	}
+	a.lastSavedPrefs = prefs
+	_ = a.store.SaveUIPrefs(prefs)
+}
+func (a *Aside) saveCurrentDefaults() {
+	sidebar := a.sidebarVisible.Peek()
+	symbols := !a.hideSigns.Peek()
+	wrap := a.hardWrap.Peek()
+	ignoreWS := a.ignoreWhitespace.Peek()
+	view := "unified"
+	if a.mode.Peek() == DiffLayoutSideBySide {
+		view = "split"
+	}
+	theme := t.CurrentThemeName()
+	intra := "background"
+	switch a.intra {
+	case IntralineStyleModeUnderline:
+		intra = "underline"
+	case IntralineStyleModeOff:
+		intra = "off"
+	}
+	cfg := startupConfig{
+		Sidebar:          &sidebar,
+		ShowSymbols:      &symbols,
+		Wrap:             &wrap,
+		IgnoreWhitespace: &ignoreWS,
+		View:             &view,
+		Theme:            &theme,
+		IntralineStyle:   &intra,
+	}
+	if err := saveStartupConfig(a.configPath, cfg); err != nil {
+		a.status.Set("Could not save defaults: " + err.Error())
+		return
+	}
+	a.status.Set("Saved view settings to " + a.configPath)
+}
 func (a *Aside) seenProgress() (seen, total int) {
 	for _, path := range a.paths {
 		total++

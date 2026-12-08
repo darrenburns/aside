@@ -1,0 +1,160 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
+	"gopkg.in/yaml.v3"
+)
+
+// uiPrefs holds lightweight local layout preferences outside review files so
+// agents never see or contend on them.
+type uiPrefs struct {
+	SidebarRatio     float64 `json:"sidebar_ratio,omitempty"`
+	ReviewSplitRatio float64 `json:"review_split_ratio,omitempty"`
+	HideResolved     bool    `json:"hide_resolved,omitempty"`
+}
+
+func (s ReviewStore) seenFilesPath() string { return filepath.Join(s.Dir, "ui", "seen_files.json") }
+func (s ReviewStore) prefsPath() string     { return filepath.Join(s.Dir, "ui", "prefs.json") }
+
+// SeenFiles returns the persisted file-path -> diff-fingerprint map for one review.
+func (s ReviewStore) SeenFiles(reviewID string) map[string]string {
+	out := map[string]string{}
+	if s.Dir == "" || reviewID == "" {
+		return out
+	}
+	all := s.readAllSeenFiles()
+	for k, v := range all[reviewID] {
+		out[k] = v
+	}
+	return out
+}
+
+func (s ReviewStore) readAllSeenFiles() map[string]map[string]string {
+	all := map[string]map[string]string{}
+	if s.Dir == "" {
+		return all
+	}
+	if data, err := os.ReadFile(s.seenFilesPath()); err == nil {
+		_ = json.Unmarshal(data, &all)
+	}
+	return all
+}
+
+// SaveSeenFiles atomically updates the seen file fingerprints for one review.
+func (s ReviewStore) SaveSeenFiles(reviewID string, seen map[string]string) error {
+	if s.Dir == "" || !reviewIDPattern.MatchString(reviewID) {
+		return nil
+	}
+	path := s.seenFilesPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(path + ".lock")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil || !ok {
+		return errors.New("seen file markers are busy; retry")
+	}
+	defer lock.Unlock()
+
+	all := s.readAllSeenFiles()
+	if len(seen) == 0 {
+		delete(all, reviewID)
+	} else {
+		copied := make(map[string]string, len(seen))
+		for k, v := range seen {
+			copied[k] = v
+		}
+		all[reviewID] = copied
+	}
+	data, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, data, ".seen-files-*")
+}
+
+// LoadUIPrefs reads persisted layout preferences; missing or invalid files
+// return zero values so startup always succeeds.
+func (s ReviewStore) LoadUIPrefs() uiPrefs {
+	var prefs uiPrefs
+	if s.Dir == "" {
+		return prefs
+	}
+	if data, err := os.ReadFile(s.prefsPath()); err == nil {
+		_ = json.Unmarshal(data, &prefs)
+	}
+	return prefs
+}
+
+// SaveUIPrefs atomically writes local layout preferences.
+func (s ReviewStore) SaveUIPrefs(prefs uiPrefs) error {
+	if s.Dir == "" {
+		return nil
+	}
+	path := s.prefsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(path + ".lock")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil || !ok {
+		return errors.New("ui preferences are busy; retry")
+	}
+	defer lock.Unlock()
+
+	data, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, data, ".prefs-*")
+}
+
+func atomicWriteFile(path string, data []byte, pattern string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), pattern)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Close()
+	} else {
+		f.Close()
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// saveStartupConfig writes view/theme/wrap defaults to config.yaml atomically,
+// preserving existing fields such as open-unread when present.
+func saveStartupConfig(path string, cfg startupConfig) error {
+	if path == "" {
+		return errors.New("no config file path available")
+	}
+	if existing, err := readStartupConfig(path, false); err == nil {
+		if cfg.OpenUnread == nil && existing.OpenUnread != nil {
+			cfg.OpenUnread = existing.OpenUnread
+		}
+	}
+	if err := validateStartupConfig(path, cfg); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, data, ".config-*")
+}

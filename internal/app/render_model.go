@@ -123,6 +123,115 @@ type SideBySideRenderedFile struct {
 	RightMaxContentWidth int
 }
 
+func buildRenderedPair(file *DiffFile, intralineEnabled bool) (*RenderedFile, *SideBySideRenderedFile) {
+	if file == nil {
+		return nil, nil
+	}
+	lexer := chooseLexer(file)
+	totalLines := len(file.Headers)
+	for i := range file.Hunks {
+		totalLines += len(file.Hunks[i].Lines) + 1
+	}
+	lines := make([]RenderedDiffLine, 0, totalLines)
+	rows := make([]SideBySideRenderedRow, 0, totalLines)
+
+	for _, hunk := range file.Hunks {
+		header := newRenderedLine(
+			RenderedLineHunkHeader,
+			0,
+			0,
+			" ",
+			[]RenderedSegment{{Text: hunk.Header, Role: TokenRoleDiffHunkHeader}},
+		)
+		header.Gap = hunk.Gap
+		lines = append(lines, header)
+		headerCopy := header
+		rows = append(rows, SideBySideRenderedRow{Shared: &headerCopy})
+
+		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled)
+		for _, block := range blocks {
+			if block.Shared != nil {
+				lines = append(lines, *block.Shared)
+				if block.Shared.Kind == RenderedLineContext {
+					rows = append(rows, SideBySideRenderedRow{
+						Left:  leftCellFromRenderedLine(*block.Shared),
+						Right: rightCellFromRenderedLine(*block.Shared),
+					})
+				} else {
+					copyLine := *block.Shared
+					rows = append(rows, SideBySideRenderedRow{Shared: &copyLine})
+				}
+				continue
+			}
+
+			lines = append(lines, block.Removes...)
+			lines = append(lines, block.Adds...)
+
+			if len(block.Removes) > 0 {
+				rowCount := max(len(block.Removes), len(block.Adds))
+				for pairIdx := 0; pairIdx < rowCount; pairIdx++ {
+					row := SideBySideRenderedRow{}
+					if pairIdx < len(block.Removes) {
+						row.Left = leftCellFromRenderedLine(block.Removes[pairIdx])
+					}
+					if pairIdx < len(block.Adds) {
+						row.Right = rightCellFromRenderedLine(block.Adds[pairIdx])
+					}
+					rows = append(rows, row)
+				}
+				continue
+			}
+
+			for _, addLine := range block.Adds {
+				rows = append(rows, SideBySideRenderedRow{Right: rightCellFromRenderedLine(addLine)})
+			}
+		}
+	}
+
+	if len(lines) == 0 {
+		message := "No displayable content"
+		if file.IsBinary {
+			message = "Binary file changed"
+		}
+		meta := newRenderedLine(
+			RenderedLineMeta,
+			0,
+			0,
+			" ",
+			[]RenderedSegment{{Text: message, Role: TokenRoleDiffMeta}},
+		)
+		lines = append(lines, meta)
+		metaCopy := meta
+		rows = append(rows, SideBySideRenderedRow{Shared: &metaCopy})
+	}
+
+	oldWidth, newWidth := lineNumberWidths(lines)
+	maxContent := 0
+	for i := range lines {
+		if lines[i].ContentWidth > maxContent {
+			maxContent = lines[i].ContentWidth
+		}
+	}
+	unified := &RenderedFile{
+		Title:           file.DisplayPath,
+		Lines:           lines,
+		OldNumWidth:     oldWidth,
+		NewNumWidth:     newWidth,
+		MaxContentWidth: maxContent,
+	}
+
+	leftNumWidth, rightNumWidth, leftMax, rightMax := sideBySideMetrics(rows)
+	split := &SideBySideRenderedFile{
+		Title:                file.DisplayPath,
+		Rows:                 rows,
+		LeftNumWidth:         leftNumWidth,
+		RightNumWidth:        rightNumWidth,
+		LeftMaxContentWidth:  leftMax,
+		RightMaxContentWidth: rightMax,
+	}
+	return unified, split
+}
+
 func buildRenderedFile(file *DiffFile) *RenderedFile {
 	return buildRenderedFileWithIntraline(file, true)
 }
@@ -352,25 +461,194 @@ type hunkRenderedBlock struct {
 	Adds    []RenderedDiffLine
 }
 
+func lexMultiLines(lexer chroma.Lexer, contents []string) [][]RenderedSegment {
+	out := make([][]RenderedSegment, len(contents))
+	if len(contents) == 0 {
+		return out
+	}
+	if lexer == nil {
+		for i, c := range contents {
+			if c != "" {
+				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
+			} else {
+				out[i] = []RenderedSegment{}
+			}
+		}
+		return out
+	}
+	var joined strings.Builder
+	totalLen := len(contents)
+	for _, c := range contents {
+		totalLen += len(c)
+	}
+	joined.Grow(totalLen)
+	for i, c := range contents {
+		if i > 0 {
+			joined.WriteByte('\n')
+		}
+		joined.WriteString(c)
+	}
+	iterator, err := lexer.Tokenise(nil, joined.String())
+	if err != nil {
+		for i, c := range contents {
+			if c != "" {
+				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
+			} else {
+				out[i] = []RenderedSegment{}
+			}
+		}
+		return out
+	}
+	lineIdx := 0
+	appendSeg := func(idx int, text string, role TokenRole) {
+		if idx >= len(out) || text == "" {
+			return
+		}
+		segs := out[idx]
+		if len(segs) > 0 && segs[len(segs)-1].Role == role {
+			segs[len(segs)-1].Text += text
+			out[idx] = segs
+			return
+		}
+		out[idx] = append(segs, RenderedSegment{Text: text, Role: role})
+	}
+	for token := iterator(); token != chroma.EOF; token = iterator() {
+		val := token.Value
+		if val == "" {
+			continue
+		}
+		role := tokenRoleFromChroma(token.Type)
+		for len(val) > 0 && lineIdx < len(out) {
+			nl := strings.IndexByte(val, '\n')
+			if nl < 0 {
+				part := strings.TrimRight(val, "\r")
+				appendSeg(lineIdx, part, role)
+				break
+			}
+			part := strings.TrimRight(val[:nl], "\r")
+			appendSeg(lineIdx, part, role)
+			lineIdx++
+			val = val[nl+1:]
+		}
+	}
+	for i, c := range contents {
+		if len(out[i]) == 0 {
+			if c != "" {
+				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
+			} else {
+				out[i] = []RenderedSegment{}
+			}
+		}
+	}
+	return out
+}
+
+func lexHunkLines(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
+	n := len(hunk.Lines)
+	perLine := make([][]RenderedSegment, n)
+	if n == 0 {
+		return perLine
+	}
+	if lexer == nil {
+		for i, line := range hunk.Lines {
+			if line.Kind == DiffLineContext || line.Kind == DiffLineAdd || line.Kind == DiffLineRemove {
+				if line.Content != "" {
+					perLine[i] = []RenderedSegment{{Text: line.Content, Role: TokenRoleSyntaxPlain}}
+				} else {
+					perLine[i] = []RenderedSegment{}
+				}
+			}
+		}
+		return perLine
+	}
+
+	var oldIndices, newIndices []int
+	var oldContents, newContents []string
+	hasRemove, hasAdd := false, false
+	for i, line := range hunk.Lines {
+		switch line.Kind {
+		case DiffLineContext:
+			oldIndices = append(oldIndices, i)
+			oldContents = append(oldContents, line.Content)
+			newIndices = append(newIndices, i)
+			newContents = append(newContents, line.Content)
+		case DiffLineRemove:
+			hasRemove = true
+			oldIndices = append(oldIndices, i)
+			oldContents = append(oldContents, line.Content)
+		case DiffLineAdd:
+			hasAdd = true
+			newIndices = append(newIndices, i)
+			newContents = append(newContents, line.Content)
+		}
+	}
+
+	// Single Tokenise call when the hunk only touches one side or is pure context.
+	if !hasAdd && len(oldContents) > 0 {
+		lexed := lexMultiLines(lexer, oldContents)
+		for k, idx := range oldIndices {
+			perLine[idx] = lexed[k]
+		}
+		return perLine
+	}
+	if !hasRemove && len(newContents) > 0 {
+		lexed := lexMultiLines(lexer, newContents)
+		for k, idx := range newIndices {
+			perLine[idx] = lexed[k]
+		}
+		return perLine
+	}
+
+	if len(oldContents) > 0 {
+		lexedOld := lexMultiLines(lexer, oldContents)
+		for k, idx := range oldIndices {
+			perLine[idx] = lexedOld[k]
+		}
+	}
+	if len(newContents) > 0 {
+		lexedNew := lexMultiLines(lexer, newContents)
+		for k, idx := range newIndices {
+			if hunk.Lines[idx].Kind == DiffLineAdd {
+				perLine[idx] = lexedNew[k]
+			}
+		}
+	}
+	return perLine
+}
+
+func renderedLineFromLexedDiffLine(line DiffLine, segs []RenderedSegment) RenderedDiffLine {
+	switch line.Kind {
+	case DiffLineContext:
+		return newRenderedLine(RenderedLineContext, line.OldLine, line.NewLine, " ", segs)
+	case DiffLineAdd:
+		return newRenderedLine(RenderedLineAdd, 0, line.NewLine, "+", segs)
+	case DiffLineRemove:
+		return newRenderedLine(RenderedLineRemove, line.OldLine, 0, "-", segs)
+	default:
+		return newRenderedLine(RenderedLineMeta, 0, 0, " ", []RenderedSegment{{Text: line.Content, Role: TokenRoleDiffMeta}})
+	}
+}
+
 func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled bool) []hunkRenderedBlock {
+	lexed := lexHunkLines(hunk, lexer)
 	blocks := make([]hunkRenderedBlock, 0, len(hunk.Lines))
 	for idx := 0; idx < len(hunk.Lines); {
 		line := hunk.Lines[idx]
 		switch line.Kind {
 		case DiffLineContext:
-			rendered := renderedLineFromDiffLine(line, lexer)
+			rendered := renderedLineFromLexedDiffLine(line, lexed[idx])
 			blocks = append(blocks, hunkRenderedBlock{Shared: &rendered})
 			idx++
 		case DiffLineRemove:
 			removes := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineRemove {
-				removes = append(removes, renderedLineFromDiffLine(hunk.Lines[idx], lexer))
+				removes = append(removes, renderedLineFromLexedDiffLine(hunk.Lines[idx], lexed[idx]))
 				idx++
 			}
 
 			adds := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineAdd {
-				adds = append(adds, renderedLineFromDiffLine(hunk.Lines[idx], lexer))
+				adds = append(adds, renderedLineFromLexedDiffLine(hunk.Lines[idx], lexed[idx]))
 				idx++
 			}
 
@@ -384,12 +662,12 @@ func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled b
 		case DiffLineAdd:
 			adds := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineAdd {
-				adds = append(adds, renderedLineFromDiffLine(hunk.Lines[idx], lexer))
+				adds = append(adds, renderedLineFromLexedDiffLine(hunk.Lines[idx], lexed[idx]))
 				idx++
 			}
 			blocks = append(blocks, hunkRenderedBlock{Adds: adds})
 		default:
-			rendered := renderedLineFromDiffLine(line, lexer)
+			rendered := renderedLineFromLexedDiffLine(line, nil)
 			blocks = append(blocks, hunkRenderedBlock{Shared: &rendered})
 			idx++
 		}
@@ -430,7 +708,7 @@ func intralinePairMasks(removeLine RenderedDiffLine, addLine RenderedDiffLine) (
 	if (removeGraphemeCount == 0) != (addGraphemeCount == 0) {
 		return nil, nil, false
 	}
-	removeMask, addMask, ok = intralineChangeMasks(removeText, addText)
+	removeMask, addMask, ok = intralineChangeMasksFromGraphemes(removeText, addText, removeGraphemes, addGraphemes)
 	if !ok {
 		return nil, nil, false
 	}
@@ -503,9 +781,61 @@ func markSegmentsForIntraline(segments []RenderedSegment, mask []bool, mark Intr
 	if len(segments) == 0 {
 		return segments
 	}
-	marked := make([]RenderedSegment, 0, len(segments))
+	marked := make([]RenderedSegment, 0, len(segments)+4)
 	graphemeIdx := 0
+	var curRole TokenRole
+	var curMark IntralineMarkKind
+	var buf strings.Builder
+	hasCur := false
+
+	flush := func() {
+		if !hasCur || buf.Len() == 0 {
+			return
+		}
+		marked = append(marked, RenderedSegment{
+			Text:      buf.String(),
+			Role:      curRole,
+			Intraline: curMark,
+		})
+		buf.Reset()
+	}
+
 	for _, segment := range segments {
+		if segment.Text == "" {
+			continue
+		}
+		if isASCIIString(segment.Text) {
+			text := segment.Text
+			i := 0
+			for i < len(text) {
+				intraline := IntralineMarkNone
+				if graphemeIdx < len(mask) && mask[graphemeIdx] {
+					intraline = mark
+				}
+				start := i
+				for i < len(text) {
+					m := IntralineMarkNone
+					if graphemeIdx < len(mask) && mask[graphemeIdx] {
+						m = mark
+					}
+					if m != intraline {
+						break
+					}
+					i++
+					graphemeIdx++
+				}
+				if hasCur && curRole == segment.Role && curMark == intraline {
+					buf.WriteString(text[start:i])
+				} else {
+					flush()
+					curRole = segment.Role
+					curMark = intraline
+					hasCur = true
+					buf.WriteString(text[start:i])
+				}
+			}
+			continue
+		}
 		remaining := segment.Text
 		for len(remaining) > 0 {
 			grapheme, _ := ansi.FirstGraphemeCluster(remaining, ansi.GraphemeWidth)
@@ -517,11 +847,20 @@ func markSegmentsForIntraline(segments []RenderedSegment, mask []bool, mark Intr
 			if graphemeIdx < len(mask) && mask[graphemeIdx] {
 				intraline = mark
 			}
-			appendSegmentWithMark(&marked, segment.Role, intraline, grapheme)
+			if hasCur && curRole == segment.Role && curMark == intraline {
+				buf.WriteString(grapheme)
+			} else {
+				flush()
+				curRole = segment.Role
+				curMark = intraline
+				hasCur = true
+				buf.WriteString(grapheme)
+			}
 			graphemeIdx++
 			remaining = remaining[len(grapheme):]
 		}
 	}
+	flush()
 	return marked
 }
 
@@ -749,6 +1088,8 @@ func lexLineSegments(lexer chroma.Lexer, content string) []RenderedSegment {
 	return result
 }
 
+var tabSpaces = [...]string{"", " ", "  ", "   ", "    "}
+
 func expandTabsInSegments(segments []RenderedSegment, tabWidth int) ([]RenderedSegment, int) {
 	if tabWidth <= 0 {
 		tabWidth = diffTabWidth
@@ -756,8 +1097,70 @@ func expandTabsInSegments(segments []RenderedSegment, tabWidth int) ([]RenderedS
 
 	expanded := make([]RenderedSegment, 0, len(segments))
 	column := 0
+	var buf strings.Builder
+
+	emit := func(role TokenRole, text string) {
+		if text == "" {
+			return
+		}
+		if len(expanded) > 0 && expanded[len(expanded)-1].Role == role && expanded[len(expanded)-1].Intraline == IntralineMarkNone {
+			expanded[len(expanded)-1].Text += text
+			return
+		}
+		expanded = append(expanded, RenderedSegment{
+			Text:      text,
+			Role:      role,
+			Intraline: IntralineMarkNone,
+		})
+	}
+
 	for _, segment := range segments {
-		remaining := segment.Text
+		s := segment.Text
+		if s == "" {
+			continue
+		}
+		// Fast path: check if printable ASCII (with or without tabs).
+		hasTab := false
+		asciiPrintable := true
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if b == '\t' {
+				hasTab = true
+			} else if b < 0x20 || b >= 0x7f {
+				asciiPrintable = false
+				break
+			}
+		}
+		if asciiPrintable {
+			if !hasTab {
+				emit(segment.Role, s)
+				column += len(s)
+				continue
+			}
+			buf.Reset()
+			for i := 0; i < len(s); i++ {
+				if s[i] == '\t' {
+					spaces := tabWidth - (column % tabWidth)
+					if spaces <= 0 {
+						spaces = tabWidth
+					}
+					if spaces < len(tabSpaces) {
+						buf.WriteString(tabSpaces[spaces])
+					} else {
+						buf.WriteString(strings.Repeat(" ", spaces))
+					}
+					column += spaces
+				} else {
+					buf.WriteByte(s[i])
+					column++
+				}
+			}
+			emit(segment.Role, buf.String())
+			continue
+		}
+
+		buf.Reset()
+		remaining := s
 		for len(remaining) > 0 {
 			grapheme, width := ansi.FirstGraphemeCluster(remaining, ansi.GraphemeWidth)
 			if grapheme == "" {
@@ -768,10 +1171,14 @@ func expandTabsInSegments(segments []RenderedSegment, tabWidth int) ([]RenderedS
 				if spaces <= 0 {
 					spaces = tabWidth
 				}
-				appendRoleText(&expanded, segment.Role, strings.Repeat(" ", spaces))
+				if spaces < len(tabSpaces) {
+					buf.WriteString(tabSpaces[spaces])
+				} else {
+					buf.WriteString(strings.Repeat(" ", spaces))
+				}
 				column += spaces
 			} else {
-				appendRoleText(&expanded, segment.Role, grapheme)
+				buf.WriteString(grapheme)
 				if width <= 0 {
 					width = ansi.StringWidth(grapheme)
 				}
@@ -782,6 +1189,7 @@ func expandTabsInSegments(segments []RenderedSegment, tabWidth int) ([]RenderedS
 			}
 			remaining = remaining[len(grapheme):]
 		}
+		emit(segment.Role, buf.String())
 	}
 
 	return expanded, column

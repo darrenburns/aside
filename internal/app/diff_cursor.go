@@ -23,7 +23,7 @@ type diffRow struct {
 
 func (a *Aside) diffRows() []diffRow {
 	var rows []diffRow
-	if a.mode.Peek() == DiffLayoutSideBySide {
+	if a.displayMode() == DiffLayoutSideBySide {
 		if a.fileSplit == nil {
 			return nil
 		}
@@ -86,7 +86,7 @@ func firstChangedRow(rows []diffRow, hunk [2]int) int {
 
 func (a *Aside) cursorValid() bool {
 	c := a.cursor
-	return c != nil && c.Path == a.active && c.Snapshot == a.review.Current && c.Mode == a.mode.Peek()
+	return c != nil && c.Path == a.active && c.Snapshot == a.review.Current && c.Mode == a.displayMode()
 }
 
 // cursorRows continues from the keyboard cursor, or from the latest mouse
@@ -157,6 +157,12 @@ func (a *Aside) toggleCursorMode() {
 	if a.editing.Peek() || a.revealLargeDiff() {
 		return
 	}
+	if a.cursor == nil && a.activeThread != "" {
+		if thread, ok := a.activeThreadData(); ok && thread.Submitted && thread.Status == "resolved" {
+			a.toggleThreadExpanded(thread.ID)
+			return
+		}
+	}
 	rows := a.diffRows()
 	hunks := diffHunks(rows)
 	if len(hunks) == 0 {
@@ -190,7 +196,7 @@ func (a *Aside) cursorEscape() {
 }
 
 func (a *Aside) setCursor(anchor, head int) {
-	a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.mode.Peek(), Anchor: anchor, Head: head}
+	a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.displayMode(), Anchor: anchor, Head: head}
 	a.applyCursor()
 	// Selecting rows does not move any code, so the last layout still places
 	// them: scroll now, in the same frame as the move. Code that has not been
@@ -232,36 +238,42 @@ func (a *Aside) applyCursor() {
 }
 
 func (a *Aside) sectionRowCount(section reviewSection) int {
-	if a.mode.Peek() == DiffLayoutSideBySide {
+	if a.displayMode() == DiffLayoutSideBySide {
 		return len(section.Code.SideBySide.Peek().Rows)
 	}
 	return len(section.Code.Rendered.Peek().Lines)
 }
 
-// sectionRowHeights measures each row of a code section as laid out, including
-// wrapped continuation rows.
-func (a *Aside) sectionRowHeights(section reviewSection, width int) []int {
-	var heights []int
-	if a.mode.Peek() == DiffLayoutSideBySide {
+// sectionWrapOffsets returns prefix-sum visual row offsets for a code section.
+// When hard wrap is off, offsets[i] == i, so nil is returned as a sentinel.
+func (a *Aside) sectionWrapOffsets(section reviewSection, width int) []int {
+	if !a.hardWrap.Peek() {
+		return nil
+	}
+	if a.displayMode() == DiffLayoutSideBySide {
 		split := section.Code.SideBySide.Peek()
 		panes := sideBySidePaneLayout(width, split, a.hideSigns.Peek(), a.diffRatio.Peek())
-		for _, row := range split.Rows {
-			rows := 1
-			if a.hardWrap.Peek() {
-				rows = wrappedSideRowCount(row, panes, width)
-			}
-			heights = append(heights, rows)
-		}
-		return heights
+		return section.Code.splitWrapPrefixSums(split, width, a.hideSigns.Peek(), a.diffRatio.Peek(), panes)
 	}
 	rendered := section.Code.Rendered.Peek()
 	wrap := max(1, width-renderedGutterWidth(rendered, a.hideSigns.Peek()))
-	for _, line := range rendered.Lines {
-		rows := 1
-		if a.hardWrap.Peek() {
-			rows = wrappedLineRowCount(line, wrap)
+	return section.Code.unifiedWrapPrefixSums(rendered, wrap)
+}
+
+// sectionRowHeights measures each row of a code section as laid out, including
+// wrapped continuation rows, reusing cached wrap prefix sums.
+func (a *Aside) sectionRowHeights(section reviewSection, width int) []int {
+	n := a.sectionRowCount(section)
+	heights := make([]int, n)
+	offsets := a.sectionWrapOffsets(section, width)
+	if offsets == nil {
+		for i := range heights {
+			heights[i] = 1
 		}
-		heights = append(heights, rows)
+		return heights
+	}
+	for i := 0; i < n && i+1 < len(offsets); i++ {
+		heights[i] = offsets[i+1] - offsets[i]
 	}
 	return heights
 }
@@ -278,13 +290,15 @@ func (a *Aside) firstVisibleRow() int {
 		if !ok || bounds.Y+bounds.Height <= top {
 			continue
 		}
-		y := bounds.Y
-		for i, h := range a.sectionRowHeights(section, bounds.Width) {
-			if y+h > top {
-				return section.Start + i
-			}
-			y += h
+		rel := max(0, top-bounds.Y)
+		offsets := a.sectionWrapOffsets(section, bounds.Width)
+		if offsets == nil {
+			return section.Start + min(rel, max(0, a.sectionRowCount(section)-1))
 		}
+		if idx, _, ok := lookupWrapOffset(offsets, rel); ok {
+			return section.Start + idx
+		}
+		return section.Start + max(0, a.sectionRowCount(section)-1)
 	}
 	return 0
 }
@@ -327,15 +341,14 @@ func (a *Aside) cursorRevealOffset() (int, bool) {
 	if !ok || !selected {
 		return 0, false
 	}
-	top, bottom, y := 0, 0, bounds.Y
-	for i, h := range a.sectionRowHeights(*section, bounds.Width) {
-		if i == start {
-			top = y
-		}
-		y += h
-		if i == end {
-			bottom = y
-		}
+	top, bottom := bounds.Y, bounds.Y
+	offsets := a.sectionWrapOffsets(*section, bounds.Width)
+	if offsets == nil {
+		top = bounds.Y + start
+		bottom = bounds.Y + end + 1
+	} else if start < len(offsets) && end+1 < len(offsets) {
+		top = bounds.Y + offsets[start]
+		bottom = bounds.Y + offsets[end+1]
 	}
 	margin := min(3, height/4)
 	offset := a.scroll.Offset.Peek()

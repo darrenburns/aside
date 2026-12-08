@@ -73,6 +73,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	sidebar := flags.Bool("sidebar", true, "show the file sidebar")
 	symbols := flags.Bool("show-symbols", true, "show +/- change signs")
 	wrap := flags.Bool("wrap", true, "wrap long code lines")
+	ignoreWhitespace := flags.Bool("w", false, "ignore whitespace changes")
+	ignoreWhitespaceLong := flags.Bool("ignore-whitespace", false, "ignore whitespace changes")
 	view := flags.String("view", "unified", "unified or split")
 	intraline := flags.String("intraline-style", "background", "background, underline, or off")
 	theme := flags.String("theme", t.ThemeNameObsidianTide, "theme name")
@@ -104,12 +106,13 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	explicit := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
-	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, OpenUnread: *openUnread}, cfg, explicit)
+	ignoreWS := *ignoreWhitespace || *ignoreWhitespaceLong
+	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread}, cfg, explicit)
 	initial, err := startupInitialStateFromFlags(values.ViewMode, values.ThemeName, values.IntralineStyle)
 	if err != nil {
 		return err
 	}
-	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap
+	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap, initial.IgnoreWhitespace = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap, values.IgnoreWhitespace
 	var review *Review
 	fingerprint, jumped := "", ""
 	seeds := []string{}
@@ -136,6 +139,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	t.SetTheme(initial.ThemeName)
 	app := NewAside(store, review, initial)
+	if resolvedCfg := resolveStartupConfigPath(xdg.ConfigHome, *config, false); resolvedCfg.Path != "" {
+		app.configPath = resolvedCfg.Path
+	}
 	if *all {
 		app.allFiles.Set(true)
 		app.rebuildFiles()
@@ -148,6 +154,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	app.captured = fingerprint
+	app.async = true
 	app.Watch(ctx)
 	// Start in the diff so j/k move between hunks straight away.
 	t.RequestFocus(viewerScrollID)
@@ -181,7 +188,7 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		if err != nil {
 			return nil, err
 		}
-		return agentReview(r, "", true)
+		return agentReview(store, r, "", true)
 	case "list":
 		reviews, err := store.List(repo)
 		if err != nil {
@@ -225,7 +232,7 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 	}
 	switch operation {
 	case "read":
-		return agentReview(r, input.Snapshot, true)
+		return agentReview(store, r, input.Snapshot, true)
 	case "feedback":
 		if input.Since < 0 {
 			return nil, fmt.Errorf("since must be nonnegative")
@@ -248,7 +255,7 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		return nil, err
 	}
 	// Writes answer with the saved threads; the agent already has the diff.
-	return agentReview(r, "", false)
+	return agentReview(store, r, "", false)
 }
 func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io.Writer) error {
 	const usage = "usage: aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside review <operation> -h lists an operation's options"

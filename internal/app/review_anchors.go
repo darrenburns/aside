@@ -273,8 +273,11 @@ func (a *Aside) focusComment(id string) {
 			a.discarding = ""
 		}
 		a.activeThread = id
-		a.showLargeDiff(thread.Anchor.Path) // A comment's code should be on screen with it.
-		a.renderActive(true)
+		if a.showLargeDiff(thread.Anchor.Path) {
+			a.renderActive(true) // A comment's code should be on screen with it.
+		} else {
+			a.resectionActive(true)
+		}
 		a.scrollToThread(id)
 		a.status.Set("")
 		a.bump()
@@ -287,7 +290,7 @@ func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
 	if section.Code == nil || !placed || anchor.Path != a.active {
 		return false
 	}
-	if a.mode.Peek() == DiffLayoutUnified {
+	if a.displayMode() == DiffLayoutUnified {
 		lines := section.Code.Rendered.Peek().Lines
 		if len(lines) == 0 {
 			return false
@@ -338,7 +341,7 @@ func (c commentAnchorConnector) Render(ctx *t.RenderContext) {
 	}
 	state := c.app.view
 	x, end := 0, ctx.Width
-	if c.app.mode.Get() == DiffLayoutSideBySide {
+	if c.app.displayMode() == DiffLayoutSideBySide {
 		split := state.SideBySide.Get()
 		panes := sideBySidePaneLayout(ctx.Width, split, c.app.hideSigns.Get(), c.app.diffRatio.Get())
 		x, end = panes.LeftPaneX+max(1, split.LeftNumWidth), panes.DividerX

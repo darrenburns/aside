@@ -86,7 +86,11 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 			// The worktree carries the row; its project is context.
 			spans = styleLeading(spans, len(item.Label)-len(singleLine(e.Name())), muted)
 		}
-		label := t.Text{Spans: spans, Style: t.Style{ForegroundColor: text}}
+		for i := range spans {
+			if !spans[i].Style.Foreground.IsSet() {
+				spans[i].Style.Foreground = text
+			}
+		}
 		branch := e.Branch
 		switch branch {
 		case "":
@@ -94,6 +98,10 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 		case e.Name():
 			branch = ""
 		}
+		if branch != "" {
+			spans = append(spans, t.ColorSpan("  "+singleLine(branch), muted))
+		}
+		label := ellipsisText{Text: t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}}
 		status := []t.Span{}
 		switch {
 		case e.Removed:
@@ -114,13 +122,15 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 		if e.Unread > 0 && !e.Waiting.IsZero() {
 			age = e.Waiting // How long the agent has been waiting on you.
 		}
-		return t.Row{Style: row, Spacing: 1, Children: []t.Widget{
+		children := []t.Widget{
 			t.Text{Content: mark, Style: t.Style{ForegroundColor: markColor}},
 			label,
-			t.Text{Content: singleLine(branch), Style: t.Style{Width: t.Flex(1), ForegroundColor: muted}},
-			t.Text{Spans: status},
-			t.Text{Content: fmt.Sprintf("%3s", relativeAge(age, now)), Style: t.Style{ForegroundColor: muted}},
-		}}
+		}
+		if len(status) > 0 {
+			children = append(children, t.Text{Spans: status})
+		}
+		children = append(children, t.Text{Content: fmt.Sprintf("%3s", relativeAge(age, now)), Style: t.Style{ForegroundColor: muted}})
+		return t.Row{Style: row, Spacing: 1, Children: children}
 	}
 }
 

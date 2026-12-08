@@ -1,6 +1,10 @@
 package app
 
-import t "github.com/darrenburns/terma"
+import (
+	"sync"
+
+	t "github.com/darrenburns/terma"
+)
 
 type IntralineStyleMode int
 
@@ -24,7 +28,34 @@ type intralineStyleKey struct {
 	mode IntralineStyleMode
 }
 
+type themePaletteCacheKey struct {
+	name       string
+	background t.Color
+	primary    t.Color
+	text       t.Color
+	surface    t.Color
+}
+
+var (
+	themePaletteCacheMu sync.RWMutex
+	themePaletteCache   = map[themePaletteCacheKey]ThemePalette{}
+)
+
 func NewThemePalette(theme t.ThemeData) ThemePalette {
+	key := themePaletteCacheKey{
+		name:       theme.Name,
+		background: theme.Background,
+		primary:    theme.Primary,
+		text:       theme.Text,
+		surface:    theme.Surface,
+	}
+	themePaletteCacheMu.RLock()
+	if cached, ok := themePaletteCache[key]; ok {
+		themePaletteCacheMu.RUnlock()
+		return cached
+	}
+	themePaletteCacheMu.RUnlock()
+
 	const gutterDarkenAmount = 0.08
 
 	addBg := theme.Background.Blend(theme.Success, 0.14)
@@ -71,7 +102,7 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 	}
 	applySyntaxThemeOverrides(theme, roleStyles)
 
-	return ThemePalette{
+	palette := ThemePalette{
 		roleStyles: roleStyles,
 		lineStyles: map[RenderedLineKind]t.Style{
 			RenderedLineFileHeader: {BackgroundColor: headerBg},
@@ -98,6 +129,13 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 		},
 		selectionBg: theme.Selection,
 	}
+	themePaletteCacheMu.Lock()
+	if len(themePaletteCache) > 64 {
+		clear(themePaletteCache)
+	}
+	themePaletteCache[key] = palette
+	themePaletteCacheMu.Unlock()
+	return palette
 }
 
 func (p ThemePalette) StyleForRole(role TokenRole) (t.SpanStyle, bool) {

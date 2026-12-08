@@ -75,11 +75,14 @@ func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
+	var diffBuf strings.Builder
+	diffBuf.WriteString(diff)
 	for _, path := range strings.Split(untracked, "\x00") {
 		if path == "" {
 			continue
 		}
-		info, err := os.Lstat(filepath.Join(repo, path))
+		full := filepath.Join(repo, path)
+		info, err := os.Lstat(full)
 		if err != nil {
 			return ReviewSnapshot{}, err
 		}
@@ -90,21 +93,16 @@ func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
 			continue
 		} // Never follow untracked symlinks.
 		if info.Size() > 2*1024*1024 {
-			diff += fmt.Sprintf("diff --git %s %s\nBinary files /dev/null and %s differ\n", strconv.Quote("a/"+path), strconv.Quote("b/"+path), strconv.Quote("b/"+path))
+			fmt.Fprintf(&diffBuf, "diff --git %s %s\nBinary files /dev/null and %s differ\n", strconv.Quote("a/"+path), strconv.Quote("b/"+path), strconv.Quote("b/"+path))
 			continue
 		}
-		cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "/dev/null", path)
-		cmd.Dir = repo
-		out, err := cmd.Output()
-		var exit *exec.ExitError
-		if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+		data, err := os.ReadFile(full)
+		if err != nil {
 			return ReviewSnapshot{}, err
 		}
-		if len(out) == 0 {
-			out = []byte(fmt.Sprintf("diff --git %s %s\nnew file mode 100644\n", strconv.Quote("a/"+path), strconv.Quote("b/"+path)))
-		}
-		diff += string(out)
+		appendUntrackedFileDiff(&diffBuf, path, data)
 	}
+	diff = diffBuf.String()
 	files, err := runGit(ctx, repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return ReviewSnapshot{}, err
@@ -120,6 +118,45 @@ func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
 	sort.Strings(paths)
 	snapshot := ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree", Files: paths}
 	return withContents(ctx, repo, snapshot, contentSource{rev: head}, contentSource{worktree: true})
+}
+
+// appendUntrackedFileDiff formats a new-file unified diff in-process without
+// spawning a git subprocess per untracked file.
+func appendUntrackedFileDiff(b *strings.Builder, path string, data []byte) {
+	aPath := formatDiffHeaderPath("a/", path)
+	bPath := formatDiffHeaderPath("b/", path)
+	fmt.Fprintf(b, "diff --git %s %s\nnew file mode 100644\n", aPath, bPath)
+	if len(data) == 0 {
+		return
+	}
+	if isBinary(data) {
+		fmt.Fprintf(b, "Binary files /dev/null and %s differ\n", bPath)
+		return
+	}
+	lines := splitLines(string(data))
+	fmt.Fprintf(b, "--- /dev/null\n+++ %s\n@@ -0,0 +1,%d @@\n", bPath, len(lines))
+	for _, line := range lines {
+		b.WriteByte('+')
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	if data[len(data)-1] != '\n' {
+		b.WriteString("\\ No newline at end of file\n")
+	}
+}
+
+func formatDiffHeaderPath(prefix, path string) string {
+	full := prefix + path
+	for i := 0; i < len(full); i++ {
+		c := full[i]
+		if c == '"' || c == '\\' || c < 0x20 || c == 0x7f {
+			return strconv.Quote(full)
+		}
+	}
+	if strings.Contains(full, " ") {
+		return strconv.Quote(full)
+	}
+	return full
 }
 
 // withContents captures the full text behind a diff; see captureContents.

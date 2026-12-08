@@ -20,17 +20,19 @@ const (
 )
 
 type startupConfig struct {
-	Sidebar        *bool   `yaml:"sidebar"`
-	ShowSymbols    *bool   `yaml:"show-symbols"`
-	Wrap           *bool   `yaml:"wrap"`
-	View           *string `yaml:"view"`
-	Theme          *string `yaml:"theme"`
-	IntralineStyle *string `yaml:"intraline-style"`
-	OpenUnread     *bool   `yaml:"open-unread"`
+	Sidebar          *bool   `yaml:"sidebar,omitempty"`
+	ShowSymbols      *bool   `yaml:"show-symbols,omitempty"`
+	Wrap             *bool   `yaml:"wrap,omitempty"`
+	IgnoreWhitespace *bool   `yaml:"ignore-whitespace,omitempty"`
+	View             *string `yaml:"view,omitempty"`
+	Theme            *string `yaml:"theme,omitempty"`
+	IntralineStyle   *string `yaml:"intraline-style,omitempty"`
+	OpenUnread       *bool   `yaml:"open-unread,omitempty"`
 }
 
 type startupFlagValues struct {
 	SidebarVisible, ShowSymbols, Wrap bool
+	IgnoreWhitespace                  bool
 	OpenUnread                        bool
 	ViewMode                          string
 	ThemeName                         string
@@ -127,6 +129,9 @@ func applyStartupConfig(values startupFlagValues, cfg startupConfig, explicitlyS
 	}
 	if cfg.Wrap != nil && !explicitlySet["wrap"] {
 		values.Wrap = *cfg.Wrap
+	}
+	if cfg.IgnoreWhitespace != nil && !explicitlySet["w"] && !explicitlySet["ignore-whitespace"] {
+		values.IgnoreWhitespace = *cfg.IgnoreWhitespace
 	}
 	if cfg.OpenUnread != nil && !explicitlySet["open-unread"] {
 		values.OpenUnread = *cfg.OpenUnread

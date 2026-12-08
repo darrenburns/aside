@@ -71,14 +71,37 @@ type DiffViewState struct {
 	sideDividerOverlayPing  t.Signal[int]
 	sideDividerOverlayMu    sync.Mutex
 	sideDividerOverlayTimer *time.Timer
+
+	// Cached wrapped-row prefix sums (recomputed only when content/width changes).
+	unifiedWrapRendered *RenderedFile
+	unifiedWrapWidth    int
+	unifiedWrapOffsets  []int
+
+	splitWrapSide      *SideBySideRenderedFile
+	splitWrapWidth     int
+	splitWrapHideSigns bool
+	splitWrapRatio     float64
+	splitWrapOffsets   []int
+
+	// Cached comment gap rails & first-both markers for the current comment ranges.
+	gapCacheUnified   *RenderedFile
+	gapCacheSplit     *SideBySideRenderedFile
+	gapCacheRanges    []DiffCommentRange
+	gapCacheOld       map[int]DiffCommentRange
+	gapCacheNew       map[int]DiffCommentRange
+	gapCacheFirstBoth map[int]bool
 }
 
 func NewDiffViewState(rendered *RenderedFile) *DiffViewState {
+	return NewDiffViewStatePair(rendered, buildSideBySideFromRendered(rendered))
+}
+
+func NewDiffViewStatePair(rendered *RenderedFile, sideBySide *SideBySideRenderedFile) *DiffViewState {
 	return &DiffViewState{
 		ScrollY:                t.NewSignal(0),
 		ScrollX:                t.NewSignal(0),
 		Rendered:               t.NewAnySignal(rendered),
-		SideBySide:             t.NewAnySignal(buildSideBySideFromRendered(rendered)),
+		SideBySide:             t.NewAnySignal(sideBySide),
 		SplitRatio:             t.NewSignal(0.5),
 		selectionTrack:         t.NewSignal(DiffSelectionTrackNone),
 		selectionAnchor:        t.NewAnySignal((*DiffSelectionPoint)(nil)),
@@ -100,6 +123,13 @@ func (s *DiffViewState) SetRenderedPair(rendered *RenderedFile, sideBySide *Side
 	}
 	s.Rendered.Set(rendered)
 	s.SideBySide.Set(sideBySide)
+	s.unifiedWrapRendered = nil
+	s.unifiedWrapOffsets = nil
+	s.splitWrapSide = nil
+	s.splitWrapOffsets = nil
+	s.gapCacheUnified = nil
+	s.gapCacheSplit = nil
+	s.gapCacheRanges = nil
 	s.sideDividerDragging.Set(false)
 	s.sideDividerDragOffset = 0
 	s.sideDividerLastResize.Set(0)

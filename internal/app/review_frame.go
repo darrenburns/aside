@@ -12,8 +12,36 @@ type viewerEmptySpaceHatch struct {
 func (v viewerEmptySpaceHatch) Build(t.BuildContext) t.Widget { return v }
 func (v viewerEmptySpaceHatch) GetStyle() t.Style             { return v.Style }
 func (v viewerEmptySpaceHatch) Render(ctx *t.RenderContext) {
-	for y := 0; y < ctx.Height; y++ {
-		for x := 0; x < ctx.Width; x++ {
+	if ctx.Width <= 0 || ctx.Height <= 0 {
+		return
+	}
+	clip := ctx.ClipBounds()
+	startY := max(0, clip.Y-ctx.Y)
+	endY := min(ctx.Height, clip.Y+clip.Height-ctx.Y)
+	startX := max(0, clip.X-ctx.X)
+	endX := min(ctx.Width, clip.X+clip.Width-ctx.X)
+	if startY >= endY || startX >= endX {
+		return
+	}
+	for y := startY; y < endY; y++ {
+		if y >= 1 && ctx.Width >= 3 {
+			// Rows below the top connector margin are covered by the opaque card
+			// body except for the 1-cell side margins.
+			if startX == 0 {
+				ctx.DrawStyledText(0, y, sideEmptyHatchRune, t.Style{
+					ForegroundColor: v.Foreground.ColorAt(ctx.Width, ctx.Height, 0, y),
+					BackgroundColor: v.Style.BackgroundColor,
+				})
+			}
+			if right := ctx.Width - 1; right >= startX && right < endX {
+				ctx.DrawStyledText(right, y, sideEmptyHatchRune, t.Style{
+					ForegroundColor: v.Foreground.ColorAt(ctx.Width, ctx.Height, right, y),
+					BackgroundColor: v.Style.BackgroundColor,
+				})
+			}
+			continue
+		}
+		for x := startX; x < endX; x++ {
 			ctx.DrawStyledText(x, y, sideEmptyHatchRune, t.Style{
 				ForegroundColor: v.Foreground.ColorAt(ctx.Width, ctx.Height, x, y),
 				BackgroundColor: v.Style.BackgroundColor,

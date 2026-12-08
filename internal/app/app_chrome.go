@@ -6,6 +6,38 @@ import (
 	t "github.com/darrenburns/terma"
 )
 
+type asideRoot struct {
+	t.Stack
+	app *Aside
+}
+
+func (r asideRoot) Build(t.BuildContext) t.Widget { return r }
+func (r asideRoot) ChildWidgets() []t.Widget      { return r.Children }
+func (r asideRoot) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
+	w := metrics.Box().ContentWidth()
+	if w > 0 && w != r.app.termWidth.Peek() {
+		r.app.termWidth.Set(w)
+	}
+}
+
+func (a *Aside) fileCommentCounts() map[string][3]int {
+	// [0]=open submitted, [1]=draft, [2]=resolved
+	counts := map[string][3]int{}
+	for _, thread := range a.review.Threads {
+		c := counts[thread.Anchor.Path]
+		switch {
+		case !thread.Submitted:
+			c[1]++
+		case thread.Status == "resolved":
+			c[2]++
+		default:
+			c[0]++
+		}
+		counts[thread.Anchor.Path] = c
+	}
+	return counts
+}
+
 func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	_ = a.version.Get()
 	theme := ctx.Theme()
@@ -15,7 +47,11 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	if id, ok := ctx.Focused().(t.Identifiable); ok && id.WidgetID() == viewerScrollID {
 		thumb = theme.Primary
 	}
-	right := t.Dock{Top: []t.Widget{a.viewerTitle(theme)}, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
+	viewerTop := []t.Widget{a.viewerTitle(theme)}
+	if bar := a.buildViewerPromptBar(theme); bar != nil {
+		viewerTop = append(viewerTop, bar)
+	}
+	right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
 		t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
 		t.Spacer{},
 	}}, app: a}}
@@ -29,16 +65,21 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 			DividerBackground: theme.Background, DividerForeground: t.NewGradient(theme.Background, divider, theme.Background).WithAngle(0),
 			DividerFocusForeground: t.NewGradient(theme.Background, theme.Accent, theme.Background).WithAngle(0),
 			Hover:                  func(e t.HoverEvent) { a.dividerHovered.Set(e.Type == t.HoverEnter) },
-			OnExitFocus:            func() { a.dividerActive.Set(false); t.RequestFocus(filesTreeID) },
+			MouseUp:                func(t.MouseEvent) { a.persistUIPrefs() },
+			OnExitFocus:            func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
 			First:                  a.buildSidebar(ctx, theme), Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 		}
 	}
+	switcherWidth := 76
+	if tw := a.termWidth.Get(); tw > 0 {
+		switcherWidth = min(76, max(32, tw-4))
+	}
 	footer := []t.Widget{asideStatusBar{app: a}}
-	return t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
+	return asideRoot{Stack: t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
 		t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
 		t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
-		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(76)}},
-	}}
+		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
+	}}, app: a}
 }
 
 // The header says where you are and flags what needs you elsewhere; keys and
@@ -86,7 +127,7 @@ func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
 	if a.compareFrom != "" {
 		spans = append(spans, t.ColorSpan("  since "+shortID(a.compareFrom), theme.Warning))
 	}
-	location := t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}
+	location := ellipsisText{Text: t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}}
 	if len(a.worktrees) > 1 {
 		location.Click = func(t.MouseEvent) { a.openSwitcher() }
 	}
@@ -123,27 +164,78 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		},
 		OnSelect: func(n DiffTreeNodeData, _ []DiffTreeNodeData) { a.openTreeFile(n) }, Style: t.Style{Width: t.Flex(1)}}
 	focused := ctx.IsFocused(fileTree)
+	commentCounts := a.fileCommentCounts()
 	fileTree.RenderNode = func(n DiffTreeNodeData, c t.TreeNodeContext) t.Widget {
 		rowStyle := t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}}
-		textStyle := t.Style{Width: t.Flex(1), ForegroundColor: theme.Text, Strikethrough: !n.IsDir && a.isSeen(n.Path)}
+		fg := theme.Text
 		if n.IsDir {
-			textStyle.ForegroundColor = theme.TextMuted
+			fg = theme.TextMuted
 		}
 		if c.Active {
 			rowStyle.BackgroundColor = theme.ActiveCursor.WithAlpha(.25)
 			if focused {
 				rowStyle.BackgroundColor = theme.ActiveCursor
-				textStyle.ForegroundColor = theme.SelectionText
+				fg = theme.SelectionText
 			}
 		}
+		seen := !n.IsDir && a.isSeen(n.Path)
 		name := singleLine(n.Name)
 		if n.IsDir {
 			name += "/"
 		}
-		label := t.Text{Content: name, Style: textStyle}
+		var nameSpans []t.Span
+		if !n.IsDir {
+			if badge, kind := diffFileStatus(n.File); badge != "" {
+				badgeColor := theme.Warning
+				switch kind {
+				case diffFileStatusAdded:
+					badgeColor = theme.Success
+				case diffFileStatusDeleted:
+					badgeColor = theme.Error
+				case diffFileStatusRenamed:
+					badgeColor = theme.Info
+				}
+				if c.Active && focused {
+					badgeColor = theme.SelectionText
+				}
+				nameSpans = append(nameSpans, t.StyledSpan(badge, t.SpanStyle{Foreground: badgeColor, Bold: true}), t.PlainSpan(" "))
+			}
+		}
 		if match := t.MatchString(name, a.filter.GetText(), t.FilterOptions{Mode: t.FilterFuzzy}); a.filter.GetText() != "" && match.Matched {
-			label.Content = ""
-			label.Spans = t.HighlightSpans(name, match.Ranges, t.MatchHighlightStyle(theme))
+			hl := t.HighlightSpans(name, match.Ranges, t.MatchHighlightStyle(theme))
+			for i := range hl {
+				if !hl[i].Style.Foreground.IsSet() {
+					hl[i].Style.Foreground = fg
+				}
+				if seen {
+					hl[i].Style.Strikethrough = true
+				}
+			}
+			nameSpans = append(nameSpans, hl...)
+		} else {
+			nameSpans = append(nameSpans, t.StyledSpan(name, t.SpanStyle{Foreground: fg, Strikethrough: seen}))
+		}
+		label := ellipsisText{Text: t.Text{Spans: nameSpans, Style: t.Style{Width: t.Flex(1)}}}
+		var trailing []t.Span
+		if !n.IsDir {
+			cc := commentCounts[n.Path]
+			activeComments := cc[0] + cc[1]
+			if activeComments > 0 {
+				badgeColor := theme.Info
+				if cc[0] == 0 && cc[1] > 0 {
+					badgeColor = theme.Warning
+				}
+				if c.Active && focused {
+					badgeColor = theme.SelectionText
+				}
+				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
+			} else if cc[2] > 0 {
+				badgeColor := theme.TextMuted
+				if c.Active && focused {
+					badgeColor = theme.SelectionText
+				}
+				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc[2]), badgeColor))
+			}
 		}
 		stats := changeStatSpans(n.Additions, n.Deletions, theme)
 		if n.IsDir {
@@ -156,7 +248,15 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				stats[i].Style.Foreground = theme.SelectionText
 			}
 		}
-		return t.Row{Style: rowStyle, Children: []t.Widget{label, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: stats}}}
+		if len(trailing) > 0 && len(stats) > 0 {
+			trailing = append(trailing, t.PlainSpan(" "))
+		}
+		trailing = append(trailing, stats...)
+		children := []t.Widget{label}
+		if len(trailing) > 0 {
+			children = append(children, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: trailing})
+		}
+		return t.Row{Style: rowStyle, Children: children}
 	}
 	add, del := 0, 0
 	for _, p := range a.paths {
@@ -170,15 +270,18 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	if a.compareFrom != "" {
 		mode = "Since " + shortID(a.compareFrom)
 	}
+	if a.ignoreWhitespace.Get() {
+		mode += " (-w)"
+	}
 	top := []t.Widget{t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
-		t.Text{Content: fmt.Sprintf("%s · %d", mode, len(a.paths)), Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}}, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: changeStatSpans(add, del, theme)},
+		ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(fmt.Sprintf("%s · %d", mode, len(a.paths)), theme.TextMuted)}, Style: t.Style{Width: t.Flex(1)}}}, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: changeStatSpans(add, del, theme)},
 	}}}
 	if seen, total := a.seenProgress(); seen > 0 {
 		top = append(top, t.Text{Content: fmt.Sprintf(" %d/%d seen · %d%%", seen, total, 100*seen/max(1, total)), Style: t.Style{ForegroundColor: theme.Success}})
 	}
 	if a.filtering.Get() || a.filter.GetText() != "" {
 		top = append(top, t.TextInput{ID: filterID, State: a.filter, Placeholder: "Filter files…", Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface},
-			OnChange: func(string) { a.rebuildFiles(); a.bump() }, ExtraKeybinds: []t.Keybind{
+			OnChange: func(string) { a.onFilterChange() }, ExtraKeybinds: []t.Keybind{
 				{Key: "escape", Name: "Clear filter", Action: a.clearFilter},
 				{Key: "enter", Name: "Browse", Action: func() { a.filtering.Set(false); t.RequestFocus(filesTreeID) }},
 				{Key: "down", Hidden: true, Action: func() { a.nextFile(1) }},

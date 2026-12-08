@@ -3,11 +3,15 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,15 +25,20 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 	if !ok || !ok2 {
 		return nil, errors.New("unknown snapshot")
 	}
+	fromDoc, err := store.snapshotDocument(from)
+	if err != nil {
+		return nil, err
+	}
+	toDoc, err := store.snapshotDocument(to)
+	if err != nil {
+		return nil, err
+	}
 	paths := map[string]bool{}
-	for _, snap := range []ReviewSnapshot{from, to} {
-		doc, err := snapshotDocument(snap)
-		if err != nil {
-			return nil, err
-		}
-		for _, file := range doc.Files {
-			paths[file.DisplayPath] = true
-		}
+	for _, file := range fromDoc.Files {
+		paths[file.DisplayPath] = true
+	}
+	for _, file := range toDoc.Files {
+		paths[file.DisplayPath] = true
 	}
 	// Files outside both diffs can still differ when the base commit moved.
 	if fromTree, toTree := snapshotTree(from), snapshotTree(to); fromTree != toTree {
@@ -50,22 +59,66 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 		sorted = append(sorted, path)
 	}
 	sort.Strings(sorted)
+
+	// Fast lookup of stored blob IDs so unchanged files with identical blob IDs
+	// skip disk reads and diffing altogether.
+	fromBlobs := make(map[string]SnapshotFile, len(from.Contents))
+	for _, entry := range from.Contents {
+		fromBlobs[entry.Path] = entry
+	}
+	toBlobs := make(map[string]SnapshotFile, len(to.Contents))
+	for _, entry := range to.Contents {
+		toBlobs[entry.Path] = entry
+	}
+
+	type compareResult struct {
+		file *DiffFile
+		err  error
+	}
+	results := make([]compareResult, len(sorted))
+	workers := min(len(sorted), max(1, min(8, runtime.GOMAXPROCS(0)*2)))
+	jobs := make(chan int, len(sorted))
+	for i := range sorted {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				path := sorted[idx]
+				fe, hasFE := fromBlobs[path]
+				te, hasTE := toBlobs[path]
+				if hasFE && hasTE && fe.Missing == "" && te.Missing == "" && fe.New == te.New {
+					continue
+				}
+				fromLines, fromExists, _, fromErr := store.snapshotTextWithDoc(r, fromID, path, "new", fromDoc)
+				toLines, toExists, _, toErr := store.snapshotTextWithDoc(r, toID, path, "new", toDoc)
+				if err := errors.Join(fromErr, toErr); err != nil {
+					results[idx] = compareResult{file: &DiffFile{DisplayPath: path, OldPath: path, NewPath: path, Note: "Cannot compare this file: " + strings.TrimPrefix(err.Error(), "full text unavailable: ")}}
+					continue
+				}
+				if fromExists == toExists && slices.Equal(fromLines, toLines) {
+					continue
+				}
+				file, err := diffTexts(path, fromLines, toLines, fromExists, toExists)
+				results[idx] = compareResult{file: file, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+
 	doc := &DiffDocument{}
-	for _, path := range sorted {
-		fromLines, fromExists, _, fromErr := store.snapshotText(r, fromID, path, "new")
-		toLines, toExists, _, toErr := store.snapshotText(r, toID, path, "new")
-		if err := errors.Join(fromErr, toErr); err != nil {
-			doc.Files = append(doc.Files, &DiffFile{DisplayPath: path, OldPath: path, NewPath: path, Note: "Cannot compare this file: " + strings.TrimPrefix(err.Error(), "full text unavailable: ")})
-			continue
+	for _, res := range results {
+		if res.err != nil {
+			return nil, res.err
 		}
-		if fromExists == toExists && strings.Join(fromLines, "\n") == strings.Join(toLines, "\n") {
-			continue
+		if res.file != nil {
+			doc.Files = append(doc.Files, res.file)
 		}
-		file, err := diffTexts(path, fromLines, toLines, fromExists, toExists)
-		if err != nil {
-			return nil, err
-		}
-		doc.Files = append(doc.Files, file)
 	}
 	return doc, nil
 }
@@ -73,6 +126,28 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 // diffTexts uses Git's own diff (outside any repository) so comparisons match
 // the algorithm and hunk shapes of the captured diffs.
 func diffTexts(path string, oldLines, newLines []string, hasOld, hasNew bool) (*DiffFile, error) {
+	if !hasOld && hasNew {
+		file := &DiffFile{DisplayPath: path, NewPath: path, Additions: len(newLines)}
+		if len(newLines) > 0 {
+			hunk := DiffHunk{Header: fmt.Sprintf("@@ -0,0 +1,%d @@", len(newLines)), OldStart: 0, OldCount: 0, NewStart: 1, NewCount: len(newLines), Lines: make([]DiffLine, len(newLines))}
+			for i, l := range newLines {
+				hunk.Lines[i] = DiffLine{Kind: DiffLineAdd, Content: l, NewLine: i + 1}
+			}
+			file.Hunks = []DiffHunk{hunk}
+		}
+		return file, nil
+	}
+	if hasOld && !hasNew {
+		file := &DiffFile{DisplayPath: path, OldPath: path, Deletions: len(oldLines)}
+		if len(oldLines) > 0 {
+			hunk := DiffHunk{Header: fmt.Sprintf("@@ -1,%d +0,0 @@", len(oldLines)), OldStart: 1, OldCount: len(oldLines), NewStart: 0, NewCount: 0, Lines: make([]DiffLine, len(oldLines))}
+			for i, l := range oldLines {
+				hunk.Lines[i] = DiffLine{Kind: DiffLineRemove, Content: l, OldLine: i + 1}
+			}
+			file.Hunks = []DiffHunk{hunk}
+		}
+		return file, nil
+	}
 	dir, err := os.MkdirTemp("", "aside-compare-")
 	if err != nil {
 		return nil, err

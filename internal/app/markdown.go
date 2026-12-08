@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -28,15 +29,55 @@ type markdownRenderer struct {
 	summary bool
 }
 
+type markdownBodyCacheKey struct {
+	body       string
+	themeName  string
+	background t.Color
+	primary    t.Color
+	text       t.Color
+	surface    t.Color
+}
+
+var (
+	markdownCacheMu      sync.RWMutex
+	markdownBodyCache    = map[markdownBodyCacheKey]t.Widget{}
+	markdownSummaryCache = map[string]string{}
+)
+
 // markdownBody renders one comment message.
 func markdownBody(body string, theme t.ThemeData) t.Widget {
+	key := markdownBodyCacheKey{
+		body:       body,
+		themeName:  theme.Name,
+		background: theme.Background,
+		primary:    theme.Primary,
+		text:       theme.Text,
+		surface:    theme.Surface,
+	}
+	markdownCacheMu.RLock()
+	if cached, ok := markdownBodyCache[key]; ok {
+		markdownCacheMu.RUnlock()
+		return cached
+	}
+	markdownCacheMu.RUnlock()
+
 	source := []byte(body)
 	r := markdownRenderer{source: source, theme: theme, palette: NewThemePalette(theme)}
 	blocks := r.blocks(markdownParser.Parse(text.NewReader(source)), false)
+	var widget t.Widget
 	if len(blocks) == 1 {
-		return blocks[0]
+		widget = blocks[0]
+	} else {
+		widget = t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: blocks}
 	}
-	return t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: blocks}
+
+	markdownCacheMu.Lock()
+	if len(markdownBodyCache) > 256 {
+		clear(markdownBodyCache)
+	}
+	markdownBodyCache[key] = widget
+	markdownCacheMu.Unlock()
+	return widget
 }
 
 func (r markdownRenderer) blocks(parent ast.Node, tight bool) []t.Widget {
@@ -270,6 +311,13 @@ func plainText(spans []t.Span) string {
 // markdownSummary is a one-line preview: the first line of text with Markdown
 // syntax removed.
 func markdownSummary(body string) string {
+	markdownCacheMu.RLock()
+	if cached, ok := markdownSummaryCache[body]; ok {
+		markdownCacheMu.RUnlock()
+		return cached
+	}
+	markdownCacheMu.RUnlock()
+
 	source := []byte(body)
 	r := markdownRenderer{source: source, summary: true}
 	var line string
@@ -287,6 +335,13 @@ func markdownSummary(body string) string {
 		}
 		return ast.WalkContinue, nil
 	})
+
+	markdownCacheMu.Lock()
+	if len(markdownSummaryCache) > 512 {
+		clear(markdownSummaryCache)
+	}
+	markdownSummaryCache[body] = line
+	markdownCacheMu.Unlock()
 	return line
 }
 

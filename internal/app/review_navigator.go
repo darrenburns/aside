@@ -55,7 +55,14 @@ func (a *Aside) fileRank(path string) int {
 // navigatorThreads orders every thread by file, as the sidebar lists files,
 // then by position within the file. [ and ] follow the same order.
 func (a *Aside) navigatorThreads() []ReviewThread {
-	threads := append([]ReviewThread(nil), a.review.Threads...)
+	hideResolved := a.hideResolved.Peek()
+	threads := make([]ReviewThread, 0, len(a.review.Threads))
+	for _, thread := range a.review.Threads {
+		if hideResolved && thread.Submitted && thread.Status == "resolved" {
+			continue
+		}
+		threads = append(threads, thread)
+	}
 	line := func(anchor ReviewAnchor) int {
 		old, new := anchor.Ranges()
 		if new.valid() {
@@ -171,9 +178,15 @@ func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color)
 }
 
 func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files t.Widget) t.Widget {
-	items := a.reviewList.Items.Get()
-	if len(items) == 0 {
+	if len(a.review.Threads) == 0 {
 		return files
+	}
+	items := a.reviewList.Items.Get()
+	resolvedCount := 0
+	for _, thread := range a.review.Threads {
+		if thread.Submitted && thread.Status == "resolved" {
+			resolvedCount++
+		}
 	}
 	open := 0
 	for _, thread := range items {
@@ -272,12 +285,38 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 	header := t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
 		navigatorHeader{Text: t.Text{Content: "Comments", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1)}}, total: len(items), open: open, drafts: drafts, theme: theme},
 	}}
-	navigator := t.Dock{Top: []t.Widget{header}, Body: t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}}
+	navTop := []t.Widget{header}
+	if resolvedCount > 0 {
+		toggle := func(t.MouseEvent) { a.toggleHideResolved() }
+		var toggleSpans []t.Span
+		if a.hideResolved.Get() {
+			toggleSpans = []t.Span{
+				t.ColorSpan(fmt.Sprintf("▸ %d hidden · ", resolvedCount), theme.TextMuted),
+				t.ColorSpan("Show (H)", theme.Primary),
+			}
+		} else {
+			toggleSpans = []t.Span{
+				t.ColorSpan(fmt.Sprintf("▾ %d resolved · ", resolvedCount), theme.TextMuted),
+				t.ColorSpan("Hide (H)", theme.TextMuted),
+			}
+		}
+		navTop = append(navTop, t.Row{ID: "aside-toggle-resolved", Click: toggle, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
+			ellipsisText{Text: t.Text{Spans: toggleSpans, Click: toggle, Style: t.Style{Width: t.Flex(1)}}},
+		}})
+	}
+	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}
+	if len(items) == 0 {
+		body = t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsetsXY(1, 1)}, Children: []t.Widget{
+			t.Text{Content: "No open comments · press H to show resolved", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
+		}}
+	}
+	navigator := t.Dock{Top: navTop, Body: body}
 	return t.SplitPane{
 		ID: reviewSplitID, DisableFocus: !a.reviewDividerActive.Get(), State: a.reviewSplit, Orientation: t.SplitVertical, MinPaneSize: 5, DividerSize: 1,
 		DividerForeground: theme.Border, DividerFocusForeground: theme.Primary, DividerBackground: theme.Background,
 		First: files, Second: navigator, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
-		OnExitFocus: func() { a.reviewDividerActive.Set(false); t.RequestFocus(reviewListID) },
+		MouseUp:     func(t.MouseEvent) { a.persistUIPrefs() },
+		OnExitFocus: func() { a.reviewDividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(reviewListID) },
 	}
 }
 

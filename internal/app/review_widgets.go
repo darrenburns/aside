@@ -102,16 +102,24 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		if len(after[end]) == 0 && end != count {
 			continue
 		}
-		u, s := *unified, *split
+		var u *RenderedFile
+		var s *SideBySideRenderedFile
 		if mode == DiffLayoutUnified {
-			u.Lines = unified.Lines[start:end]
-			s = *buildSideBySideFromRendered(&u)
+			uc := *unified
+			uc.Lines = unified.Lines[start:end]
+			u = &uc
 		} else {
-			s.Rows = split.Rows[start:end]
-			u.Lines = nil
+			sc := *split
+			sc.Rows = split.Rows[start:end]
+			s = &sc
+			uc := *unified
+			uc.Lines = nil
+			u = &uc
 		}
-		state := NewDiffViewState(&u)
-		state.SetRenderedPair(&u, &s)
+		// uc := *unified and sc := *split preserve full-file width and gutter
+		// metrics on every section so horizontal scrolling and line-number columns
+		// stay aligned across comment cards.
+		state := NewDiffViewStatePair(u, s)
 		sections = append(sections, reviewSection{Code: state, Start: start})
 		sections = append(sections, after[end]...)
 		start = end
@@ -156,9 +164,11 @@ func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	}
 	a.revealPendingComment()
 	a.revealCursor()
+	a.applyPendingAnchorScroll()
 }
 func (a *Aside) buildReviewContent() t.Widget {
 	ranges := a.commentRanges()
+	mode := a.displayMode()
 	children := make([]t.Widget, 0, len(a.sections))
 	for i, section := range a.sections {
 		if section.Composer {
@@ -174,7 +184,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, Embedded: true, OnSelectionStart: func() { a.cursor = nil; a.selectCode(state) }, OnExpandGap: a.expandGap, LayoutMode: a.mode.Get(), HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.cursor = nil; a.selectCode(state) }, OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
 		if a.largeDiffHidden(a.files[a.active]) {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = largeDiffPlaceholder{app: a, message: code}
@@ -182,6 +192,29 @@ func (a *Aside) buildReviewContent() t.Widget {
 		children = append(children, code)
 	}
 	return reviewContent{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: children}, app: a}
+}
+
+func (a *Aside) embeddedScrollBridge(state *DiffViewState) func(localX, localY int) (viewportY, viewportHeight int, scrollY func(int) bool, scrollX func(int) bool, ok bool) {
+	return func(localX, localY int) (int, int, func(int) bool, func(int) bool, bool) {
+		bounds, ok := a.codeBounds[state]
+		if !ok || a.reviewViewportHeight <= 0 {
+			return 0, 0, nil, nil, false
+		}
+		viewportY := bounds.Y + localY - a.scroll.Offset.Peek()
+		scrollY := func(delta int) bool {
+			if delta == 0 {
+				return false
+			}
+			cur := a.scroll.Offset.Peek()
+			next := clampInt(cur+delta, 0, max(0, a.reviewContentHeight-a.reviewViewportHeight))
+			if next == cur {
+				return false
+			}
+			a.scroll.Offset.Set(next)
+			return true
+		}
+		return viewportY, a.reviewViewportHeight, scrollY, a.scrollHorizontal, true
+	}
 }
 
 // largeDiffPlaceholder stands in for a collapsed large diff: its message, and
@@ -215,6 +248,96 @@ func (a *Aside) clearSelection() {
 	}
 }
 
+func (a *Aside) isThreadCollapsed(thread ReviewThread) bool {
+	if !thread.Submitted || thread.Status != "resolved" {
+		return false
+	}
+	if a.editing.Peek() && a.activeThread == thread.ID && a.compose != composeNew {
+		return false
+	}
+	return !a.expandedResolved[thread.ID]
+}
+
+func (a *Aside) toggleThreadExpanded(id string) {
+	if a.editing.Peek() {
+		return
+	}
+	a.activeThread = id
+	if a.expandedResolved[id] {
+		delete(a.expandedResolved, id)
+	} else {
+		a.expandedResolved[id] = true
+	}
+	a.scrollToThread(id)
+	a.bump()
+}
+
+// dedentText strips common leading indentation from outdated code quotes after
+// expanding tabs so deeply indented snippets stay readable inside cards.
+func dedentText(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.ReplaceAll(line, "\t", "    ")
+	}
+	start, end := 0, len(lines)
+	for start < end && strings.TrimSpace(lines[start]) == "" {
+		start++
+	}
+	for end > start && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	lines = lines[start:end]
+	if len(lines) == 0 {
+		return ""
+	}
+	minIndent := -1
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indent := 0
+		for indent < len(line) && line[indent] == ' ' {
+			indent++
+		}
+		if minIndent < 0 || indent < minIndent {
+			minIndent = indent
+		}
+	}
+	if minIndent > 0 {
+		for i, line := range lines {
+			if len(line) >= minIndent {
+				lines[i] = line[minIndent:]
+			} else {
+				lines[i] = strings.TrimLeft(line, " ")
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+type collapsedResolvedBar struct {
+	t.Row
+	app      *Aside
+	threadID string
+}
+
+func (b collapsedResolvedBar) Build(t.BuildContext) t.Widget { return b }
+func (b collapsedResolvedBar) ChildWidgets() []t.Widget      { return b.Children }
+func (b collapsedResolvedBar) WidgetID() string              { return "collapsed-" + b.threadID }
+func (b collapsedResolvedBar) IsFocusable() bool             { return !b.app.editing.Peek() }
+func (b collapsedResolvedBar) OnKey(t.KeyEvent) bool         { return false }
+func (b collapsedResolvedBar) Keybinds() []t.Keybind {
+	if b.app.editing.Get() {
+		return nil
+	}
+	return []t.Keybind{
+		{Key: "enter", Name: "Expand resolved comment", Hidden: true, Action: func() { b.app.toggleThreadExpanded(b.threadID) }},
+		{Key: " ", Name: "Expand resolved comment", Hidden: true, Action: func() { b.app.toggleThreadExpanded(b.threadID) }},
+		{Key: "x", Name: "Reopen", Hidden: true, Action: func() { b.app.activeThread = b.threadID; b.app.toggleResolved() }},
+		{Key: "e", Name: "Reply", Hidden: true, Action: func() { b.app.activeThread = b.threadID; b.app.beginReply() }},
+	}
+}
+
 type reviewCard struct {
 	app       *Aside
 	thread    ReviewThread
@@ -244,18 +367,37 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if thread.Kind == "explanation" {
 		kind = "Explanation"
 	}
-	rangeLabel := "· " + a.Label()
+	if c.app.isThreadCollapsed(thread) {
+		return c.buildCollapsed(theme, border, focused)
+	}
+	_, placed := c.app.displayAnchor(a)
+	hasConnector := !c.stacked && c.connected && placed && a.Path == c.app.active
+	toggleClick := func(t.MouseEvent) { c.app.toggleThreadExpanded(thread.ID) }
+	focusClick := func(t.MouseEvent) { c.app.focusComment(thread.ID) }
+	headerChildren := []t.Widget{}
+	if thread.Submitted && thread.Status == "resolved" {
+		headerChildren = append(headerChildren, t.Text{Content: "▾", Click: toggleClick, Style: t.Style{Bold: true, ForegroundColor: border}})
+	}
+	if hasConnector {
+		headerChildren = append(headerChildren,
+			t.Text{ID: "anchor-" + thread.ID, Content: kind, Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}},
+		)
+	} else {
+		headerChildren = append(headerChildren,
+			t.Text{Content: kind, Click: focusClick, Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
+			t.Text{ID: "anchor-" + thread.ID, Content: "· " + a.Label(), Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: border}},
+		)
+	}
+	headerChildren = append(headerChildren,
+		t.Text{Content: " " + status + " ", Style: t.Style{Bold: true, ForegroundColor: color, BackgroundColor: theme.Background}},
+	)
 	children := []t.Widget{
-		t.Row{Spacing: 1, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
-			t.Text{Content: kind, Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
-			t.Text{ID: "anchor-" + thread.ID, Content: rangeLabel, Wrap: t.WrapSoft, Click: func(t.MouseEvent) { c.app.focusComment(thread.ID) }, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: border}},
-			t.Text{Content: " " + status + " ", Style: t.Style{Bold: true, ForegroundColor: color, BackgroundColor: theme.Background}},
-		}},
+		t.Row{Spacing: 1, Style: t.Style{Width: t.Flex(1)}, Children: headerChildren},
 	}
 	if a.Snapshot != c.app.review.Current {
 		children = append(children,
 			t.Text{Content: "OUTDATED · original snapshot " + a.Snapshot[:8], Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Warning}},
-			t.Text{Content: safeText(a.Quote), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, ForegroundColor: theme.TextMuted}},
+			t.Text{Content: dedentText(safeText(a.Quote)), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, ForegroundColor: theme.TextMuted}},
 		)
 	}
 	editing := c.app.editing.Get() && c.app.activeThread == thread.ID && c.app.compose != composeNew
@@ -264,8 +406,10 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		// The editor replaces the draft text it is revising.
 		messages = messages[:len(messages)-1]
 	}
-	for _, message := range messages {
-		children = append(children, t.Spacer{Height: t.Cells(1)})
+	for i, message := range messages {
+		if i > 0 {
+			children = append(children, t.Spacer{Height: t.Cells(1)})
+		}
 		children = append(children,
 			t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Secondary}},
 			markdownBody(message.Body, theme),
@@ -328,9 +472,17 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			t.Text{Content: "Discard this draft? It has not been shared and cannot be recovered.", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
 			t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 	} else {
-		children = append(children, t.Spacer{Height: t.Cells(1)}, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		if !thread.Submitted {
-			children = append(children, shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit feedback", OnPress: c.app.exportFeedback, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"})
+			submitBtn := shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit feedback", OnPress: c.app.exportFeedback, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"}
+			// Fit Edit, Discard, and Submit feedback on one row when the viewer has room.
+			if c.app.wideViewer.Get() {
+				actions = append(actions, submitBtn)
+				children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
+			} else {
+				children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions}, submitBtn)
+			}
+		} else {
+			children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		}
 	}
 	card := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsetsXY(1, 0), Border: t.RoundedBorder(border), BackgroundColor: theme.Surface}, Children: children}
@@ -339,6 +491,78 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		return hatchedFrame(theme, card, t.Spacer{Height: t.Cells(0)})
 	}
 	return c.app.anchorFrame(theme, card, a, focused, c.connected)
+}
+
+func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bool) t.Widget {
+	thread := c.thread
+	barBg := theme.Surface
+	if focused {
+		barBg = theme.Surface.Blend(theme.Primary, .14)
+	}
+	author := ""
+	if len(thread.Messages) > 0 {
+		author = safeText(thread.Messages[0].Author)
+	}
+	summary := reviewEntrySummary(thread)
+	kindColor := theme.TextMuted
+	if focused {
+		kindColor = theme.Text
+	}
+	spans := []t.Span{
+		t.StyledSpan("▸ ", t.SpanStyle{Foreground: border, Bold: focused}),
+		t.StyledSpan(reviewEntryKind(thread), t.SpanStyle{Foreground: kindColor, Bold: focused}),
+		t.ColorSpan(" · "+thread.Anchor.Label(), border),
+	}
+	if author != "" {
+		spans = append(spans, t.ColorSpan(" · "+author, theme.Secondary))
+	}
+	if summary != "" {
+		spans = append(spans, t.ColorSpan(": "+summary, theme.TextMuted))
+	}
+	expand := func(t.MouseEvent) { c.app.toggleThreadExpanded(thread.ID) }
+	bar := collapsedResolvedBar{
+		Row: t.Row{
+			Click: expand,
+			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: barBg},
+			Children: []t.Widget{
+				t.Text{Content: "▎", Click: expand, Style: t.Style{ForegroundColor: border, BackgroundColor: barBg}},
+				t.Spacer{Width: t.Cells(1)},
+				ellipsisText{Text: t.Text{ID: "anchor-" + thread.ID, Spans: spans, Click: expand, Style: t.Style{Width: t.Flex(1)}}},
+				t.Spacer{Width: t.Cells(1)},
+				t.Text{Content: " RESOLVED ", Click: expand, Style: t.Style{Bold: true, ForegroundColor: theme.Success, BackgroundColor: theme.Background}},
+			},
+		},
+		app:      c.app,
+		threadID: thread.ID,
+	}
+	return hatchedFrame(theme, bar, t.Spacer{Height: t.Cells(0)})
+}
+
+// composerHeight auto-grows the comment TextArea between 3 and 12 text lines
+// (plus 2 border rows) based on current text and available width.
+func (a *Aside) composerHeight() int {
+	// Subscribe to Content so typing/newlines trigger a rebuild of the composer.
+	graphemes := a.editor.Content.Get()
+	innerWidth := a.reviewViewportWidth - 8
+	if innerWidth < 24 {
+		innerWidth = 60
+	}
+	lines := 1
+	col := 0
+	for _, g := range graphemes {
+		if g == "\n" {
+			lines++
+			col = 0
+			continue
+		}
+		col++
+		if col > innerWidth {
+			lines++
+			col = 1
+		}
+	}
+	contentRows := clampInt(lines, 3, 12)
+	return contentRows + 2
 }
 
 // inlineComposer is shared by new code comments and replies within a thread.
@@ -359,11 +583,19 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 		label = "New comment · " + a.pending.Label()
 		saveLabel = "Save draft"
 	}
+	scrollStep := max(1, a.reviewViewportHeight/2)
+	if scrollStep < 4 {
+		scrollStep = 6
+	}
 	content := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{
 		t.Text{Content: label, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Primary}},
-		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(4), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, Border: t.RoundedBorder(theme.Border)}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
+		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(a.composerHeight()), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, Border: t.RoundedBorder(theme.Border)}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
 			{Key: "ctrl+s", Name: saveLabel, Hidden: true, Action: a.saveComment},
 			{Key: "escape", Name: "Cancel", Hidden: true, Action: a.cancelComment},
+			{Key: "ctrl+u", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
+			{Key: "ctrl+d", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
+			{Key: "pgup", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
+			{Key: "pgdown", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
 		}},
 		t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 			shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"},
@@ -378,9 +610,15 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 }
 
 func (c inlineComposer) Keybinds() []t.Keybind {
+	scrollStep := max(1, c.app.reviewViewportHeight/2)
+	if scrollStep < 4 {
+		scrollStep = 6
+	}
 	return []t.Keybind{
 		{Key: "ctrl+s", Hidden: true, Action: c.app.saveComment},
 		{Key: "escape", Hidden: true, Action: c.app.cancelComment},
+		{Key: "ctrl+u", Hidden: true, Action: func() { c.app.scroll.ScrollUp(scrollStep) }},
+		{Key: "ctrl+d", Hidden: true, Action: func() { c.app.scroll.ScrollDown(scrollStep) }},
 	}
 }
 

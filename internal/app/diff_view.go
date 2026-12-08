@@ -2,6 +2,8 @@ package app
 
 import (
 	"math"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -14,8 +16,10 @@ import (
 // DiffView is a purpose-built diff renderer with fixed gutter and scroll support.
 type DiffView struct {
 	CommentRanges    []DiffCommentRange
+	SearchHighlights DiffSearchHighlights
 	commentTheme     t.ThemeData
 	Embedded         bool // The parent owns scrolling and positions this code section.
+	EmbeddedScroll   func(localX, localY int) (viewportY, viewportHeight int, scrollY func(int) bool, scrollX func(int) bool, ok bool)
 	OnSelectionStart func()
 	// OnExpandGap receives the hidden unchanged run whose header was clicked.
 	OnExpandGap     func(gap int)
@@ -114,6 +118,11 @@ func (d DiffView) OnMouseMove(event t.MouseEvent) {
 		return
 	}
 	if d.Embedded {
+		if d.EmbeddedScroll != nil {
+			d.State.SetSelectionPointer(event.LocalX, event.LocalY)
+			d.runEmbeddedSelectionAutoscrollTick()
+			return
+		}
 		if point, ok := d.selectionDragPoint(event); ok {
 			d.State.UpdateSelection(point)
 		}
@@ -390,7 +399,13 @@ func (d DiffView) unifiedLineAtMouseRow(localY int) (rowIdx int, line RenderedDi
 	}
 	contentRow := d.mouseContentRow(localY)
 	if d.HardWrap {
-		return wrappedLineAtRowWithIndex(rendered.Lines, max(1, d.State.ViewportWidth()-renderedGutterWidth(rendered, d.HideChangeSigns)), contentRow)
+		wrapWidth := max(1, d.State.ViewportWidth()-renderedGutterWidth(rendered, d.HideChangeSigns))
+		offsets := d.State.unifiedWrapPrefixSums(rendered, wrapWidth)
+		idx, wr, found := lookupWrapOffset(offsets, contentRow)
+		if !found {
+			return 0, RenderedDiffLine{}, 0, false
+		}
+		return idx, rendered.Lines[idx], wr, true
 	}
 	if contentRow < 0 || contentRow >= len(rendered.Lines) {
 		return 0, RenderedDiffLine{}, 0, false
@@ -405,7 +420,12 @@ func (d DiffView) sideBySideRowAtMouseRow(localY int, panes sidePaneLayout) (row
 	}
 	contentRow := d.mouseContentRow(localY)
 	if d.HardWrap {
-		return wrappedSideRowAtRowWithIndex(sideBySide.Rows, panes, d.State.ViewportWidth(), contentRow)
+		offsets := d.State.splitWrapPrefixSums(sideBySide, d.State.ViewportWidth(), d.HideChangeSigns, d.sideBySideSplitRatio(), panes)
+		idx, wr, found := lookupWrapOffset(offsets, contentRow)
+		if !found {
+			return 0, SideBySideRenderedRow{}, 0, false
+		}
+		return idx, sideBySide.Rows[idx], wr, true
 	}
 	if contentRow < 0 || contentRow >= len(sideBySide.Rows) {
 		return 0, SideBySideRenderedRow{}, 0, false
@@ -516,6 +536,53 @@ func (d DiffView) runSelectionAutoscrollTick() {
 	d.State.ScheduleSelectionAutoscrollTick(func() {
 		t.Dispatch(func() {
 			d.runSelectionAutoscrollTick()
+		})
+	})
+}
+
+func (d DiffView) runEmbeddedSelectionAutoscrollTick() {
+	if d.State == nil || !d.State.SelectionDragging() || d.EmbeddedScroll == nil {
+		return
+	}
+	localX, localY := d.State.SelectionPointer()
+	viewportY, viewportHeight, scrollY, scrollX, ok := d.EmbeddedScroll(localX, localY)
+	if !ok {
+		if point, ok := d.selectionDragPoint(t.MouseEvent{LocalX: localX, LocalY: localY}); ok {
+			d.State.UpdateSelection(point)
+		}
+		d.State.StopSelectionAutoscrollTimer()
+		return
+	}
+	deltaY := selectionAutoscrollAxisDelta(viewportY, viewportHeight)
+	deltaX := 0
+	if !d.HardWrap {
+		if startX, endX, ok := d.selectionHorizontalAutoscrollBounds(); ok {
+			deltaX = selectionAutoscrollRangeDelta(localX, startX, endX)
+		}
+	}
+	scrolledY := deltaY != 0 && scrollY != nil && scrollY(deltaY)
+	scrolledX := deltaX != 0 && scrollX != nil && scrollX(deltaX)
+	if scrolledY {
+		localY += deltaY
+		d.State.SetSelectionPointer(localX, localY)
+	}
+	clamped := t.MouseEvent{LocalX: localX, LocalY: localY}
+	if width := d.State.ViewportWidth(); width > 0 {
+		clamped.LocalX = clampInt(clamped.LocalX, 0, width-1)
+	}
+	if height := d.State.ViewportHeight(); height > 0 {
+		clamped.LocalY = clampInt(clamped.LocalY, 0, height-1)
+	}
+	if point, ok := d.selectionDragPoint(clamped); ok {
+		d.State.UpdateSelection(point)
+	}
+	if !scrolledY && !scrolledX {
+		d.State.StopSelectionAutoscrollTimer()
+		return
+	}
+	d.State.ScheduleSelectionAutoscrollTick(func() {
+		t.Dispatch(func() {
+			d.runEmbeddedSelectionAutoscrollTick()
 		})
 	})
 }
@@ -733,7 +800,16 @@ func (d DiffView) Layout(ctx t.BuildContext, constraints t.Constraints) t.Size {
 
 	if d.HardWrap && rendered != nil {
 		wrapWidth := max(1, width-gutterWidth)
-		contentHeight = wrappedContentHeight(rendered.Lines, wrapWidth)
+		if d.State != nil {
+			offsets := d.State.unifiedWrapPrefixSums(rendered, wrapWidth)
+			if len(offsets) > 0 && offsets[len(offsets)-1] > 0 {
+				contentHeight = offsets[len(offsets)-1]
+			} else {
+				contentHeight = 1
+			}
+		} else {
+			contentHeight = wrappedContentHeight(rendered.Lines, wrapWidth)
+		}
 	}
 
 	height := contentHeight
@@ -794,7 +870,16 @@ func (d DiffView) layoutSideBySide(constraints t.Constraints, widthDim t.Dimensi
 
 	if d.HardWrap && sideBySide != nil {
 		panes := sideBySidePaneLayout(width, sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
-		contentHeight = wrappedSideContentHeight(sideBySide.Rows, panes, width)
+		if d.State != nil {
+			offsets := d.State.splitWrapPrefixSums(sideBySide, width, d.HideChangeSigns, d.sideBySideSplitRatio(), panes)
+			if len(offsets) > 0 && offsets[len(offsets)-1] > 0 {
+				contentHeight = offsets[len(offsets)-1]
+			} else {
+				contentHeight = 1
+			}
+		} else {
+			contentHeight = wrappedSideContentHeight(sideBySide.Rows, panes, width)
+		}
 	}
 
 	height := contentHeight
@@ -1026,6 +1111,120 @@ func wrappedSideCellRowCount(cell *RenderedSideCell, wrapWidth int) int {
 	return rows
 }
 
+func (s *DiffViewState) unifiedWrapPrefixSums(rendered *RenderedFile, wrapWidth int) []int {
+	if s != nil && s.unifiedWrapRendered == rendered && s.unifiedWrapWidth == wrapWidth && len(s.unifiedWrapOffsets) == len(rendered.Lines)+1 {
+		return s.unifiedWrapOffsets
+	}
+	offsets := make([]int, len(rendered.Lines)+1)
+	total := 0
+	for i, line := range rendered.Lines {
+		offsets[i] = total
+		total += wrappedLineRowCount(line, wrapWidth)
+	}
+	offsets[len(rendered.Lines)] = total
+	if s != nil {
+		s.unifiedWrapRendered = rendered
+		s.unifiedWrapWidth = wrapWidth
+		s.unifiedWrapOffsets = offsets
+	}
+	return offsets
+}
+
+func (s *DiffViewState) splitWrapPrefixSums(sideBySide *SideBySideRenderedFile, width int, hideSigns bool, ratio float64, panes sidePaneLayout) []int {
+	if s != nil && s.splitWrapSide == sideBySide && s.splitWrapWidth == width && s.splitWrapHideSigns == hideSigns && s.splitWrapRatio == ratio && len(s.splitWrapOffsets) == len(sideBySide.Rows)+1 {
+		return s.splitWrapOffsets
+	}
+	offsets := make([]int, len(sideBySide.Rows)+1)
+	total := 0
+	for i, row := range sideBySide.Rows {
+		offsets[i] = total
+		total += wrappedSideRowCount(row, panes, width)
+	}
+	offsets[len(sideBySide.Rows)] = total
+	if s != nil {
+		s.splitWrapSide = sideBySide
+		s.splitWrapWidth = width
+		s.splitWrapHideSigns = hideSigns
+		s.splitWrapRatio = ratio
+		s.splitWrapOffsets = offsets
+	}
+	return offsets
+}
+
+func lookupWrapOffset(offsets []int, visualRow int) (itemIdx int, wrapRow int, ok bool) {
+	n := len(offsets) - 1
+	if n <= 0 || visualRow < 0 || visualRow >= offsets[n] {
+		return 0, 0, false
+	}
+	// Find largest itemIdx such that offsets[itemIdx] <= visualRow.
+	idx := sort.Search(n, func(i int) bool { return offsets[i+1] > visualRow })
+	if idx >= n {
+		return 0, 0, false
+	}
+	return idx, visualRow - offsets[idx], true
+}
+
+func (d DiffView) unifiedCommentOverlays(rendered *RenderedFile) (oldGaps, newGaps map[int]DiffCommentRange, firstBoth map[int]bool) {
+	if len(d.CommentRanges) == 0 {
+		return nil, nil, nil
+	}
+	if d.State != nil && d.State.gapCacheUnified == rendered && slices.Equal(d.State.gapCacheRanges, d.CommentRanges) {
+		return d.State.gapCacheOld, d.State.gapCacheNew, d.State.gapCacheFirstBoth
+	}
+	oldNumbers, newNumbers := make([]int, len(rendered.Lines)), make([]int, len(rendered.Lines))
+	for i, line := range rendered.Lines {
+		oldNumbers[i], newNumbers[i] = line.OldLine, line.NewLine
+		if line.OldLine == 0 && line.NewLine == 0 {
+			oldNumbers[i], newNumbers[i] = -1, -1
+		}
+	}
+	oldGaps = d.commentGapRails("old", oldNumbers, true)
+	newGaps = d.commentGapRails("new", newNumbers, true)
+	firstBoth = d.firstBothRows(rendered.Lines)
+	if d.State != nil {
+		d.State.gapCacheUnified = rendered
+		d.State.gapCacheSplit = nil
+		d.State.gapCacheRanges = append([]DiffCommentRange(nil), d.CommentRanges...)
+		d.State.gapCacheOld = oldGaps
+		d.State.gapCacheNew = newGaps
+		d.State.gapCacheFirstBoth = firstBoth
+	}
+	return oldGaps, newGaps, firstBoth
+}
+
+func (d DiffView) splitCommentOverlays(sideBySide *SideBySideRenderedFile) (oldGaps, newGaps map[int]DiffCommentRange) {
+	if len(d.CommentRanges) == 0 {
+		return nil, nil
+	}
+	if d.State != nil && d.State.gapCacheSplit == sideBySide && slices.Equal(d.State.gapCacheRanges, d.CommentRanges) {
+		return d.State.gapCacheOld, d.State.gapCacheNew
+	}
+	oldNumbers, newNumbers := make([]int, len(sideBySide.Rows)), make([]int, len(sideBySide.Rows))
+	for i, row := range sideBySide.Rows {
+		if row.Shared != nil {
+			oldNumbers[i], newNumbers[i] = -1, -1
+			continue
+		}
+		if row.Left != nil {
+			oldNumbers[i] = row.Left.LineNumber
+		}
+		if row.Right != nil {
+			newNumbers[i] = row.Right.LineNumber
+		}
+	}
+	oldGaps = d.commentGapRails("old", oldNumbers, false)
+	newGaps = d.commentGapRails("new", newNumbers, false)
+	if d.State != nil {
+		d.State.gapCacheUnified = nil
+		d.State.gapCacheSplit = sideBySide
+		d.State.gapCacheRanges = append([]DiffCommentRange(nil), d.CommentRanges...)
+		d.State.gapCacheOld = oldGaps
+		d.State.gapCacheNew = newGaps
+		d.State.gapCacheFirstBoth = nil
+	}
+	return oldGaps, newGaps
+}
+
 func (d DiffView) Render(ctx *t.RenderContext) {
 	if ctx.Width <= 0 || ctx.Height <= 0 || d.State == nil {
 		return
@@ -1035,9 +1234,12 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 	if rendered == nil {
 		rendered = buildMetaRenderedFile("Diff", []string{"No diff content to display."})
 	}
-	sideBySide := d.State.SideBySide.Get()
-	if sideBySide == nil {
-		sideBySide = buildSideBySideFromRendered(rendered)
+	var sideBySide *SideBySideRenderedFile
+	if d.LayoutMode == DiffLayoutSideBySide {
+		sideBySide = d.State.SideBySide.Get()
+		if sideBySide == nil {
+			sideBySide = buildSideBySideFromRendered(rendered)
+		}
 	}
 
 	clip := ctx.ClipBounds()
@@ -1060,11 +1262,6 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		return
 	}
 
-	blankLine := strings.Repeat(" ", ctx.Width)
-	for row := visibleStart; row < visibleEnd; row++ {
-		ctx.DrawText(0, row, blankLine)
-	}
-
 	gutterWidth := renderedGutterWidth(rendered, d.HideChangeSigns)
 	if d.LayoutMode == DiffLayoutSideBySide {
 		gutterWidth = sideBySideStateGutterWidth(
@@ -1075,12 +1272,16 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			d.sideBySideSplitRatio(),
 		)
 	}
-	d.State.SetViewport(ctx.Width, visibleEnd-visibleStart, gutterWidth)
+	if d.State.viewportWidth != ctx.Width || d.State.viewportHeight != visibleEnd-visibleStart {
+		d.State.SetViewport(ctx.Width, visibleEnd-visibleStart, gutterWidth)
+	}
 
 	scrollY := d.State.ScrollY.Get()
 	if d.VerticalScroll != nil {
 		scrollY = d.VerticalScroll.Offset.Get()
-		d.State.ScrollY.Set(scrollY)
+		if d.State.ScrollY.Peek() != scrollY {
+			d.State.ScrollY.Set(scrollY)
+		}
 	}
 	scrollX := d.State.ScrollX.Get()
 	if d.HardWrap {
@@ -1096,21 +1297,25 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		scrollX = 0
 	}
 
+	blankLine := strings.Repeat(" ", ctx.Width)
 	if d.LayoutMode == DiffLayoutSideBySide {
-		d.renderSideBySide(ctx, sideBySide, visibleStart, visibleEnd, scrollY, scrollX)
+		d.renderSideBySide(ctx, sideBySide, visibleStart, visibleEnd, scrollY, scrollX, blankLine)
 		return
 	}
 
-	oldNumbers, newNumbers := make([]int, len(rendered.Lines)), make([]int, len(rendered.Lines))
-	for i, line := range rendered.Lines {
-		oldNumbers[i], newNumbers[i] = line.OldLine, line.NewLine
-		if line.OldLine == 0 && line.NewLine == 0 {
-			oldNumbers[i], newNumbers[i] = -1, -1
-		}
-	}
-	oldGaps, newGaps := d.commentGapRails("old", oldNumbers, true), d.commentGapRails("new", newNumbers, true)
-	firstBoth := d.firstBothRows(rendered.Lines)
+	oldGaps, newGaps, firstBoth := d.unifiedCommentOverlays(rendered)
 	wrapWidth := max(1, ctx.Width-gutterWidth)
+	var wrapOffsets []int
+	wrapLineIdx, wrapRowOffset, wrapOK := 0, 0, false
+	if d.HardWrap {
+		wrapOffsets = d.State.unifiedWrapPrefixSums(rendered, wrapWidth)
+		firstContentRow := visibleStart
+		if d.VerticalScroll == nil {
+			firstContentRow = scrollY + visibleStart
+		}
+		wrapLineIdx, wrapRowOffset, wrapOK = lookupWrapOffset(wrapOffsets, firstContentRow)
+	}
+	gutterCols := min(gutterWidth, ctx.Width)
 	for row := visibleStart; row < visibleEnd; row++ {
 		contentRow := row
 		if d.VerticalScroll == nil {
@@ -1122,87 +1327,111 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		contentScrollX := scrollX
 		continuation := false
 		if d.HardWrap {
-			var wrapRow int
-			var ok bool
-			lineIdx, line, wrapRow, ok = wrappedLineAtRowWithIndex(rendered.Lines, wrapWidth, contentRow)
-			if !ok {
+			if !wrapOK || wrapLineIdx >= len(rendered.Lines) {
+				ctx.DrawText(0, row, blankLine)
 				continue
 			}
-			contentScrollX = wrapRow * wrapWidth
-			continuation = wrapRow > 0
+			lineIdx = wrapLineIdx
+			line = rendered.Lines[lineIdx]
+			contentScrollX = wrapRowOffset * wrapWidth
+			continuation = wrapRowOffset > 0
+			wrapRowOffset++
+			if wrapRowOffset >= wrapOffsets[wrapLineIdx+1]-wrapOffsets[wrapLineIdx] {
+				wrapLineIdx++
+				wrapRowOffset = 0
+			}
 		} else {
 			if contentRow < 0 || contentRow >= len(rendered.Lines) {
+				ctx.DrawText(0, row, blankLine)
 				continue
 			}
 			line = rendered.Lines[contentRow]
 			contentScrollX = horizontalScrollXForLine(line.Kind, contentScrollX)
 		}
 
-		if lineStyle, ok := d.Palette.LineStyleForKind(line.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
-			bg := lineStyle.BackgroundColor.ColorAt(ctx.Width, 1, 0, 0)
-			ctx.FillRect(0, row, ctx.Width, 1, bg)
-		}
-		for _, side := range []string{"old", "new"} {
-			number := line.NewLine
-			if side == "old" {
-				number = line.OldLine
+		selected := d.State.LineSelected(lineIdx)
+		var rowBg t.Color
+		hasRowBg := false
+		if selected {
+			rowBg = d.lineSelectionBackground(line.Kind)
+			hasRowBg = true
+		} else {
+			if lineStyle, ok := d.Palette.LineStyleForKind(line.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
+				rowBg = lineStyle.BackgroundColor.ColorAt(ctx.Width, 1, 0, 0)
+				hasRowBg = true
 			}
-			if bg, ok := d.commentLineBackground(side, number, line.Kind); ok {
-				ctx.FillRect(0, row, ctx.Width, 1, bg)
-				break
-			}
-		}
-		if gutterStyle, ok := d.Palette.GutterStyleForKind(line.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
-			gutterBg := gutterStyle.BackgroundColor.ColorAt(gutterWidth, 1, 0, 0)
-			gutterCols := gutterWidth
-			if gutterCols > ctx.Width {
-				gutterCols = ctx.Width
-			}
-			if gutterCols > 0 {
-				ctx.FillRect(0, row, gutterCols, 1, gutterBg)
+			if len(d.CommentRanges) > 0 {
+				if bg, ok := d.commentLineBackground("old", line.OldLine, line.Kind); ok {
+					rowBg = bg
+					hasRowBg = true
+				} else if bg, ok := d.commentLineBackground("new", line.NewLine, line.Kind); ok {
+					rowBg = bg
+					hasRowBg = true
+				}
 			}
 		}
+
+		var gutterBg t.Color
+		hasGutterBg := false
+		if !selected && gutterCols > 0 {
+			if gutterStyle, ok := d.Palette.GutterStyleForKind(line.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
+				gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterWidth, 1, 0, 0)
+				hasGutterBg = true
+			}
+		}
+
+		if hasGutterBg {
+			ctx.FillRect(0, row, gutterCols, 1, gutterBg)
+			if hasRowBg {
+				if ctx.Width > gutterCols {
+					ctx.FillRect(gutterCols, row, ctx.Width-gutterCols, 1, rowBg)
+				}
+			} else if ctx.Width > gutterCols {
+				ctx.DrawText(gutterCols, row, blankLine[gutterCols:])
+			}
+		} else if hasRowBg {
+			ctx.FillRect(0, row, ctx.Width, 1, rowBg)
+		} else {
+			ctx.DrawText(0, row, blankLine)
+		}
+
 		gutterLine := line
 		if continuation {
 			gutterLine.OldLine = 0
 			gutterLine.NewLine = 0
 			gutterLine.Prefix = " "
 		}
-		if d.State.LineSelected(lineIdx) {
-			ctx.FillRect(0, row, ctx.Width, 1, d.lineSelectionBackground(line.Kind))
-		}
 		d.renderGutterLine(ctx, rendered, row, gutterLine)
-		d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation, firstBoth[lineIdx])
-		if mark, ok := oldGaps[lineIdx]; ok {
-			d.renderGapRail(ctx, row, rendered.OldNumWidth, mark)
-		}
-		if mark, ok := newGaps[lineIdx]; ok {
-			d.renderGapRail(ctx, row, rendered.OldNumWidth+1+rendered.NewNumWidth, mark)
+		if len(d.CommentRanges) > 0 {
+			d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation, firstBoth[lineIdx])
+			if mark, ok := oldGaps[lineIdx]; ok {
+				d.renderGapRail(ctx, row, rendered.OldNumWidth, mark)
+			}
+			if mark, ok := newGaps[lineIdx]; ok {
+				d.renderGapRail(ctx, row, rendered.OldNumWidth+1+rendered.NewNumWidth, mark)
+			}
 		}
 		d.renderContentLine(ctx, row, lineIdx, gutterWidth, line, contentScrollX)
 	}
 }
 
-func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideRenderedFile, visibleStart int, visibleEnd int, scrollY int, scrollX int) {
+func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideRenderedFile, visibleStart int, visibleEnd int, scrollY int, scrollX int, blankLine string) {
 	if sideBySide == nil {
 		return
 	}
 
 	panes := sideBySidePaneLayout(ctx.Width, sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
-	oldNumbers, newNumbers := make([]int, len(sideBySide.Rows)), make([]int, len(sideBySide.Rows))
-	for i, row := range sideBySide.Rows {
-		if row.Shared != nil {
-			oldNumbers[i], newNumbers[i] = -1, -1
-			continue
+	oldGaps, newGaps := d.splitCommentOverlays(sideBySide)
+	var wrapOffsets []int
+	wrapItemIdx, wrapRowOffset, wrapOK := 0, 0, false
+	if d.HardWrap {
+		wrapOffsets = d.State.splitWrapPrefixSums(sideBySide, ctx.Width, d.HideChangeSigns, d.sideBySideSplitRatio(), panes)
+		firstContentRow := visibleStart
+		if d.VerticalScroll == nil {
+			firstContentRow = scrollY + visibleStart
 		}
-		if row.Left != nil {
-			oldNumbers[i] = row.Left.LineNumber
-		}
-		if row.Right != nil {
-			newNumbers[i] = row.Right.LineNumber
-		}
+		wrapItemIdx, wrapRowOffset, wrapOK = lookupWrapOffset(wrapOffsets, firstContentRow)
 	}
-	oldGaps, newGaps := d.commentGapRails("old", oldNumbers, false), d.commentGapRails("new", newNumbers, false)
 	for row := visibleStart; row < visibleEnd; row++ {
 		contentRow := row
 		if d.VerticalScroll == nil {
@@ -1214,21 +1443,32 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 		rowIdx := contentRow
 		ok := false
 		if d.HardWrap {
-			rowIdx, line, wrapRow, ok = wrappedSideRowAtRowWithIndex(sideBySide.Rows, panes, ctx.Width, contentRow)
+			if wrapOK && wrapItemIdx < len(sideBySide.Rows) {
+				rowIdx = wrapItemIdx
+				line = sideBySide.Rows[rowIdx]
+				wrapRow = wrapRowOffset
+				ok = true
+				wrapRowOffset++
+				if wrapRowOffset >= wrapOffsets[wrapItemIdx+1]-wrapOffsets[wrapItemIdx] {
+					wrapItemIdx++
+					wrapRowOffset = 0
+				}
+			}
 		} else if contentRow >= 0 && contentRow < len(sideBySide.Rows) {
 			line = sideBySide.Rows[contentRow]
 			ok = true
 		}
 		if !ok {
+			ctx.DrawText(0, row, blankLine)
 			continue
 		}
 
 		if line.Shared != nil {
-			d.renderSideSharedRow(ctx, row, rowIdx, *line.Shared, wrapRow, scrollX)
+			d.renderSideSharedRow(ctx, row, rowIdx, *line.Shared, wrapRow, scrollX, blankLine)
 			continue
 		}
 
-		d.renderSidePairedRow(ctx, row, rowIdx, panes, sideBySide, line, wrapRow, scrollX)
+		d.renderSidePairedRow(ctx, row, rowIdx, panes, sideBySide, line, wrapRow, scrollX, blankLine)
 		if mark, ok := oldGaps[rowIdx]; ok {
 			d.renderGapRail(ctx, row, panes.LeftPaneX+sideNumWidthForPane(true, sideBySide), mark)
 		}
@@ -1345,10 +1585,15 @@ func sideDividerSizeOverlayLayout(panes sidePaneLayout, viewportWidth int) (left
 	return leftText, leftX, rightText, rightX
 }
 
-func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int, line RenderedDiffLine, wrapRow int, scrollX int) {
-	if lineStyle, ok := d.Palette.LineStyleForKind(line.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
+func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int, line RenderedDiffLine, wrapRow int, scrollX int, blankLine string) {
+	selected := d.State.LineSelected(rowIdx)
+	if selected {
+		ctx.FillRect(0, row, ctx.Width, 1, d.lineSelectionBackground(line.Kind))
+	} else if lineStyle, ok := d.Palette.LineStyleForKind(line.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
 		bg := lineStyle.BackgroundColor.ColorAt(ctx.Width, 1, 0, 0)
 		ctx.FillRect(0, row, ctx.Width, 1, bg)
+	} else {
+		ctx.DrawText(0, row, blankLine)
 	}
 
 	contentScrollX := scrollX
@@ -1357,14 +1602,11 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 	} else {
 		contentScrollX = horizontalScrollXForLine(line.Kind, contentScrollX)
 	}
-	if d.State.LineSelected(rowIdx) {
-		ctx.FillRect(0, row, ctx.Width, 1, d.lineSelectionBackground(line.Kind))
-	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, DiffSelectionLaneShared)
-	d.renderSegments(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(rowIdx))
+	d.renderSegmentsWithSearch(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, selected, d.searchSpansFor(rowIdx, "shared"))
 }
 
-func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int) {
+func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int, blankLine string) {
 	d.renderSideCell(
 		ctx,
 		row,
@@ -1377,6 +1619,7 @@ func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int,
 		true,
 		wrapRow,
 		scrollX,
+		blankLine,
 	)
 	d.renderSideCell(
 		ctx,
@@ -1390,6 +1633,7 @@ func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int,
 		false,
 		wrapRow,
 		scrollX,
+		blankLine,
 	)
 	d.renderSideDivider(ctx, row, panes, line)
 }
@@ -1467,45 +1711,60 @@ func sideDividerLineNumberRole(line SideBySideRenderedRow) (TokenRole, RenderedL
 	return TokenRoleOldLineNumber, RenderedLineContext, false
 }
 
-func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, paneX int, paneWidth int, gutterWidth int, numWidth int, cell *RenderedSideCell, isLeft bool, wrapRow int, scrollX int) {
+func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, paneX int, paneWidth int, gutterWidth int, numWidth int, cell *RenderedSideCell, isLeft bool, wrapRow int, scrollX int, blankLine string) {
 	if paneWidth <= 0 {
 		return
 	}
 
-	if cell != nil {
-		if lineStyle, ok := d.Palette.LineStyleForKind(cell.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
-			bg := lineStyle.BackgroundColor.ColorAt(paneWidth, 1, 0, 0)
-			ctx.FillRect(paneX, row, paneWidth, 1, bg)
-		}
-	}
-
-	if cell != nil {
-		if bg, ok := d.commentLineBackground(sideName(isLeft), cell.LineNumber, cell.Kind); ok {
-			ctx.FillRect(paneX, row, paneWidth, 1, bg)
-		}
-	}
-
-	gutterCols := gutterWidth
-	if gutterCols > paneWidth {
-		gutterCols = paneWidth
-	}
-	if gutterCols > 0 && cell != nil {
-		if gutterStyle, ok := d.Palette.GutterStyleForKind(cell.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
-			gutterBg := gutterStyle.BackgroundColor.ColorAt(gutterCols, 1, 0, 0)
-			ctx.FillRect(paneX, row, gutterCols, 1, gutterBg)
-		}
-	}
-
-	if d.State.LineSelected(rowIdx) {
-		kind := RenderedLineContext
-		if cell != nil {
-			kind = cell.Kind
-		}
-		ctx.FillRect(paneX, row, paneWidth, 1, d.lineSelectionBackground(kind))
-	}
+	selected := d.State.LineSelected(rowIdx)
 	if cell == nil {
+		if selected {
+			ctx.FillRect(paneX, row, paneWidth, 1, d.lineSelectionBackground(RenderedLineContext))
+		}
 		d.renderSideEmptyCellHatch(ctx, row, paneX, paneWidth)
 		return
+	}
+
+	gutterCols := min(gutterWidth, paneWidth)
+	var cellBg t.Color
+	hasCellBg := false
+	var gutterBg t.Color
+	hasGutterBg := false
+	if selected {
+		cellBg = d.lineSelectionBackground(cell.Kind)
+		hasCellBg = true
+	} else {
+		if lineStyle, ok := d.Palette.LineStyleForKind(cell.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
+			cellBg = lineStyle.BackgroundColor.ColorAt(paneWidth, 1, 0, 0)
+			hasCellBg = true
+		}
+		if len(d.CommentRanges) > 0 {
+			if bg, ok := d.commentLineBackground(sideName(isLeft), cell.LineNumber, cell.Kind); ok {
+				cellBg = bg
+				hasCellBg = true
+			}
+		}
+		if gutterCols > 0 {
+			if gutterStyle, ok := d.Palette.GutterStyleForKind(cell.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
+				gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterCols, 1, 0, 0)
+				hasGutterBg = true
+			}
+		}
+	}
+
+	if hasGutterBg {
+		ctx.FillRect(paneX, row, gutterCols, 1, gutterBg)
+		if rem := paneWidth - gutterCols; rem > 0 {
+			if hasCellBg {
+				ctx.FillRect(paneX+gutterCols, row, rem, 1, cellBg)
+			} else {
+				ctx.DrawText(paneX+gutterCols, row, blankLine[:min(rem, len(blankLine))])
+			}
+		}
+	} else if hasCellBg {
+		ctx.FillRect(paneX, row, paneWidth, 1, cellBg)
+	} else {
+		ctx.DrawText(paneX, row, blankLine[:min(paneWidth, len(blankLine))])
 	}
 
 	visibleWidth := paneWidth - gutterWidth
@@ -1559,7 +1818,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		contentScrollX = wrapRow * visibleWidth
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, laneForSideCell(isLeft))
-	d.renderSegments(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(rowIdx))
+	d.renderSegmentsWithSearch(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(rowIdx), d.searchSpansFor(rowIdx, sideName(isLeft)))
 }
 
 // lineSelectionBackground tints a whole selected row, keeping a hint of its
@@ -1576,14 +1835,12 @@ func (d DiffView) renderSideEmptyCellHatch(ctx *t.RenderContext, row int, startX
 	if width <= 0 {
 		return
 	}
-	style := d.styleForRole(TokenRoleDiffHatch)
-	for col := 0; col < width; col++ {
-		x := startX + col
-		if x < 0 || x >= ctx.Width {
-			continue
-		}
-		ctx.DrawStyledText(x, row, sideEmptyHatchRune, style)
+	lo := max(0, startX)
+	hi := min(ctx.Width, startX+width)
+	if lo >= hi {
+		return
 	}
+	ctx.DrawStyledText(lo, row, strings.Repeat(sideEmptyHatchRune, hi-lo), d.styleForRole(TokenRoleDiffHatch))
 }
 
 func sideLineNumberRole(kind RenderedLineKind, isLeft bool) TokenRole {
@@ -1694,12 +1951,35 @@ func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, 
 	}
 
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForUnifiedLine(lineIdx)
-	d.renderSegments(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(lineIdx))
+	d.renderSegmentsWithSearch(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(lineIdx), d.searchSpansFor(lineIdx, "unified"))
+}
+
+func (d DiffView) searchSpansFor(rowIdx int, side string) []DiffSearchSpan {
+	if len(d.SearchHighlights.ByKey) == 0 {
+		return nil
+	}
+	return d.SearchHighlights.ByKey[diffSearchRowKey{Row: rowIdx, Side: side}]
+}
+
+func searchHighlightAt(spans []DiffSearchSpan, graphemeIdx int) (matched bool, current bool) {
+	for _, s := range spans {
+		if graphemeIdx >= s.Start && graphemeIdx < s.End {
+			matched = true
+			if s.Current {
+				return true, true
+			}
+		}
+	}
+	return matched, false
 }
 
 // lineSelected tints segments that paint their own background (intraline
 // highlights) the same way as the whole-line selection tints the row.
 func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, lineSelected bool) {
+	d.renderSegmentsWithSearch(ctx, row, startX, visibleWidth, segments, scrollX, selectionStart, selectionEnd, hasSelection, lineSelected, nil)
+}
+
+func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, lineSelected bool, searchSpans []DiffSearchSpan) {
 	if row < 0 || row >= ctx.Height || visibleWidth <= 0 {
 		return
 	}
@@ -1707,11 +1987,87 @@ func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visi
 	contentCol := 0
 	graphemeIdx := 0
 	hasContentGrapheme := false
+	endScrollX := scrollX + visibleWidth
+
 	for _, segment := range segments {
 		if segment.Text == "" {
 			continue
 		}
 		style := d.styleForSegment(segment)
+		if lineSelected && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
+			style.BackgroundColor = style.BackgroundColor.ColorAt(1, 1, 0, 0).Blend(d.Palette.SelectionBackground(), lineSelectionTint)
+		}
+
+		// Fast path for printable ASCII segments (every byte is 1 grapheme, width 1).
+		if isPrintableASCII(segment.Text) {
+			n := len(segment.Text)
+			hasContentGrapheme = true
+			if contentCol >= endScrollX {
+				return
+			}
+			if contentCol+n <= scrollX {
+				contentCol += n
+				graphemeIdx += n
+				continue
+			}
+			visLo := max(0, scrollX-contentCol)
+			visHi := min(n, endScrollX-contentCol)
+			if !hasSelection && len(searchSpans) == 0 {
+				drawX := startX + (contentCol + visLo - scrollX)
+				ctx.DrawStyledText(drawX, row, segment.Text[visLo:visHi], style)
+			} else {
+				// Batch contiguous runs with identical selection/search highlight state.
+				stateAt := func(gIdx int) uint8 {
+					if hasSelection && selectionContainsGrapheme(gIdx, selectionStart, selectionEnd) {
+						return 1
+					}
+					if matched, current := searchHighlightAt(searchSpans, gIdx); matched {
+						if current {
+							return 2
+						}
+						return 3
+					}
+					return 0
+				}
+				i := visLo
+				for i < visHi {
+					st := stateAt(graphemeIdx + i)
+					runStart := i
+					for i < visHi && stateAt(graphemeIdx+i) == st {
+						i++
+					}
+					drawStyle := style
+					switch st {
+					case 1:
+						drawStyle.BackgroundColor = d.Palette.SelectionBackground()
+					case 2:
+						bg := d.commentTheme.Warning
+						fg := t.Black
+						if t.BrightWhite.ContrastRatio(bg) > fg.ContrastRatio(bg) {
+							fg = t.BrightWhite
+						}
+						drawStyle.BackgroundColor = bg
+						drawStyle.ForegroundColor = fg
+						drawStyle.Bold = true
+					case 3:
+						base := d.commentTheme.Background
+						if drawStyle.BackgroundColor != nil && drawStyle.BackgroundColor.IsSet() {
+							base = drawStyle.BackgroundColor.ColorAt(1, 1, 0, 0)
+						}
+						drawStyle.BackgroundColor = base.Blend(d.commentTheme.Warning, .32)
+					}
+					drawX := startX + (contentCol + runStart - scrollX)
+					ctx.DrawStyledText(drawX, row, segment.Text[runStart:i], drawStyle)
+				}
+			}
+			contentCol += n
+			graphemeIdx += n
+			if contentCol >= endScrollX {
+				return
+			}
+			continue
+		}
+
 		remaining := segment.Text
 		for len(remaining) > 0 {
 			grapheme, width := ansi.FirstGraphemeCluster(remaining, ansi.GraphemeWidth)
@@ -1733,18 +2089,32 @@ func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visi
 				graphemeIdx++
 				continue
 			}
-			if contentCol >= scrollX+visibleWidth {
+			if contentCol >= endScrollX {
 				return
 			}
 
 			drawX := startX + (contentCol - scrollX)
 			if drawX >= startX && drawX < startX+visibleWidth {
 				drawStyle := style
-				if lineSelected && drawStyle.BackgroundColor != nil && drawStyle.BackgroundColor.IsSet() {
-					drawStyle.BackgroundColor = drawStyle.BackgroundColor.ColorAt(1, 1, 0, 0).Blend(d.Palette.SelectionBackground(), lineSelectionTint)
-				}
 				if hasSelection && selectionContainsGrapheme(graphemeIdx, selectionStart, selectionEnd) {
 					drawStyle.BackgroundColor = d.Palette.SelectionBackground()
+				} else if matched, current := searchHighlightAt(searchSpans, graphemeIdx); matched {
+					if current {
+						bg := d.commentTheme.Warning
+						fg := t.Black
+						if t.BrightWhite.ContrastRatio(bg) > fg.ContrastRatio(bg) {
+							fg = t.BrightWhite
+						}
+						drawStyle.BackgroundColor = bg
+						drawStyle.ForegroundColor = fg
+						drawStyle.Bold = true
+					} else {
+						base := d.commentTheme.Background
+						if drawStyle.BackgroundColor != nil && drawStyle.BackgroundColor.IsSet() {
+							base = drawStyle.BackgroundColor.ColorAt(1, 1, 0, 0)
+						}
+						drawStyle.BackgroundColor = base.Blend(d.commentTheme.Warning, .32)
+					}
 				}
 				if width == 1 || (drawX+width) <= startX+visibleWidth {
 					ctx.DrawStyledText(drawX, row, grapheme, drawStyle)
@@ -1765,6 +2135,15 @@ func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visi
 	indicatorStyle.ForegroundColor = d.Palette.SelectionBackground()
 	indicatorStyle.BackgroundColor = nil
 	ctx.DrawStyledText(startX, row, emptyLineSelectionRune, indicatorStyle)
+}
+
+func isPrintableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (d DiffView) styleForSegment(segment RenderedSegment) t.Style {

@@ -64,7 +64,7 @@ func summarizeReviews(reviews []*Review) []ReviewSummary {
 // of one snapshot (the current one unless named) when withDiff is set. Other
 // snapshots keep their identity so outdated anchors still resolve. The
 // tree listing and blob references serve the UI; agents have the checkout.
-func agentReview(r *Review, snapshot string, withDiff bool) (*Review, error) {
+func agentReview(store ReviewStore, r *Review, snapshot string, withDiff bool) (*Review, error) {
 	if snapshot == "" {
 		snapshot = r.Current
 	}
@@ -76,10 +76,15 @@ func agentReview(r *Review, snapshot string, withDiff bool) (*Review, error) {
 	for id, snap := range r.Snapshots {
 		snap.Files, snap.Contents = nil, nil
 		if withDiff && id == snapshot {
-			snap.Diff, snap.Omitted = boundDiff(snap.Diff)
+			diff, err := store.snapshotDiff(snap)
+			if err != nil {
+				return nil, err
+			}
+			snap.Diff, snap.Omitted = boundDiff(diff)
 		} else {
 			snap.Diff = ""
 		}
+		snap.DiffBlob, snap.FilesBlob = "", ""
 		view.Snapshots[id] = snap
 	}
 	return view, nil

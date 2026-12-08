@@ -55,6 +55,7 @@ func buildDiffTree(files []*DiffFile) (roots []t.TreeNode[DiffTreeNodeData], fil
 	}
 
 	aggregateTreeStats(root)
+	compactSingleChildDirs(root)
 	roots = buildSortedTreeNodes(root.Children)
 
 	filePathToTreePath = map[string][]int{}
@@ -166,6 +167,61 @@ func aggregateTreeStats(node *treeBuildNode) (additions int, deletions int, touc
 	node.Deletions = totalDels
 	node.TouchedFiles = totalTouched
 	return node.Additions, node.Deletions, node.TouchedFiles
+}
+
+// compactSingleChildDirs folds chains of single-child directories into one
+// "a/b/c" node so deeply nested repos don't waste sidebar rows or indentation.
+func compactSingleChildDirs(node *treeBuildNode) {
+	if node == nil || !node.IsDir {
+		return
+	}
+	for _, child := range node.Children {
+		compactSingleChildDirs(child)
+		for child.IsDir && len(child.Children) == 1 {
+			var only *treeBuildNode
+			for _, grand := range child.Children {
+				only = grand
+			}
+			if !only.IsDir {
+				break
+			}
+			child.Name = child.Name + "/" + only.Name
+			child.Path = only.Path
+			child.Additions = only.Additions
+			child.Deletions = only.Deletions
+			child.TouchedFiles = only.TouchedFiles
+			child.Children = only.Children
+		}
+	}
+}
+
+type diffFileStatusKind int
+
+const (
+	diffFileStatusUnchanged diffFileStatusKind = iota
+	diffFileStatusModified
+	diffFileStatusAdded
+	diffFileStatusDeleted
+	diffFileStatusRenamed
+)
+
+// diffFileStatus classifies a file in the sidebar for its single-letter badge.
+func diffFileStatus(file *DiffFile) (string, diffFileStatusKind) {
+	if file == nil {
+		return "", diffFileStatusUnchanged
+	}
+	switch {
+	case file.OldPath == "" && file.NewPath != "":
+		return "A", diffFileStatusAdded
+	case file.NewPath == "" && file.OldPath != "":
+		return "D", diffFileStatusDeleted
+	case file.OldPath != "" && file.NewPath != "" && file.OldPath != file.NewPath:
+		return "R", diffFileStatusRenamed
+	case len(file.Hunks) > 0 || file.IsBinary || file.Additions > 0 || file.Deletions > 0:
+		return "M", diffFileStatusModified
+	default:
+		return "", diffFileStatusUnchanged
+	}
 }
 
 func buildSortedTreeNodes(children map[string]*treeBuildNode) []t.TreeNode[DiffTreeNodeData] {

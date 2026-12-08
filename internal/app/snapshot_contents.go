@@ -392,37 +392,46 @@ func (s ReviewStore) FileLines(r *Review, snapshotID, path, side string) ([]stri
 // snapshotText reports whether the file exists on that side, and whether it
 // is one of the snapshot's changed files.
 func (s ReviewStore) snapshotText(r *Review, snapshotID, path, side string) (lines []string, exists, inDiff bool, err error) {
+	return s.snapshotTextWithDoc(r, snapshotID, path, side, nil)
+}
+
+func (s ReviewStore) snapshotTextWithDoc(r *Review, snapshotID, path, side string, doc *DiffDocument) (lines []string, exists, inDiff bool, err error) {
 	snap, ok := r.Snapshots[snapshotID]
 	if !ok {
 		return nil, false, false, errors.New("unknown snapshot")
 	}
-	doc, err := snapshotDocument(snap)
-	if err != nil {
-		return nil, false, false, err
+	// Check stored snapshot contents first so modern snapshots never need to
+	// re-parse snap.Diff just to read a changed file's blob.
+	for _, entry := range snap.Contents {
+		if entry.Path != path {
+			continue
+		}
+		if entry.Missing != "" {
+			return nil, false, true, fmt.Errorf("full text unavailable: %s", entry.Missing)
+		}
+		id := entry.New
+		if side == "old" {
+			id = entry.Old
+		}
+		if id == "" {
+			return []string{}, false, true, nil
+		}
+		data, err := s.getBlob(id)
+		if err != nil {
+			return nil, false, true, err
+		}
+		return splitLines(string(data)), true, true, nil
+	}
+	if doc == nil {
+		var err error
+		doc, err = s.snapshotDocument(snap)
+		if err != nil {
+			return nil, false, false, err
+		}
 	}
 	for _, file := range doc.Files {
 		if file.DisplayPath != path {
 			continue
-		}
-		for _, entry := range snap.Contents {
-			if entry.Path != path {
-				continue
-			}
-			if entry.Missing != "" {
-				return nil, false, true, fmt.Errorf("full text unavailable: %s", entry.Missing)
-			}
-			id := entry.New
-			if side == "old" {
-				id = entry.Old
-			}
-			if id == "" {
-				return []string{}, false, true, nil
-			}
-			data, err := s.getBlob(id)
-			if err != nil {
-				return nil, false, true, err
-			}
-			return splitLines(string(data)), true, true, nil
 		}
 		if (side == "old" && file.OldPath == "") || (side == "new" && file.NewPath == "") {
 			return []string{}, false, true, nil

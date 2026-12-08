@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,8 +16,12 @@ const intralineMaxDPMatrixCells = 250000
 func intralineChangeMasks(oldText string, newText string) (oldMask []bool, newMask []bool, ok bool) {
 	oldGraphemes := splitGraphemes(oldText)
 	newGraphemes := splitGraphemes(newText)
-	oldChunks := splitIntralineChunks(oldGraphemes)
-	newChunks := splitIntralineChunks(newGraphemes)
+	return intralineChangeMasksFromGraphemes(oldText, newText, oldGraphemes, newGraphemes)
+}
+
+func intralineChangeMasksFromGraphemes(oldText, newText string, oldGraphemes, newGraphemes []string) (oldMask []bool, newMask []bool, ok bool) {
+	oldChunks := splitIntralineChunksFromText(oldText, oldGraphemes)
+	newChunks := splitIntralineChunksFromText(newText, newGraphemes)
 
 	oldMask = make([]bool, len(oldGraphemes))
 	newMask = make([]bool, len(newGraphemes))
@@ -64,18 +69,19 @@ func intralineChangeMasks(oldText string, newText string) (oldMask []bool, newMa
 		return nil, nil, false
 	}
 
-	dp := make([][]int, len(coreOld)+1)
-	for row := range dp {
-		dp[row] = make([]int, len(coreNew)+1)
-	}
+	cols := len(coreNew) + 1
+	dp := make([]int, (len(coreOld)+1)*cols)
 
 	for oldIdx := len(coreOld) - 1; oldIdx >= 0; oldIdx-- {
+		row := oldIdx * cols
+		nextRow := (oldIdx + 1) * cols
+		oldChunkText := coreOld[oldIdx].text
 		for newIdx := len(coreNew) - 1; newIdx >= 0; newIdx-- {
-			if coreOld[oldIdx].text == coreNew[newIdx].text {
-				dp[oldIdx][newIdx] = dp[oldIdx+1][newIdx+1] + 1
+			if oldChunkText == coreNew[newIdx].text {
+				dp[row+newIdx] = dp[nextRow+newIdx+1] + 1
 				continue
 			}
-			dp[oldIdx][newIdx] = max(dp[oldIdx+1][newIdx], dp[oldIdx][newIdx+1])
+			dp[row+newIdx] = max(dp[nextRow+newIdx], dp[row+newIdx+1])
 		}
 	}
 
@@ -83,13 +89,15 @@ func intralineChangeMasks(oldText string, newText string) (oldMask []bool, newMa
 	matchedNew := make([]bool, len(coreNew))
 	oldIdx, newIdx := 0, 0
 	for oldIdx < len(coreOld) && newIdx < len(coreNew) {
+		row := oldIdx * cols
+		nextRow := (oldIdx + 1) * cols
 		switch {
-		case coreOld[oldIdx].text == coreNew[newIdx].text && dp[oldIdx][newIdx] == dp[oldIdx+1][newIdx+1]+1:
+		case coreOld[oldIdx].text == coreNew[newIdx].text && dp[row+newIdx] == dp[nextRow+newIdx+1]+1:
 			matchedOld[oldIdx] = true
 			matchedNew[newIdx] = true
 			oldIdx++
 			newIdx++
-		case dp[oldIdx+1][newIdx] >= dp[oldIdx][newIdx+1]:
+		case dp[nextRow+newIdx] >= dp[row+newIdx+1]:
 			oldIdx++
 		default:
 			newIdx++
@@ -133,42 +141,73 @@ func splitIntralineChunks(graphemes []string) []intralineChunk {
 	if len(graphemes) == 0 {
 		return nil
 	}
+	var b strings.Builder
+	for _, g := range graphemes {
+		b.WriteString(g)
+	}
+	return splitIntralineChunksFromText(b.String(), graphemes)
+}
 
-	chunks := make([]intralineChunk, 0, len(graphemes))
+func splitIntralineChunksFromText(text string, graphemes []string) []intralineChunk {
+	if len(graphemes) == 0 {
+		return nil
+	}
+
+	chunks := make([]intralineChunk, 0, len(graphemes)/2+1)
+	byteOffset := 0
+	chunkStartByte := 0
 	for idx, grapheme := range graphemes {
 		kind := classifyIntralineChunkKind(grapheme)
 		standalone := isStandaloneIntralineChunk(grapheme)
+		nextOffset := byteOffset + len(grapheme)
 		if len(chunks) == 0 {
+			chunkStartByte = byteOffset
 			chunks = append(chunks, intralineChunk{
-				text:       grapheme,
+				text:       text[chunkStartByte:nextOffset],
 				kind:       kind,
 				start:      idx,
 				end:        idx + 1,
 				standalone: standalone,
 			})
+			byteOffset = nextOffset
 			continue
 		}
 
 		last := &chunks[len(chunks)-1]
 		if last.kind == kind && !last.standalone && !standalone {
-			last.text += grapheme
+			last.text = text[chunkStartByte:nextOffset]
 			last.end = idx + 1
+			byteOffset = nextOffset
 			continue
 		}
 
+		chunkStartByte = byteOffset
 		chunks = append(chunks, intralineChunk{
-			text:       grapheme,
+			text:       text[chunkStartByte:nextOffset],
 			kind:       kind,
 			start:      idx,
 			end:        idx + 1,
 			standalone: standalone,
 		})
+		byteOffset = nextOffset
 	}
 
 	return chunks
 }
 
 func classifyIntralineChunkKind(grapheme string) intralineChunkKind {
+	if len(grapheme) == 1 {
+		b := grapheme[0]
+		if b < 0x80 {
+			if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+				return intralineChunkWord
+			}
+			if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f' {
+				return intralineChunkSpace
+			}
+			return intralineChunkSymbol
+		}
+	}
 	r, _ := utf8.DecodeRuneInString(grapheme)
 	if r == utf8.RuneError && grapheme == "" {
 		return intralineChunkSymbol
@@ -234,9 +273,25 @@ func isSpaceGrapheme(grapheme string) bool {
 	return unicode.IsSpace(r)
 }
 
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func splitGraphemes(text string) []string {
 	if text == "" {
 		return nil
+	}
+	if isASCIIString(text) {
+		graphemes := make([]string, len(text))
+		for i := 0; i < len(text); i++ {
+			graphemes[i] = text[i : i+1]
+		}
+		return graphemes
 	}
 	graphemes := make([]string, 0, len(text))
 	remaining := text

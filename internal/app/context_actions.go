@@ -105,6 +105,42 @@ func (a *Aside) compareWith(id string) {
 	if id == a.review.Current {
 		return
 	}
+	key := id + ">" + a.review.Current
+	if !a.async {
+		a.applyCompare(id)
+		return
+	}
+	if _, cached := a.comparisons[key]; cached {
+		a.applyCompare(id)
+		return
+	}
+	a.compareID++
+	seq := a.compareID
+	review := a.review
+	current := review.Current
+	store := a.store
+	a.status.Set("Comparing with " + shortID(id) + "…")
+	go func() {
+		doc, err := compareSnapshots(store, review, id, current)
+		t.Dispatch(func() {
+			a.finishCompare(seq, review.ID, id, current, doc, err)
+		})
+	}()
+}
+
+func (a *Aside) finishCompare(seq uint64, reviewID, id, current string, doc *DiffDocument, err error) {
+	if seq != a.compareID || a.review.ID != reviewID || a.review.Current != current {
+		return
+	}
+	if err != nil {
+		a.status.Set(err.Error())
+		return
+	}
+	a.comparisons[id+">"+current] = doc
+	a.applyCompare(id)
+}
+
+func (a *Aside) applyCompare(id string) {
 	a.compareFrom = id
 	a.resetScroll()
 	a.rebuildFiles()

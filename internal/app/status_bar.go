@@ -47,7 +47,19 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 			break
 		}
 	}
-	if a.editing.Get() {
+	if a.searching.Get() {
+		badge = "FIND"
+		if len(a.searchMatches) > 0 {
+			context = fmt.Sprintf("Match %d of %d · Enter next · Shift+Enter prev · Esc close", a.searchIndex+1, len(a.searchMatches))
+		} else if a.diffSearch.GetText() != "" {
+			context = "No matches in this file · Esc closes search"
+		} else {
+			context = "Type to search in the active file · Esc closes"
+		}
+	} else if a.jumping.Get() {
+		badge = "GO TO LINE"
+		context = "Enter a new line number or old:N · Esc cancels"
+	} else if a.editing.Get() {
 		switch a.compose {
 		case composeReply:
 			badge = "REPLY"
@@ -58,7 +70,7 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		}
 		// Validation messages matter most while the editor is open.
 		if context == "" {
-			context = anchorSummary(a.pending)
+			context = anchorSummary(a.pending) + " · Ctrl+U/D scrolls diff"
 		}
 	}
 	if context == "" {
@@ -81,9 +93,9 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	if a.activeStale() {
 		hints = append([]struct{ key, label string }{{"r", "refresh"}}, hints...)
 	}
-	if a.editing.Get() {
+	if a.editing.Get() || a.searching.Get() || a.jumping.Get() {
 		hints = nil
-	} // Editing shortcuts are already inside the buttons.
+	} // Editing/prompt shortcuts are already inside the controls.
 	hintWidth := func() int {
 		n := 0
 		for _, hint := range hints {

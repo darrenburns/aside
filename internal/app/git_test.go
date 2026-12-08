@@ -26,6 +26,7 @@ func fixtureRepo(t *testing.T) string {
 	testGit(t, repo, "config", "user.name", "Aside tests")
 	testGit(t, repo, "config", "user.email", "aside@example.test")
 	testGit(t, repo, "config", "commit.gpgsign", "false")
+	testGit(t, repo, "config", "core.hooksPath", "/dev/null")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n\nfunc greeting() string {\n    return \"Hello\"\n}\n"), 0600))
 	testGit(t, repo, "add", "main.go")
 	testGit(t, repo, "commit", "-qm", "fixture")

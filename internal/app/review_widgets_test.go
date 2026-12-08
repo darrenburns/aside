@@ -32,6 +32,10 @@ func TestReviewCardMouseActions(tt *testing.T) {
 	}
 	click("resolve-" + r.Threads[0].ID)
 	require.Equal(tt, "resolved", a.review.Threads[0].Status)
+	require.True(tt, a.isThreadCollapsed(a.review.Threads[0]))
+	renderer.Render(a)
+	click("anchor-" + r.Threads[0].ID)
+	require.False(tt, a.isThreadCollapsed(a.review.Threads[0]))
 	renderer.Render(a)
 	click("reply-" + r.Threads[0].ID)
 	require.True(tt, a.editing.Peek())

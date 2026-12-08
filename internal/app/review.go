@@ -21,13 +21,15 @@ import (
 // Snapshots and anchors are immutable. Line coordinates always name a side of
 // an exact snapshot, never a rendered row or the current working file.
 type ReviewSnapshot struct {
-	ID       string         `json:"id"`
-	Diff     string         `json:"diff,omitempty"`
-	Base     string         `json:"base"`
-	Head     string         `json:"head"`
-	Files    []string       `json:"files,omitempty"`
-	Captured string         `json:"captured,omitempty"`
-	Contents []SnapshotFile `json:"contents,omitempty"`
+	ID        string         `json:"id"`
+	Diff      string         `json:"diff,omitempty"`
+	DiffBlob  string         `json:"diff_blob,omitempty"`
+	Base      string         `json:"base"`
+	Head      string         `json:"head"`
+	Files     []string       `json:"files,omitempty"`
+	FilesBlob string         `json:"files_blob,omitempty"`
+	Captured  string         `json:"captured,omitempty"`
+	Contents  []SnapshotFile `json:"contents,omitempty"`
 	// Omitted is set only in agent responses, for file diffs left out for size.
 	Omitted []OmittedDiff `json:"omitted,omitempty"`
 	// blobs holds captured text until Open writes it to the store.
@@ -167,8 +169,12 @@ func (s ReviewStore) Read(id string) (*Review, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseReview(id, data)
+}
+
+func parseReview(id string, data []byte) (*Review, error) {
 	var r Review
-	if err = json.Unmarshal(data, &r); err != nil {
+	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("read review: %w", err)
 	}
 	if r.Version != 1 || r.ID != id || r.Snapshots == nil {
@@ -180,6 +186,9 @@ func (s ReviewStore) Read(id string) (*Review, error) {
 	for key, snap := range r.Snapshots {
 		if !reviewIDPattern.MatchString(key) || snap.ID != key {
 			return nil, errors.New("invalid snapshot data")
+		}
+		if (snap.DiffBlob != "" && !blobIDPattern.MatchString(snap.DiffBlob)) || (snap.FilesBlob != "" && !blobIDPattern.MatchString(snap.FilesBlob)) {
+			return nil, errors.New("invalid snapshot contents")
 		}
 		for _, file := range snap.Contents {
 			for _, id := range []string{file.Old, file.New} {
@@ -240,7 +249,22 @@ func (s ReviewStore) Update(id string, create *Review, update func(*Review) erro
 			r.Threads[i].Updated = r.Updated
 		}
 	}
-	data, err := json.MarshalIndent(r, "", "  ")
+	// Never persist inline diff/files when content-addressed blobs are present.
+	for id, snap := range r.Snapshots {
+		changed := false
+		if snap.DiffBlob != "" && snap.Diff != "" {
+			snap.Diff = ""
+			changed = true
+		}
+		if snap.FilesBlob != "" && len(snap.Files) > 0 {
+			snap.Files = nil
+			changed = true
+		}
+		if changed {
+			r.Snapshots[id] = snap
+		}
+	}
+	data, err := json.Marshal(r)
 	if err != nil {
 		return nil, err
 	}
@@ -264,29 +288,82 @@ func (s ReviewStore) Update(id string, create *Review, update func(*Review) erro
 	}
 	return r, nil
 }
+func (s ReviewStore) snapshotDiff(snap ReviewSnapshot) (string, error) {
+	if snap.Diff != "" || snap.DiffBlob == "" {
+		return snap.Diff, nil
+	}
+	data, err := s.getBlob(snap.DiffBlob)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func (s ReviewStore) snapshotFiles(snap ReviewSnapshot) ([]string, error) {
+	if len(snap.Files) > 0 || snap.FilesBlob == "" {
+		return snap.Files, nil
+	}
+	data, err := s.getBlob(snap.FilesBlob)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	return strings.Split(string(data), "\x00"), nil
+}
+
+func (s ReviewStore) snapshotDocument(snap ReviewSnapshot) (*DiffDocument, error) {
+	diff, err := s.snapshotDiff(snap)
+	if err != nil {
+		return nil, err
+	}
+	return parseUnifiedDiff(diff)
+}
+
 func (s ReviewStore) Open(repo, title, source string, snapshot ReviewSnapshot) (*Review, error) {
 	if _, err := snapshotDocument(snapshot); err != nil {
 		return nil, err
 	}
 	id := digest(repo + "\x00" + source)
-	snapshot.ID = digest(snapshot.Base + "\x00" + snapshot.Head + "\x00" + snapshot.Diff)
-	// Text is written before any review refers to it.
+	origDiff := snapshot.Diff
+	snapshot.ID = digest(snapshot.Base + "\x00" + snapshot.Head + "\x00" + origDiff)
+	// Text and snapshot payloads are written before any review refers to them.
 	for _, data := range snapshot.blobs {
 		if _, err := s.putBlob(data); err != nil {
 			return nil, err
 		}
 	}
 	snapshot.blobs = nil
+	if origDiff != "" {
+		diffID, err := s.putBlob([]byte(origDiff))
+		if err != nil {
+			return nil, err
+		}
+		snapshot.DiffBlob = diffID
+		snapshot.Diff = ""
+	}
+	if len(snapshot.Files) > 0 {
+		filesID, err := s.putBlob([]byte(strings.Join(snapshot.Files, "\x00")))
+		if err != nil {
+			return nil, err
+		}
+		snapshot.FilesBlob = filesID
+		snapshot.Files = nil
+	}
 	if snapshot.Captured == "" {
 		snapshot.Captured = time.Now().UTC().Format(time.RFC3339)
 	}
-	return s.Update(id, &Review{Version: 1, ID: id, Repo: repo, Title: title, Source: source, Snapshots: map[string]ReviewSnapshot{}, Threads: []ReviewThread{}}, func(r *Review) error {
+	r, err := s.Update(id, &Review{Version: 1, ID: id, Repo: repo, Title: title, Source: source, Snapshots: map[string]ReviewSnapshot{}, Threads: []ReviewThread{}}, func(r *Review) error {
 		r.Title = title
 		if existing, ok := r.Snapshots[snapshot.ID]; ok {
 			// Same diff: keep the first capture time, fill in newly available text.
 			snapshot.Captured = existing.Captured
 			if len(existing.Contents) > 0 && len(snapshot.Contents) == 0 {
 				snapshot.Contents = existing.Contents
+			}
+			if existing.FilesBlob != "" && snapshot.FilesBlob == "" {
+				snapshot.FilesBlob = existing.FilesBlob
 			}
 		}
 		if r.Current != snapshot.ID {
@@ -299,6 +376,17 @@ func (s ReviewStore) Open(repo, title, source string, snapshot ReviewSnapshot) (
 		r.Snapshots[snapshot.ID] = snapshot
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	// Populate the current snapshot's diff on the returned in-memory review so
+	// immediate callers avoid an extra blob read.
+	if origDiff != "" {
+		cur := r.Snapshots[snapshot.ID]
+		cur.Diff = origDiff
+		r.Snapshots[snapshot.ID] = cur
+	}
+	return r, nil
 }
 func (s ReviewStore) List(repo string) ([]*Review, error) {
 	entries, err := os.ReadDir(s.Dir)
@@ -313,7 +401,27 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		r, err := s.Read(strings.TrimSuffix(entry.Name(), ".json"))
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		path, err := s.path(id)
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if repo != "" {
+			var header struct {
+				Repo string `json:"repo"`
+			}
+			if err := json.Unmarshal(data, &header); err != nil {
+				return nil, fmt.Errorf("read review: %w", err)
+			}
+			if header.Repo != repo {
+				continue
+			}
+		}
+		r, err := parseReview(id, data)
 		if err != nil {
 			return nil, err
 		}
@@ -423,6 +531,13 @@ func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int, fullT
 	if err != nil {
 		return ReviewAnchor{}, err
 	}
+	return anchorForDoc(snapshot.ID, doc, path, side, start, end, fullText)
+}
+
+func anchorForDoc(snapshotID string, doc *DiffDocument, path, side string, start, end int, fullText func() ([]string, error)) (ReviewAnchor, error) {
+	if (side != "old" && side != "new") || start < 1 || end < start || end-start > 500 {
+		return ReviewAnchor{}, errors.New("invalid side or line range (maximum 501 lines)")
+	}
 	lines := map[int]string{}
 	for _, file := range doc.Files {
 		if file.DisplayPath != path {
@@ -464,7 +579,7 @@ func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int, fullT
 		}
 		quote = append(quote, value)
 	}
-	a := ReviewAnchor{Snapshot: snapshot.ID, Path: path, Side: side, Start: start, End: end, Quote: strings.Join(quote, "\n")}
+	a := ReviewAnchor{Snapshot: snapshotID, Path: path, Side: side, Start: start, End: end, Quote: strings.Join(quote, "\n")}
 	a.ID = digest(fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", a.Snapshot, path, side, start, end))
 	return a, nil
 }
@@ -497,6 +612,20 @@ func anchorForRanges(snapshot ReviewSnapshot, path string, old, new LineRange, t
 	doc, err := snapshotDocument(snapshot)
 	if err != nil {
 		return ReviewAnchor{}, err
+	}
+	return anchorForRangesDoc(snapshot.ID, doc, path, old, new, text)
+}
+
+func anchorForRangesDoc(snapshotID string, doc *DiffDocument, path string, old, new LineRange, text fileText) (ReviewAnchor, error) {
+	switch {
+	case old.valid() && new == (LineRange{}):
+		return anchorForDoc(snapshotID, doc, path, "old", old.Start, old.End, text.side("old"))
+	case new.valid() && old == (LineRange{}):
+		return anchorForDoc(snapshotID, doc, path, "new", new.Start, new.End, text.side("new"))
+	case !old.valid() || !new.valid():
+		return ReviewAnchor{}, errors.New("invalid line range")
+	case old.End-old.Start > 500 || new.End-new.Start > 500:
+		return ReviewAnchor{}, errors.New("invalid line range (maximum 501 lines per side)")
 	}
 	for _, file := range doc.Files {
 		if file.DisplayPath != path {
@@ -534,7 +663,7 @@ func anchorForRanges(snapshot ReviewSnapshot, path string, old, new LineRange, t
 			for _, line := range hunk.Lines[first : last+1] {
 				quote = append(quote, diffLineMarker(line.Kind)+line.Content)
 			}
-			a := ReviewAnchor{Snapshot: snapshot.ID, Path: path, Side: "both", Old: old, New: new, Quote: strings.Join(quote, "\n")}
+			a := ReviewAnchor{Snapshot: snapshotID, Path: path, Side: "both", Old: old, New: new, Quote: strings.Join(quote, "\n")}
 			a.ID = digest(fmt.Sprintf("%s\x00%s\x00both\x00%d\x00%d\x00%d\x00%d", a.Snapshot, path, old.Start, old.End, new.Start, new.End))
 			return a, nil
 		}
@@ -624,6 +753,13 @@ func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, s
 			snap, ok := r.Snapshots[input.Snapshot]
 			if !ok {
 				return errors.New("unknown snapshot; read the review before commenting")
+			}
+			if snap.Diff == "" && snap.DiffBlob != "" {
+				diff, err := s.snapshotDiff(snap)
+				if err != nil {
+					return err
+				}
+				snap.Diff = diff
 			}
 			anchor, err := input.anchor(snap, func(side string) ([]string, error) {
 				return s.FileLines(r, snap.ID, input.Path, side)

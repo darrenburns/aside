@@ -26,6 +26,22 @@ func (v reviewViewport) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 		}
 	}
 	a.reviewViewportWidth, a.reviewViewportHeight = width, height
+	if wide := width >= 54; wide != a.wideViewer.Peek() {
+		a.wideViewer.Set(wide)
+	}
+	if a.mode.Peek() == DiffLayoutSideBySide && a.termWidth.Peek() > 0 {
+		wantFallback := a.termWidth.Peek() < minSplitViewerWidth
+		if wantFallback != a.narrowSplitFallback {
+			a.narrowSplitFallback = wantFallback
+			t.Dispatch(func() {
+				a.renderActive(true)
+				if wantFallback {
+					a.status.Set("Narrow · unified (<80c)")
+				}
+				a.bump()
+			})
+		}
+	}
 }
 
 func (a *Aside) revealPendingComment() {
@@ -97,7 +113,7 @@ func (a *Aside) sourceRangeBounds(anchor ReviewAnchor) (t.Rect, bool) {
 			found = true
 		}
 		y := 0
-		if a.mode.Peek() == DiffLayoutSideBySide {
+		if a.displayMode() == DiffLayoutSideBySide {
 			split := section.Code.SideBySide.Peek()
 			panes := sideBySidePaneLayout(bounds.Width, split, a.hideSigns.Peek(), a.diffRatio.Peek())
 			for _, row := range split.Rows {

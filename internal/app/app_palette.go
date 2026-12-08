@@ -66,6 +66,11 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	}
 	add("Next comment", "]", func() { a.nextThread(1) })
 	add("Previous comment", "[", func() { a.nextThread(-1) })
+	if a.hideResolved.Peek() {
+		add("Show resolved comments", "H", a.toggleHideResolved)
+	} else {
+		add("Hide resolved comments", "H", a.toggleHideResolved)
+	}
 	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
 		add("Edit draft", "e", a.beginEditDraft)
 		add("Discard draft", "x", a.discardDraft)
@@ -92,9 +97,18 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		add("Switch worktree", "Ctrl+R", a.openSwitcher)
 	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
+	add("Find in file", "Ctrl+F", func() {
+		a.palette.SetNextFocusIDOnClose(diffSearchID)
+		a.openDiffSearch()
+	})
+	add("Go to line", "Ctrl+G", func() {
+		a.palette.SetNextFocusIDOnClose(jumpLineID)
+		a.openJumpToLine()
+	})
 	add("Filter files", "/", a.openFilter)
 	add("Next file", "n", func() { a.nextFile(1) })
 	add("Previous file", "p", func() { a.nextFile(-1) })
+	add("Next unseen file", "u", a.nextUnseenFile)
 	inDiff := func(action func()) func() {
 		return func() { a.palette.SetNextFocusIDOnClose(viewerScrollID); action() }
 	}
@@ -122,9 +136,15 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	add("Toggle split / unified", "v", a.toggleLayout)
 	add("Reset pane split", "50:50", func() { a.diffRatio.Set(.5) })
 	add("Toggle line wrap", "w", a.toggleWrap)
+	if a.ignoreWhitespace.Peek() {
+		add("Show whitespace changes", "W", a.toggleIgnoreWhitespace)
+	} else {
+		add("Ignore whitespace changes (-w)", "W", a.toggleIgnoreWhitespace)
+	}
 	add("Toggle +/- symbols", "", func() { a.hideSigns.Update(func(v bool) bool { return !v }) })
 	add("Cycle intraline style", "i", a.cycleIntraline)
 	items = append(items, t.CommandPaletteItem{Label: "Theme", Hint: "t", Action: a.openThemes})
+	add("Save view settings as defaults", "", a.saveCurrentDefaults)
 	return items
 }
 func (a *Aside) toggleAllFiles() {
