@@ -35,7 +35,7 @@ func commentAnchorColor(theme t.ThemeData, focused bool) t.Color {
 	if focused {
 		return theme.Primary
 	}
-	return theme.TextMuted.Blend(theme.Primary, .45)
+	return theme.Surface.Blend(theme.TextMuted, .34)
 }
 func (a *Aside) commentRanges() []DiffCommentRange {
 	var ranges []DiffCommentRange
@@ -97,11 +97,31 @@ func commentGutterStyle(theme t.ThemeData, focused bool) t.Style {
 	return t.Style{ForegroundColor: fg, BackgroundColor: bg, Bold: true}
 }
 func commentRail(first, continuation bool) string {
-	if first && !continuation {
-		return "╭"
-	}
-	return "│"
+	return "▊"
 }
+
+func drawCommentRailCell(ctx *t.RenderContext, x, row int, theme t.ThemeData, focused, gapRow bool) {
+	// Match Terma's BorderTall left edge: reversed ▊ paints the rightmost quarter
+	// of the cell in the rail color. Inside a focused gutter the bar stays solid
+	// Primary so there is no dark notch in the highlighted line-number strip.
+	if focused && !gapRow {
+		ctx.DrawStyledText(x, row, "▊", t.Style{
+			ForegroundColor: theme.Primary,
+			BackgroundColor: theme.Primary,
+		})
+		return
+	}
+	bg := theme.Background
+	if !gapRow {
+		bg = theme.Background.Blend(theme.Primary, .12)
+	}
+	ctx.DrawStyledText(x, row, "▊", t.Style{
+		ForegroundColor: commentAnchorColor(theme, focused),
+		BackgroundColor: bg,
+		Reverse:         true,
+	})
+}
+
 func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int, side string, number int, continuation bool) {
 	anchor, ok := d.commentRange(side, number)
 	if !ok {
@@ -111,7 +131,8 @@ func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int
 	if continuation {
 		label = strings.Repeat(" ", numWidth)
 	}
-	ctx.DrawStyledText(x, row, label+commentRail(number == anchor.side(side).Start, continuation), commentGutterStyle(d.commentTheme, anchor.Focused))
+	ctx.DrawStyledText(x, row, label, commentGutterStyle(d.commentTheme, anchor.Focused))
+	drawCommentRailCell(ctx, x+numWidth, row, d.commentTheme, anchor.Focused, false)
 }
 
 // bothRange finds a two-sided range covering a unified row, preferring the
@@ -161,9 +182,9 @@ func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *Ren
 		if !d.HideChangeSigns {
 			text += prefix + " "
 		}
-		cells := []rune(text)
-		cells[rendered.OldNumWidth+1+rendered.NewNumWidth] = []rune(commentRail(first, continuation))[0]
-		ctx.DrawStyledText(0, row, string(cells), commentGutterStyle(d.commentTheme, anchor.Focused))
+		railX := rendered.OldNumWidth + 1 + rendered.NewNumWidth
+		ctx.DrawStyledText(0, row, text, commentGutterStyle(d.commentTheme, anchor.Focused))
+		drawCommentRailCell(ctx, railX, row, d.commentTheme, anchor.Focused, false)
 		return
 	}
 	// Mark either source column, but fill the entire gutter for the active range.
@@ -192,9 +213,8 @@ func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *Ren
 		if !d.HideChangeSigns {
 			text += prefix + " "
 		}
-		cells := []rune(text)
-		cells[railX] = []rune(commentRail(number == anchor.side(side).Start, continuation))[0]
-		ctx.DrawStyledText(0, row, string(cells), commentGutterStyle(d.commentTheme, true))
+		ctx.DrawStyledText(0, row, text, commentGutterStyle(d.commentTheme, true))
+		drawCommentRailCell(ctx, railX, row, d.commentTheme, true, false)
 		break
 	}
 }
@@ -211,11 +231,14 @@ func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth
 	if continuation {
 		number, prefix = 0, " "
 	}
-	text := lineNumberText(number, numWidth) + commentRail(cell.LineNumber == anchor.side(side).Start, continuation)
+	text := lineNumberText(number, numWidth) + " "
 	if !d.HideChangeSigns {
 		text += displayLinePrefix(RenderedDiffLine{Kind: cell.Kind, Prefix: prefix}, false) + " "
 	}
 	ctx.DrawStyledText(x, row, ansi.Truncate(text, gutterWidth, ""), commentGutterStyle(d.commentTheme, true))
+	if numWidth < gutterWidth {
+		drawCommentRailCell(ctx, x+numWidth, row, d.commentTheme, true, false)
+	}
 }
 
 // Missing cells inside an anchored range are alignment gaps, not breaks in the
@@ -258,7 +281,7 @@ func (d DiffView) commentGapRails(side string, numbers []int, skipBoth bool) map
 	return marks
 }
 func (d DiffView) renderGapRail(ctx *t.RenderContext, row, x int, anchor DiffCommentRange) {
-	ctx.DrawStyledText(x, row, "│", t.Style{ForegroundColor: commentAnchorColor(d.commentTheme, anchor.Focused), Bold: true})
+	drawCommentRailCell(ctx, x, row, d.commentTheme, anchor.Focused, true)
 }
 
 func (a *Aside) focusComment(id string) {
@@ -320,62 +343,6 @@ func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
 	return cell != nil && cell.LineNumber == anchor.End
 }
 
-// The connector occupies the hatch margin above a card. It starts at the same
-// gutter rail as its source range and points down into the card. Only a card
-// immediately after its anchor gets a connector: stacked or outdated cards must
-// never appear connected to unrelated code or the preceding conversation.
-type commentAnchorConnector struct {
-	app     *Aside
-	anchor  ReviewAnchor // where the code is displayed
-	label   ReviewAnchor // the comment's own coordinates
-	focused bool
-	theme   t.ThemeData
-}
-
-func (c commentAnchorConnector) Build(ctx t.BuildContext) t.Widget { c.theme = ctx.Theme(); return c }
-func (c commentAnchorConnector) GetStyle() t.Style {
-	return t.Style{Width: t.Flex(1), Height: t.Cells(1)}
-}
-func (c commentAnchorConnector) Render(ctx *t.RenderContext) {
-	if ctx.Width < 7 {
-		return
-	}
-	state := c.app.view
-	x, end := 0, ctx.Width
-	if c.app.displayMode() == DiffLayoutSideBySide {
-		split := state.SideBySide.Get()
-		panes := sideBySidePaneLayout(ctx.Width, split, c.app.hideSigns.Get(), c.app.diffRatio.Get())
-		x, end = panes.LeftPaneX+max(1, split.LeftNumWidth), panes.DividerX
-		if c.anchor.Side != "old" {
-			x, end = panes.RightPaneX+max(1, split.RightNumWidth), ctx.Width
-		}
-	} else {
-		rendered := state.Rendered.Get()
-		x = rendered.OldNumWidth
-		if c.anchor.Side != "old" {
-			x += 1 + rendered.NewNumWidth
-		}
-	}
-	// At least one cell inside the card border, including when +/- are hidden.
-	target := max(3, x+2)
-	if target >= ctx.Width-3 || x < 0 {
-		return
-	}
-	style := t.Style{ForegroundColor: commentAnchorColor(c.theme, c.focused), BackgroundColor: c.theme.Background, Bold: true}
-	ctx.DrawStyledText(x, 0, "╰"+strings.Repeat("─", target-x-1)+"▼", style)
-	label := " " + c.label.Label()
-	if c.label.Snapshot != c.app.review.Current {
-		label += " · earlier snapshot"
-		if now := c.anchor.Label(); c.app.compareFrom == "" && now != c.label.Label() {
-			label += " · now " + now
-		}
-	}
-	ctx.DrawStyledText(target+1, 0, ansi.Truncate(label, max(0, end-target-1), ""), style)
-}
 func (a *Aside) anchorFrame(theme t.ThemeData, card t.Widget, anchor ReviewAnchor, focused, connected bool) t.Widget {
-	var lead t.Widget = t.Spacer{Height: t.Cells(1)}
-	if placed, ok := a.displayAnchor(anchor); connected && ok && anchor.Path == a.active {
-		lead = commentAnchorConnector{app: a, anchor: placed, label: anchor, focused: focused}
-	}
-	return hatchedFrame(theme, card, lead)
+	return hatchedFrame(theme, card, t.Spacer{Height: t.Cells(0)})
 }

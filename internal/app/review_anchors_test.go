@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	uv "github.com/charmbracelet/ultraviolet"
+	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
 	"github.com/stretchr/testify/require"
 )
@@ -45,7 +45,7 @@ func TestCommentRangeDecorationsPreserveSourceAndSelection(tt *testing.T) {
 					require.Equal(tt, before.CellAt(col, y).Content, after.CellAt(col, y).Content, "code or opposite pane changed at %d,%d", col, y)
 				}
 				mark := after.CellAt(x+n, y).Content
-				if mark == "╭" || mark == "│" {
+				if mark == "▊" {
 					rails++
 				}
 			}

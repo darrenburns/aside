@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	uv "github.com/charmbracelet/ultraviolet"
+	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
 	"github.com/stretchr/testify/require"
 )
@@ -82,7 +82,7 @@ func TestOldCommentRailCrossesInsertedRows(tt *testing.T) {
 	split := a.view.SideBySide.Peek()
 	for i, row := range split.Rows {
 		if row.Left == nil && row.Right != nil && row.Right.LineNumber == 3 {
-			require.Equal(tt, "│", b.CellAt(split.LeftNumWidth, i).Content, "the inserted row must not sever the old-side range bracket")
+			require.Equal(tt, "▊", b.CellAt(split.LeftNumWidth, i).Content, "the inserted row must not sever the old-side range bracket")
 			return
 		}
 	}
@@ -164,7 +164,7 @@ func TestReviewNavigationFitsReplyAndCodeWhenPossible(tt *testing.T) {
 			require.GreaterOrEqual(tt, offset+a.reviewViewportHeight, card.Y+card.Height)
 			screen := reviewBufferText(b, width, height)
 			require.Contains(tt, screen, "Reply remains beside its code.")
-			require.Contains(tt, screen, "Send reply")
+			require.Contains(tt, screen, "Add reply")
 		})
 	}
 }
@@ -194,7 +194,7 @@ func TestOversizedReviewShowsCodeThenPrioritisesReplyEditor(tt *testing.T) {
 	}
 	screen = reviewBufferText(b, width, height)
 	require.Contains(tt, screen, "Reply at the end of the long conversation.")
-	require.Contains(tt, screen, "Send reply")
+	require.Contains(tt, screen, "Add reply")
 }
 
 func TestFocusedGutterContrastAcrossThemes(tt *testing.T) {

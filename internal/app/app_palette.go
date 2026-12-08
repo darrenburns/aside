@@ -62,7 +62,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		items = append(items, t.CommandPaletteItem{Label: label, Hint: key, Action: a.paletteAction(action)})
 	}
 	add("Comment on selected code", "c", a.beginComment)
-	add("Submit and copy feedback", "f", a.exportFeedback)
+	add("Submit review", "f", a.exportFeedback)
 	add("Copy code or file path", "y", a.copySelectionOrPath)
 	if a.reviewList.ItemCount() > 0 {
 		add("Focus review navigator", "o", func() {
@@ -77,9 +77,18 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	} else {
 		add("Hide resolved comments", "H", a.toggleHideResolved)
 	}
-	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
-		add("Edit draft", "e", a.beginEditDraft)
-		add("Discard draft", "x", a.discardDraft)
+	if thread, ok := a.activeThreadData(); ok {
+		if !thread.Submitted {
+			add("Edit pending comment", "e", a.beginEditDraft)
+			add("Discard pending comment", "x", a.discardDraft)
+		}
+		if thread.Anchor.Snapshot != a.review.Current {
+			if a.shownOutdated[thread.ID] {
+				add("Hide original code", "O", a.toggleOutdatedCode)
+			} else {
+				add("Show original code", "O", a.toggleOutdatedCode)
+			}
+		}
 	}
 	add("Refresh review", "r", a.refresh)
 	items = append(items, t.CommandPaletteItem{Divider: "Context and snapshots"})

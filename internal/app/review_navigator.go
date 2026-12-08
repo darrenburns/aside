@@ -171,7 +171,9 @@ func reviewEntryKind(thread ReviewThread) string {
 func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color) {
 	switch {
 	case !thread.Submitted:
-		return "draft", theme.Warning
+		return "pending", theme.Warning
+	case thread.PendingReopen:
+		return "reopen", theme.Warning
 	case thread.Status == "resolved":
 		return "resolved", theme.Success
 	}
@@ -376,7 +378,7 @@ func (h navigatorHeader) Render(ctx *t.RenderContext) {
 		if len(full) > 0 {
 			full, short = append(full, t.PlainSpan(" ")), append(short, t.PlainSpan(" "))
 		}
-		full = append(full, t.ColorSpan(fmt.Sprintf("%d draft", h.drafts), h.theme.Warning))
+		full = append(full, t.ColorSpan(fmt.Sprintf("%d pending", h.drafts), h.theme.Warning))
 		short = append(short, t.ColorSpan(fmt.Sprint(h.drafts), h.theme.Warning))
 	}
 	variants := []struct {

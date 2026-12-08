@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	uv "github.com/charmbracelet/ultraviolet"
+	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
 	"github.com/stretchr/testify/require"
 )

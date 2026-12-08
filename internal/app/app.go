@@ -196,8 +196,9 @@ type workspace struct {
 	reviewContentHeight int
 	captured            string // Worktree fingerprint when the snapshot was captured.
 
-	// Resolved thread expansion, in-diff search, jump-to-line, and scroll anchoring.
+	// Resolved thread expansion, outdated-code toggle, in-diff search, jump-to-line, and scroll anchoring.
 	expandedResolved    map[string]bool
+	shownOutdated       map[string]bool
 	diffSearch          *t.TextInputState
 	searching           t.Signal[bool]
 	searchMatches       []diffSearchMatch
@@ -246,6 +247,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 		}
 	}
 	w.expandedResolved = map[string]bool{}
+	w.shownOutdated = map[string]bool{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	w.lineMaps, w.shownLarge = map[string]lineMap{}, map[string]bool{}
 	w.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
@@ -750,8 +752,9 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "]", Name: "Next comment", Hidden: true, Action: func() { a.nextThread(1) }},
 		{Key: "[", Name: "Previous comment", Hidden: true, Action: func() { a.nextThread(-1) }},
 		{Key: "o", Name: "Review navigator", Hidden: true, Action: a.focusReviewNavigator},
-		{Key: "e", Name: "Reply or edit draft", Hidden: true, Action: a.replyOrEdit},
-		{Key: "x", Name: "Resolve or discard draft", Hidden: true, Action: a.resolveOrDiscard},
+		{Key: "e", Name: "Reply or edit pending", Hidden: true, Action: a.replyOrEdit},
+		{Key: "x", Name: "Resolve or discard pending", Hidden: true, Action: a.resolveOrDiscard},
+		{Key: "O", Name: "Toggle original code", Hidden: true, Action: a.toggleOutdatedCode},
 		{Key: "z", Name: "Whole file", Hidden: true, Action: a.toggleWholeFile},
 		{Key: "s", Name: "Compare with previous snapshot", Hidden: true, Action: a.toggleCompare},
 		{Key: "G", Name: "Open PR in GitHub", Hidden: true, Action: a.openPRInGitHub},
@@ -769,6 +772,29 @@ func openBrowserURL(url string) error {
 		cmd = exec.Command("xdg-open", url)
 	}
 	return cmd.Start()
+}
+
+func (a *Aside) toggleOutdatedCode() {
+	thread, ok := a.activeThreadData()
+	if !ok {
+		a.status.Set("Focus an outdated comment first")
+		return
+	}
+	if thread.Anchor.Snapshot == a.review.Current {
+		a.status.Set("This comment is on the current snapshot")
+		return
+	}
+	if a.shownOutdated == nil {
+		a.shownOutdated = map[string]bool{}
+	}
+	if a.shownOutdated[thread.ID] {
+		delete(a.shownOutdated, thread.ID)
+		a.status.Set("Original code hidden")
+	} else {
+		a.shownOutdated[thread.ID] = true
+		a.status.Set("Showing original code · O hides")
+	}
+	a.bump()
 }
 
 func (a *Aside) openPRInGitHub() {
@@ -881,7 +907,7 @@ func (a *Aside) beginComment() {
 func (a *Aside) cancelComment() {
 	a.status.Set("")
 	if a.compose == composeEdit {
-		a.status.Set("Edit cancelled · draft unchanged")
+		a.status.Set("Edit cancelled · pending comment unchanged")
 	}
 	a.editing.Set(false)
 	a.pendingScroll = ""
@@ -905,7 +931,7 @@ func (a *Aside) saveCommentInternal(submitNow bool) {
 		r, err = a.store.DraftReply(a.review.ID, a.activeThread, localUser, a.editor.GetText())
 	case composeEdit:
 		if strings.TrimSpace(a.editor.GetText()) == "" {
-			a.status.Set("Comment is empty · Esc keeps the draft, x discards it")
+			a.status.Set("Comment is empty · Esc keeps it, x discards it")
 			return
 		}
 		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
@@ -932,11 +958,11 @@ func (a *Aside) saveCommentInternal(submitNow bool) {
 	}
 	switch a.compose {
 	case composeReply:
-		a.status.Set("Reply queued locally · f submits")
+		a.status.Set("Reply added · f submits review")
 	case composeEdit:
-		a.status.Set("Draft updated · f submits and copies feedback")
+		a.status.Set("Comment updated · f submits review")
 	default:
-		a.status.Set("Saved locally · f submits and copies feedback")
+		a.status.Set("Comment added · f submits review")
 	}
 	t.RequestFocus(viewerScrollID)
 }
@@ -1162,7 +1188,7 @@ func (a *Aside) beginReply() {
 func (a *Aside) beginEditDraft() {
 	thread, ok := a.activeThreadData()
 	if !ok || thread.Submitted {
-		a.status.Set("Only drafts can be edited · e replies to submitted comments")
+		a.status.Set("Only pending comments can be edited · e replies to submitted comments")
 		return
 	}
 	a.beginThreadComposer(composeEdit, thread.Messages[len(thread.Messages)-1].Body)
@@ -1198,7 +1224,7 @@ func (a *Aside) discardDraft() {
 	}
 	if a.discarding != thread.ID {
 		a.discarding = thread.ID
-		a.status.Set("Discard this draft? x confirms · Esc keeps it")
+		a.status.Set("Discard this pending comment? x confirms · Esc keeps it")
 		a.bump()
 		t.RequestFocus("discard-confirm-" + thread.ID)
 		return
@@ -1238,7 +1264,7 @@ func (a *Aside) toggleResolved() {
 				msg = "Pending reopen cancelled · comment resolved"
 			case thread.Status == "resolved":
 				r, err = a.store.DraftReopen(a.review.ID, thread.ID)
-				msg = "Reopen queued locally · f submits"
+				msg = "Reopen added · f submits review"
 			default:
 				r, err = a.store.SetStatus(a.review.ID, thread.ID, "resolved", localUser)
 				delete(a.expandedResolved, thread.ID)

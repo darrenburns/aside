@@ -33,16 +33,19 @@ func anchorSummary(anchor ReviewAnchor) string {
 func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	a, theme := s.app, s.theme
 	badge, context := "BROWSE", a.status.Get()
-	reviewing, draft := false, false
+	reviewing, draft, outdated := false, false, false
+	outdatedShown := false
 	for i, thread := range a.review.Threads {
 		if thread.ID == a.activeThread {
 			reviewing, draft = true, !thread.Submitted
+			outdated = thread.Anchor.Snapshot != a.review.Current
+			outdatedShown = outdated && a.shownOutdated[thread.ID]
 			badge = fmt.Sprintf("REVIEW %d/%d", i+1, len(a.review.Threads))
 			if context == "" {
 				context = anchorSummary(thread.Anchor)
 			}
-			if thread.Anchor.Snapshot != a.review.Current {
-				context = "Outdated · original code in comment"
+			if outdated && context == anchorSummary(thread.Anchor) {
+				context = "Outdated · press O for original code"
 			}
 			break
 		}
@@ -64,9 +67,9 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		case composeReply:
 			badge = "REPLY"
 		case composeEdit:
-			badge = "EDIT DRAFT"
+			badge = "EDIT"
 		default:
-			badge = "DRAFT"
+			badge = "COMMENT"
 		}
 		// Validation messages matter most while the editor is open.
 		if context == "" {
@@ -81,6 +84,13 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "reply"}, {"Ctrl+P", "commands"}}
 		if draft {
 			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "edit"}, {"x", "discard"}, {"Ctrl+P", "commands"}}
+		}
+		if outdated {
+			lbl := "old code"
+			if outdatedShown {
+				lbl = "hide old"
+			}
+			hints = append(hints[:len(hints)-1], struct{ key, label string }{"O", lbl}, hints[len(hints)-1])
 		}
 	}
 	if !reviewing && a.reviewList.ItemCount() > 0 {

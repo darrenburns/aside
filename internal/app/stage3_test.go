@@ -75,10 +75,10 @@ func TestBatchedRepliesReopensStayHiddenUntilSubmit(t *testing.T) {
 		t.Fatalf("submittedReview exposed pending reopen: status=%q", sub.Threads[1].Status)
 	}
 
-	// UI shows DRAFT tag, REOPEN (DRAFT), and f submit (3) in the status bar.
+	// UI shows pending tags, reopen · pending, and f submit (3) in the status bar.
 	rendered := terma.RenderToPlainString(a, 120, 35)
-	if !strings.Contains(rendered, "DRAFT") || !strings.Contains(rendered, "submit (3)") {
-		t.Fatalf("expected DRAFT and submit (3) in UI, got:\n%s", rendered)
+	if !strings.Contains(rendered, "pending") || !strings.Contains(rendered, "submit (3)") {
+		t.Fatalf("expected pending and submit (3) in UI, got:\n%s", rendered)
 	}
 
 	// Now press f: all 3 items release atomically in ONE revision!
@@ -174,8 +174,8 @@ func TestPinnedTurnBaselineRoundBannerAndPerThreadUnread(t *testing.T) {
 	if !strings.Contains(rendered, "Updated to Round 3") || !strings.Contains(rendered, "since Round 1") {
 		t.Fatalf("expected Round 3 banner and 'since Round 1' header, got:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "● NEW") {
-		t.Fatalf("expected ● NEW badge on unvisited thread 1, got:\n%s", rendered)
+	if !strings.Contains(rendered, "● new") {
+		t.Fatalf("expected ● new badge on unvisited thread 1, got:\n%s", rendered)
 	}
 	_ = terma.RenderToPlainString(a, 100, 20)
 }

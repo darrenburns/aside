@@ -348,7 +348,11 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		mode = "Files"
 	}
 	if a.compareFrom != "" {
-		mode = "Since " + shortID(a.compareFrom)
+		if a.review.IsPR() {
+			mode = fmt.Sprintf("Since Round %d", snapshotRound(a.review, a.compareFrom))
+		} else {
+			mode = "Since " + shortID(a.compareFrom)
+		}
 	}
 	if a.ignoreWhitespace.Get() {
 		mode += " (-w)"

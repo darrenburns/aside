@@ -464,7 +464,7 @@
   <rect x="906.8" y="66.8" width="8.4" height="19.6" fill="#0A1019"/>
   <rect x="915.2" y="66.8" width="8.4" height="19.6" fill="#0A1019"/>
   <rect x="923.6" y="66.8" width="8.4" height="19.6" fill="#0A1019"/>
-  <rect x="226.4" y="66.8" width="8.4" height="19.6" fill="#F5F5F6"/>
+  <rect x="226.4" y="66.8" width="8.4" height="19.6" fill="#5CC8FF"/>
   <text x="226.4" y="76.6" fill="#131C2A">T</text>
   <text x="234.8" y="76.6" fill="#8EA2BA">ype</text>
   <text x="268.4" y="76.6" fill="#8EA2BA">to</text>
@@ -805,9 +805,7 @@
   <rect x="915.2" y="125.6" width="8.4" height="19.6" fill="#2B1C26"/>
   <rect x="923.6" y="125.6" width="8.4" height="19.6" fill="#2B1C26"/>
   <text x="226.4" y="135.4" fill="#F5F5F6">Submit</text>
-  <text x="285.2" y="135.4" fill="#F5F5F6">and</text>
-  <text x="318.8" y="135.4" fill="#F5F5F6">copy</text>
-  <text x="360.8" y="135.4" fill="#F5F5F6">feedback</text>
+  <text x="285.2" y="135.4" fill="#F5F5F6">review</text>
   <text x="696.8" y="135.4" fill="#8EA2BA">f</text>
   <rect x="8.0" y="145.2" width="8.4" height="19.6" fill="#0A1019"/>
   <rect x="16.4" y="145.2" width="8.4" height="19.6" fill="#0A1019"/>

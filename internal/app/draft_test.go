@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	uv "github.com/charmbracelet/ultraviolet"
+	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +97,7 @@ func TestAsideEditDraftInPlace(tt *testing.T) {
 	require.Len(tt, a.review.Threads, 1)
 	require.Equal(tt, "Please handle empty and whitespace-only input.", a.review.Threads[0].Messages[0].Body)
 	require.Len(tt, a.review.Threads[0].Messages, 1)
-	require.Equal(tt, "Draft updated · f submits and copies feedback", a.status.Peek())
+	require.Equal(tt, "Comment updated · f submits review", a.status.Peek())
 
 	var clipboard string
 	a.copyFeedback = func(s string) error { clipboard = s; return nil }
@@ -180,7 +180,7 @@ func TestAsideSubmittedThreadsKeepReplyAndResolve(tt *testing.T) {
 	a.cancelComment()
 	a.beginEditDraft()
 	require.False(tt, a.editing.Peek())
-	require.Contains(tt, a.status.Peek(), "Only drafts can be edited")
+	require.Contains(tt, a.status.Peek(), "Only pending comments can be edited")
 	a.resolveOrDiscard()
 	require.Equal(tt, "resolved", a.review.Threads[0].Status)
 }
@@ -195,15 +195,15 @@ func TestAsideDraftPaletteCommands(tt *testing.T) {
 		return out
 	}
 	a.activeThread = ""
-	require.NotContains(tt, labels(), "Edit draft")
+	require.NotContains(tt, labels(), "Edit pending comment")
 	a.nextThread(1)
-	require.Contains(tt, labels(), "Edit draft")
-	require.Contains(tt, labels(), "Discard draft")
+	require.Contains(tt, labels(), "Edit pending comment")
+	require.Contains(tt, labels(), "Discard pending comment")
 	require.NoError(tt, func() error { _, err := a.store.Submit(a.review.ID); return err }())
 	r, err := a.store.Read(a.review.ID)
 	require.NoError(tt, err)
 	a.apply(r)
-	require.NotContains(tt, labels(), "Edit draft")
+	require.NotContains(tt, labels(), "Edit pending comment")
 }
 
 func TestAsideEditFailsCleanlyWhenDraftWasSubmittedElsewhere(tt *testing.T) {
@@ -230,10 +230,10 @@ func TestAsideEditorErrorsAppearInStatusBar(tt *testing.T) {
 	renderer := t.NewRenderer(buffer, width, height, t.NewFocusManager(), t.NewAnySignal[t.Focusable](nil), t.NewAnySignal[t.Widget](nil))
 	renderer.Render(a)
 	lines := strings.Split(reviewBufferText(buffer, width, height), "\n")
-	require.Contains(tt, lines[height-1], "EDIT DRAFT")
+	require.Contains(tt, lines[height-1], "EDIT")
 	require.Contains(tt, lines[height-1], "Comment is empty")
 	a.cancelComment()
-	require.Equal(tt, "Edit cancelled · draft unchanged", a.status.Peek())
+	require.Equal(tt, "Edit cancelled · pending comment unchanged", a.status.Peek())
 }
 
 func TestSnapshotAsideDraftActions(tt *testing.T) {

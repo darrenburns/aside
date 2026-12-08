@@ -339,6 +339,53 @@ func (b collapsedResolvedBar) Keybinds() []t.Keybind {
 	}
 }
 
+// compactAnchorLabel formats a thread's code coordinates concisely for the
+// comment box border header (e.g. "L4", "L4–5", "old L3", "old L4 → L4–5").
+func compactAnchorLabel(a ReviewAnchor) string {
+	formatRange := func(start, end int) string {
+		if start == end {
+			return fmt.Sprintf("L%d", start)
+		}
+		return fmt.Sprintf("L%d–%d", start, end)
+	}
+	switch a.Side {
+	case "both":
+		return fmt.Sprintf("old %s → %s", formatRange(a.Old.Start, a.Old.End), formatRange(a.New.Start, a.New.End))
+	case "old":
+		return "old " + formatRange(a.Start, a.End)
+	default:
+		return formatRange(a.Start, a.End)
+	}
+}
+
+// messageDivider draws a subtle full-width horizontal rule centered vertically
+// within its cell (U+2500 BOX DRAWINGS LIGHT HORIZONTAL) between thread messages.
+type messageDivider struct {
+	theme t.ThemeData
+}
+
+func (d messageDivider) Build(t.BuildContext) t.Widget { return d }
+func (d messageDivider) GetStyle() t.Style {
+	return t.Style{Width: t.Flex(1), Height: t.Cells(1)}
+}
+func (d messageDivider) Render(ctx *t.RenderContext) {
+	if ctx.Width <= 0 {
+		return
+	}
+	color := d.theme.Surface.Blend(d.theme.TextDisabled, .42)
+	ctx.DrawStyledText(0, 0, strings.Repeat("─", ctx.Width), t.Style{
+		ForegroundColor: color,
+		BackgroundColor: d.theme.Surface,
+	})
+}
+
+func messageAuthorColor(theme t.ThemeData, author string) t.Color {
+	if author == localUser {
+		return theme.Accent
+	}
+	return theme.Secondary
+}
+
 type reviewCard struct {
 	app       *Aside
 	thread    ReviewThread
@@ -350,18 +397,18 @@ func (c reviewCard) WidgetID() string { return "thread-" + c.thread.ID }
 func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	theme := ctx.Theme()
 	thread, a := c.thread, c.thread.Anchor
-	status := strings.ToUpper(thread.Status)
-	color := theme.Info
+	status := strings.ToLower(thread.Status)
+	statusToken := "$Info"
 	if thread.Status == "resolved" {
-		color = theme.Success
+		statusToken = "$Success"
 	}
 	if thread.PendingReopen {
-		status = "REOPEN (DRAFT)"
-		color = theme.Warning
+		status = "reopen · pending"
+		statusToken = "$Warning"
 	}
 	if !thread.Submitted {
-		status = "DRAFT"
-		color = theme.Warning
+		status = "pending"
+		statusToken = "$Warning"
 	}
 	focused := c.app.activeThread == thread.ID
 	border := commentAnchorColor(theme, focused)
@@ -375,39 +422,38 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if c.app.isThreadCollapsed(thread) {
 		return c.buildCollapsed(theme, border, focused)
 	}
-	_, placed := c.app.displayAnchor(a)
-	hasConnector := !c.stacked && c.connected && placed && a.Path == c.app.active
-	toggleClick := func(t.MouseEvent) { c.app.toggleThreadExpanded(thread.ID) }
+	outdated := a.Snapshot != c.app.review.Current
 	focusClick := func(t.MouseEvent) { c.app.focusComment(thread.ID) }
-	headerChildren := []t.Widget{}
+
+	// Left-aligned border header: kind + compact line anchor.
+	leftPrefix := ""
 	if thread.Submitted && thread.Status == "resolved" {
-		headerChildren = append(headerChildren, t.Text{Content: "▾", Click: toggleClick, Style: t.Style{Bold: true, ForegroundColor: border}})
+		leftPrefix = "▾ "
 	}
-	if hasConnector {
-		headerChildren = append(headerChildren,
-			t.Text{ID: "anchor-" + thread.ID, Content: kind, Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}},
-		)
-	} else {
-		headerChildren = append(headerChildren,
-			t.Text{Content: kind, Click: focusClick, Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
-			t.Text{ID: "anchor-" + thread.ID, Content: "· " + a.Label(), Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: border}},
-		)
-	}
+	leftTitle := fmt.Sprintf("[b $Text]%s%s[/] [$TextMuted]· %s[/]", leftPrefix, kind, compactAnchorLabel(a))
+
+	// Right-aligned border header tags: lowercase, non-bold.
+	var rightParts []string
 	if c.app.isThreadUnread(thread) {
-		headerChildren = append(headerChildren,
-			t.Text{Content: " ● NEW ", Style: t.Style{Bold: true, ForegroundColor: theme.Accent, BackgroundColor: theme.Background}},
-		)
+		rightParts = append(rightParts, "[$Accent]● new[/]")
 	}
-	headerChildren = append(headerChildren,
-		t.Text{Content: " " + status + " ", Style: t.Style{Bold: true, ForegroundColor: color, BackgroundColor: theme.Background}},
-	)
-	children := []t.Widget{
-		t.Row{Spacing: 1, Style: t.Style{Width: t.Flex(1)}, Children: headerChildren},
+	if outdated {
+		rightParts = append(rightParts, "[$Warning]outdated[/]")
 	}
-	if a.Snapshot != c.app.review.Current {
+	rightParts = append(rightParts, fmt.Sprintf("[%s]%s[/]", statusToken, status))
+	rightTitle := strings.Join(rightParts, "  ")
+
+	children := []t.Widget{}
+	// Original outdated code stays completely hidden until toggled with O.
+	if outdated && c.app.shownOutdated[thread.ID] {
+		origLabel := "Original code · snapshot " + shortID(a.Snapshot)
+		if c.app.review.IsPR() {
+			origLabel = fmt.Sprintf("Original code · Round %d", snapshotRound(c.app.review, a.Snapshot))
+		}
 		children = append(children,
-			t.Text{Content: "OUTDATED · original snapshot " + a.Snapshot[:8], Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Warning}},
+			t.Text{Content: origLabel, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
 			t.Text{Content: dedentText(safeText(a.Quote)), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, ForegroundColor: theme.TextMuted}},
+			messageDivider{theme: theme},
 		)
 	}
 	editing := c.app.editing.Get() && c.app.activeThread == thread.ID && c.app.compose != composeNew
@@ -418,13 +464,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	}
 	for i, message := range messages {
 		if i > 0 {
-			children = append(children, t.Spacer{Height: t.Cells(1)})
+			children = append(children, messageDivider{theme: theme})
 		}
-		authorLine := t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Secondary}}
+		authorColor := messageAuthorColor(theme, message.Author)
+		authorLine := t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: authorColor}}
 		if message.Draft {
 			authorLine = t.Text{Spans: []t.Span{
-				t.StyledSpan(safeText(message.Author), t.SpanStyle{Foreground: theme.Secondary, Bold: true}),
-				t.ColorSpan("  DRAFT", theme.Warning),
+				t.StyledSpan(safeText(message.Author), t.SpanStyle{Foreground: authorColor, Bold: true}),
+				t.ColorSpan("  pending", theme.Warning),
 			}, Style: t.Style{Width: t.Flex(1)}}
 		}
 		children = append(children,
@@ -476,22 +523,24 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		if c.app.discarding == thread.ID {
 			keep := func() { c.app.cancelDiscard() }
 			actions = []t.Widget{
-				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard draft", OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
+				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard comment", OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
 				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", OnPress: keep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
 			}
 		}
 	}
 
 	if editing {
-		children = append(children, t.Spacer{Height: t.Cells(1)}, inlineComposer{app: c.app})
+		children = append(children, messageDivider{theme: theme}, inlineComposer{app: c.app})
 	} else if c.app.discarding == thread.ID {
-		children = append(children, t.Spacer{Height: t.Cells(1)},
-			t.Text{Content: "Discard this draft? It has not been shared and cannot be recovered.", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
+		children = append(children, messageDivider{theme: theme},
+			t.Text{Content: "Discard this pending comment? It has not been submitted and cannot be recovered.", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
+			t.Spacer{Height: t.Cells(1)},
 			t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 	} else {
+		children = append(children, t.Spacer{Height: t.Cells(1)})
 		if !thread.Submitted {
-			submitBtn := shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit feedback", OnPress: c.app.exportFeedback, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"}
-			// Fit Edit, Discard, and Submit feedback on one row when the viewer has room.
+			submitBtn := shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit review", OnPress: c.app.exportFeedback, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"}
+			// Fit Edit, Discard, and Submit review on one row when the viewer has room.
 			if c.app.wideViewer.Get() {
 				actions = append(actions, submitBtn)
 				children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
@@ -502,9 +551,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		}
 	}
-	card := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsetsXY(1, 0), Border: t.RoundedBorder(border), BackgroundColor: theme.Surface}, Children: children}
+	cardBorder := t.TallBorder(border, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
+	card := t.Column{
+		ID:       "anchor-" + thread.ID,
+		Click:    focusClick,
+		Style:    t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, Border: cardBorder, BackgroundColor: theme.Surface},
+		Children: children,
+	}
 	if c.stacked {
-		// Adjacent cards need no empty connector row between their borders.
 		return hatchedFrame(theme, card, t.Spacer{Height: t.Cells(0)})
 	}
 	return c.app.anchorFrame(theme, card, a, focused, c.connected)
@@ -556,7 +610,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 }
 
 // composerHeight auto-grows the comment TextArea between 3 and 12 text lines
-// (plus 2 border rows) based on current text and available width.
+// based on current text and available width.
 func (a *Aside) composerHeight() int {
 	// Subscribe to Content so typing/newlines trigger a rebuild of the composer.
 	graphemes := a.editor.Content.Get()
@@ -579,7 +633,7 @@ func (a *Aside) composerHeight() int {
 		}
 	}
 	contentRows := clampInt(lines, 3, 12)
-	return contentRows + 2
+	return contentRows
 }
 
 // inlineComposer is shared by new code comments and replies within a thread.
@@ -592,37 +646,44 @@ type inlineComposer struct {
 func (c inlineComposer) WidgetID() string { return "aside-inline-composer" }
 func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	a, theme := c.app, ctx.Theme()
-	label, saveLabel := "Reply", "Send reply"
+	label, saveLabel := "Reply", "Add reply"
 	if a.compose == composeEdit {
-		label, saveLabel = "Edit draft", "Save draft"
+		label, saveLabel = "Edit pending comment", "Save"
 	}
 	if c.standalone {
 		label = "New comment · " + a.pending.Label()
-		saveLabel = "Save draft"
+		saveLabel = "Add comment"
 	}
 	scrollStep := max(1, a.reviewViewportHeight/2)
 	if scrollStep < 4 {
 		scrollStep = 6
 	}
-	content := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{
-		t.Text{Content: label, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Primary}},
-		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(a.composerHeight()), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, Border: t.RoundedBorder(theme.Border)}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
+	children := []t.Widget{}
+	if !c.standalone {
+		children = append(children, t.Text{Content: label, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Primary}})
+	}
+	editorBg := theme.Surface.Blend(theme.Background, .28)
+	children = append(children,
+		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(a.composerHeight()), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: editorBg}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
 			{Key: "ctrl+s", Name: saveLabel, Hidden: true, Action: a.saveComment},
-			{Key: "ctrl+enter", Name: "Save and submit", Hidden: true, Action: a.saveAndSubmitComment},
+			{Key: "ctrl+enter", Name: "Add and submit", Hidden: true, Action: a.saveAndSubmitComment},
 			{Key: "escape", Name: "Cancel", Hidden: true, Action: a.cancelComment},
 			{Key: "ctrl+u", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
 			{Key: "ctrl+d", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
 			{Key: "pgup", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
 			{Key: "pgdown", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
 		}},
+		t.Spacer{Height: t.Cells(1)},
 		t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 			shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"},
 			shortcutButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment}, Shortcut: "Esc", Key: "escape"},
 		}},
-	}}
+	)
+	content := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: children}
 	var child t.Widget = content
 	if c.standalone {
-		child = a.anchorFrame(theme, t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface, Border: t.RoundedBorder(theme.Primary)}, Children: []t.Widget{content}}, a.pending, true, true)
+		title := fmt.Sprintf("[b $Primary]New comment[/] [$TextMuted]· %s[/]", compactAnchorLabel(a.pending))
+		child = a.anchorFrame(theme, t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, BackgroundColor: theme.Surface, Border: t.TallBorder(theme.Primary, t.BorderTitleMarkup(title))}, Children: []t.Widget{content}}, a.pending, true, true)
 	}
 	return t.FocusTrap{ID: "aside-compose-trap", Active: true, Child: child}
 }
@@ -650,6 +711,9 @@ func (c reviewCard) Keybinds() []t.Keybind {
 	keys := []t.Keybind{
 		{Key: "e", Hidden: true, Action: activate(c.app.replyOrEdit)},
 		{Key: "x", Hidden: true, Action: activate(c.app.resolveOrDiscard)},
+	}
+	if c.thread.Anchor.Snapshot != c.app.review.Current {
+		keys = append(keys, t.Keybind{Key: "O", Hidden: true, Action: activate(c.app.toggleOutdatedCode)})
 	}
 	if c.app.discarding == c.thread.ID {
 		keys = append(keys, t.Keybind{Key: "escape", Hidden: true, Action: func() { c.app.cancelDiscard() }})

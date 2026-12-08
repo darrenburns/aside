@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	uv "github.com/charmbracelet/ultraviolet"
+	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
 	"github.com/stretchr/testify/require"
 )
@@ -134,20 +134,20 @@ func TestDraftButtonsResponsiveRowLayout(tt *testing.T) {
 	require.True(tt, a.wideViewer.Peek())
 	foundSingleRow := false
 	for _, line := range strings.Split(bufferText(bufWide), "\n") {
-		if strings.Contains(line, "Edit") && strings.Contains(line, "Discard") && strings.Contains(line, "Submit feedback") {
+		if strings.Contains(line, "Edit") && strings.Contains(line, "Discard") && strings.Contains(line, "Submit review") {
 			foundSingleRow = true
 			break
 		}
 	}
-	require.True(tt, foundSingleRow, "expected Edit, Discard, and Submit feedback on one row at 120 cols")
+	require.True(tt, foundSingleRow, "expected Edit, Discard, and Submit review on one row at 120 cols")
 
-	// Narrow terminal: Submit feedback wraps cleanly to a second row.
+	// Narrow terminal: Submit review wraps cleanly to a second row.
 	bufNarrow, _ := renderTwice(a, 65, 30)
 	require.False(tt, a.wideViewer.Peek())
 	textNarrow := bufferText(bufNarrow)
 	require.Contains(tt, textNarrow, "Edit")
 	require.Contains(tt, textNarrow, "Discard")
-	require.Contains(tt, textNarrow, "Submit feedback")
+	require.Contains(tt, textNarrow, "Submit review")
 }
 
 // --- Item #5: In-diff search & jump-to-line ---
@@ -408,13 +408,13 @@ func TestComposerAutoGrowsAndScrollsDiffWhileComposing(tt *testing.T) {
 
 	selectNewLine(a)
 	a.beginComment()
-	require.Equal(tt, 5, a.composerHeight(), "empty composer starts at 3 content lines + 2 borders")
+	require.Equal(tt, 3, a.composerHeight(), "empty composer starts at 3 content lines")
 
 	a.editor.SetText(strings.Repeat("line\n", 7))
-	require.Equal(tt, 10, a.composerHeight(), "8 lines of text + 2 borders = 10")
+	require.Equal(tt, 8, a.composerHeight(), "8 lines of text = 8")
 
 	a.editor.SetText(strings.Repeat("line\n", 25))
-	require.Equal(tt, 14, a.composerHeight(), "composer caps at 12 content lines + 2 borders")
+	require.Equal(tt, 12, a.composerHeight(), "composer caps at 12 content lines")
 
 	// Ctrl+D / Ctrl+U from inlineComposer scroll the underlying diff.
 	a.scroll.Offset.Set(0)

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	uv "github.com/charmbracelet/ultraviolet"
+	uv "github.com/darrenburns/ultraviolet"
 	terma "github.com/darrenburns/terma"
 )
 
@@ -76,5 +76,58 @@ func TestOpenPRInGitHub(t *testing.T) {
 	nonPR.openPRInGitHub()
 	if opened != "" || !strings.Contains(nonPR.status.Peek(), "not a GitHub PR") {
 		t.Fatalf("expected non-PR guard, opened=%q status=%q", opened, nonPR.status.Peek())
+	}
+}
+
+func TestOutdatedCodeHiddenUntilToggledAndAuthorColorsDiffer(t *testing.T) {
+	store := ReviewStore{Dir: t.TempDir()}
+	prURL := "https://github.com/acme/widget/pull/55"
+	meta := PRMeta{Number: 55, URL: prURL, Repo: "acme/widget", HeadRef: "feat/turn", BaseRef: "main", State: "OPEN"}
+	snap1 := ReviewSnapshot{ID: digest("old1"), Diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n package a\n+// old line\n", Base: "base1", Head: "head1"}
+	r1, err := store.OpenPR("", "Test outdated toggle", meta, snap1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, err = store.Publish(r1.ID, "agent", []AnnotationInput{
+		{Key: "k1", Snapshot: r1.Current, Path: "a.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Needs cleanup."},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap2 := ReviewSnapshot{ID: digest("new2"), Diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n package a\n+// new line\n", Base: "base1", Head: "head2"}
+	r2, err := store.OpenPR("", "Test outdated toggle", meta, snap2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := NewAside(store, r2, DefaultAsideInitialState())
+	// Before pressing O: card header shows outdated, but old snippet is completely hidden.
+	before := terma.RenderToPlainString(a, 110, 24)
+	if !strings.Contains(before, "outdated") {
+		t.Fatalf("expected outdated tag in border header, got:\n%s", before)
+	}
+	if strings.Contains(before, "// old line") || strings.Contains(before, "Original code") {
+		t.Fatalf("outdated snippet must be hidden before pressing O, got:\n%s", before)
+	}
+
+	// Focus and press O -> reveals original code snippet.
+	a.focusComment(r2.Threads[0].ID)
+	a.toggleOutdatedCode()
+	after := terma.RenderToPlainString(a, 110, 26)
+	if !strings.Contains(after, "Original code · Round 1") || !strings.Contains(after, "// old line") {
+		t.Fatalf("expected original code snippet after pressing O, got:\n%s", after)
+	}
+
+	// Press O again -> hides it completely again.
+	a.toggleOutdatedCode()
+	hiddenAgain := terma.RenderToPlainString(a, 110, 24)
+	if strings.Contains(hiddenAgain, "// old line") || strings.Contains(hiddenAgain, "Original code ·") {
+		t.Fatalf("expected original code hidden again after second O, got:\n%s", hiddenAgain)
+	}
+
+	// Author colors for `you` and `agent` must be distinct.
+	theme, _ := terma.GetTheme(terma.ThemeNameObsidianTide)
+	if messageAuthorColor(theme, localUser) == messageAuthorColor(theme, "agent") {
+		t.Fatal("expected distinct colors for you and agent")
 	}
 }
