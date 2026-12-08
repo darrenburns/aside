@@ -87,6 +87,13 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 // the current mode live in the status bar.
 func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 	var alerts []t.Widget
+	if len(a.incoming) > 0 {
+		label := fmt.Sprintf("▸ %s ready", a.incoming[0].Label)
+		if len(a.incoming) > 1 {
+			label = fmt.Sprintf("▸ %d PRs ready", len(a.incoming))
+		}
+		alerts = append(alerts, t.Text{ID: "aside-incoming", Content: label, Click: func(t.MouseEvent) { a.openQueuedIncoming() }, Style: t.Style{ForegroundColor: theme.Primary}})
+	}
 	if a.activeStale() {
 		alerts = append(alerts, t.Text{ID: "aside-stale", Content: "◌ Out of date", Click: func(t.MouseEvent) { a.refresh() }, Style: t.Style{ForegroundColor: theme.Warning}})
 	}

@@ -1,6 +1,12 @@
 package app
 
-import t "github.com/darrenburns/terma"
+import (
+	"context"
+	"fmt"
+	"time"
+
+	t "github.com/darrenburns/terma"
+)
 
 const paletteID = "aside-palette"
 
@@ -93,8 +99,16 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 			a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 		}})
 	}
+	if len(a.incoming) == 1 {
+		add("Open queued "+a.incoming[0].Label, "", a.openQueuedIncoming)
+	} else if len(a.incoming) > 1 {
+		add("Open queued PRs…", "Ctrl+R", a.openSwitcher)
+	}
 	if len(a.worktrees) > 0 {
 		add("Switch review", "Ctrl+R", a.openSwitcher)
+	}
+	if a.host != nil && a.selfEndpoint.Endpoint != "" {
+		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
 	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
 	add("Find in file", "Ctrl+F", func() {
@@ -188,4 +202,52 @@ func (a *Aside) dismissPalette() {
 		t.SetTheme(a.themeBeforePreview)
 		a.themeBeforePreview = ""
 	}
+}
+
+func (a *Aside) openPairPicker() {
+	if a.host == nil || a.selfEndpoint.Endpoint == "" {
+		a.palette.Close()
+		a.status.Set("No terminal host available for pairing")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	siblings, err := a.host.Siblings(ctx, a.selfEndpoint.Endpoint)
+	if err != nil {
+		a.palette.Close()
+		a.status.Set(fmt.Sprintf("Could not list tab terminals: %v", err))
+		return
+	}
+	var items []t.CommandPaletteItem
+	for _, ep := range siblings {
+		if ep == a.selfEndpoint.Endpoint {
+			continue
+		}
+		target := ep
+		hint := ""
+		if a.owner.Host == a.host.Name() && a.owner.Endpoint == target {
+			hint = "paired"
+		}
+		items = append(items, t.CommandPaletteItem{
+			Label: fmt.Sprintf("%s:%s", a.host.Name(), target),
+			Hint:  hint,
+			Action: a.paletteAction(func() {
+				a.owner = HostEndpoint{Host: a.host.Name(), Endpoint: target}
+				_ = a.store.SavePaneBinding(a.host.Name(), target, a.instanceID, a.selfEndpoint.Endpoint)
+				if a.review != nil {
+					_ = a.store.SaveReviewOwner(a.review.ID, a.host.Name(), target)
+				}
+				a.syncControlInfo()
+				a.status.Set(fmt.Sprintf("Paired with %s:%s", a.host.Name(), target))
+			}),
+		})
+	}
+	if len(items) == 0 {
+		a.palette.Close()
+		a.status.Set("No sibling terminals found in this tab")
+		return
+	}
+	a.palette.PushLevel("Pair with agent", items)
+	a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
+	t.RequestFocus(paletteID + "-input")
 }

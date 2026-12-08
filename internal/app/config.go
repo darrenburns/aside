@@ -17,6 +17,8 @@ const (
 	flagNameView           = "view"
 	flagNameTheme          = "theme"
 	flagNameIntralineStyle = "intraline-style"
+	flagNameLauncher       = "launcher"
+	flagNameReuseScope     = "reuse-scope"
 )
 
 type startupConfig struct {
@@ -28,6 +30,51 @@ type startupConfig struct {
 	Theme            *string `yaml:"theme,omitempty"`
 	IntralineStyle   *string `yaml:"intraline-style,omitempty"`
 	OpenUnread       *bool   `yaml:"open-unread,omitempty"`
+	Launcher         *string `yaml:"launcher,omitempty"`
+	OpenCommand      *string `yaml:"open-command,omitempty"`
+	FocusCommand     *string `yaml:"focus-command,omitempty"`
+	SendCommand      *string `yaml:"send-command,omitempty"`
+	SiblingsCommand  *string `yaml:"siblings-command,omitempty"`
+	ReuseScope       *string `yaml:"reuse-scope,omitempty"`
+	AutoApplyUpdates *bool   `yaml:"auto-apply-updates,omitempty"`
+}
+
+func (c startupConfig) hostConfig() hostConfig {
+	var hc hostConfig
+	if c.Launcher != nil {
+		hc.Launcher = *c.Launcher
+	}
+	if c.OpenCommand != nil {
+		hc.OpenCommand = *c.OpenCommand
+	}
+	if c.FocusCommand != nil {
+		hc.FocusCommand = *c.FocusCommand
+	}
+	if c.SendCommand != nil {
+		hc.SendCommand = *c.SendCommand
+	}
+	if c.SiblingsCommand != nil {
+		hc.SiblingsCommand = *c.SiblingsCommand
+	}
+	if c.ReuseScope != nil {
+		hc.ReuseScope = *c.ReuseScope
+	}
+	return hc
+}
+
+func (c startupConfig) autoApplyUpdatesEnabled() bool {
+	if c.AutoApplyUpdates == nil {
+		return true
+	}
+	return *c.AutoApplyUpdates
+}
+
+func loadHostConfig(configHome string) hostConfig {
+	cfg, err := loadStartupConfig(configHome, "", false)
+	if err != nil {
+		return hostConfig{}
+	}
+	return cfg.hostConfig()
 }
 
 type startupFlagValues struct {
@@ -114,6 +161,22 @@ func validateStartupConfig(path string, cfg startupConfig) error {
 	if cfg.IntralineStyle != nil {
 		if _, err := parseIntralineStyleMode(*cfg.IntralineStyle); err != nil {
 			return fmt.Errorf("invalid config value for key %q in %q: %w", flagNameIntralineStyle, path, err)
+		}
+	}
+
+	if cfg.Launcher != nil {
+		switch normalizeCLIValue(*cfg.Launcher) {
+		case "", "auto", "hc", "custom", "none":
+		default:
+			return fmt.Errorf("invalid config value for key %q in %q: must be auto, hc, custom, or none", flagNameLauncher, path)
+		}
+	}
+
+	if cfg.ReuseScope != nil {
+		switch normalizeCLIValue(*cfg.ReuseScope) {
+		case "", "tab", "global":
+		default:
+			return fmt.Errorf("invalid config value for key %q in %q: must be tab or global", flagNameReuseScope, path)
 		}
 	}
 

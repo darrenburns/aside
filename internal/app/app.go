@@ -64,6 +64,11 @@ const (
 	filterID           = "aside-filter"
 )
 
+type incomingReview struct {
+	ReviewID string
+	Label    string
+}
+
 // Aside is the shell: layout, appearance, palettes, and the set of open
 // worktree workspaces. The active workspace is embedded, so browsing and review
 // code reads the current worktree's state directly.
@@ -99,6 +104,16 @@ type Aside struct {
 	async        bool // Run Git refresh/comparison off the UI loop when t.Run is active.
 	refreshID    uint64
 	compareID    uint64
+
+	// Host-neutral terminal integration and incoming PR queue (see control.go / host.go).
+	control          *controlServer
+	hostCfg          hostConfig
+	host             TerminalHost
+	instanceID       string
+	selfEndpoint     HostEndpoint
+	owner            HostEndpoint
+	incoming         []incomingReview
+	autoApplyUpdates bool
 
 	reviewSplit         *t.SplitPaneState
 	reviewDividerActive t.Signal[bool]
@@ -234,6 +249,221 @@ func (a *Aside) activate(w *workspace) {
 	id := w.review.ID
 	a.watchedRev.Store(int64(w.review.Revision))
 	a.watchedID.Store(&id)
+	a.removeIncoming(id)
+	a.syncControlInfo()
+}
+
+func (a *Aside) removeIncoming(reviewID string) {
+	if reviewID == "" || len(a.incoming) == 0 {
+		return
+	}
+	kept := a.incoming[:0]
+	for _, item := range a.incoming {
+		if item.ReviewID != reviewID {
+			kept = append(kept, item)
+		}
+	}
+	a.incoming = kept
+}
+
+func (a *Aside) queueIncoming(r *Review) {
+	if r == nil {
+		return
+	}
+	label := r.Title
+	if r.IsPR() && r.PR != nil && r.PR.Number > 0 {
+		label = fmt.Sprintf("PR #%d", r.PR.Number)
+	}
+	for i := range a.incoming {
+		if a.incoming[i].ReviewID == r.ID {
+			a.incoming[i].Label = label
+			return
+		}
+	}
+	a.incoming = append(a.incoming, incomingReview{ReviewID: r.ID, Label: label})
+}
+
+func (a *Aside) syncControlInfo() {
+	if a.control == nil || a.review == nil {
+		return
+	}
+	repo := a.review.Repo
+	commonDir := ""
+	if repo != "" {
+		commonDir, _ = gitCommonDir(repo)
+	}
+	reviewID := a.review.ID
+	ownerHost := a.owner.Host
+	ownerEndpoint := a.owner.Endpoint
+	a.control.Update(func(info *instanceInfo) {
+		info.ActiveReviewID = reviewID
+		info.Repo = repo
+		info.GitCommonDir = commonDir
+		info.OwnerHost = ownerHost
+		info.OwnerEndpoint = ownerEndpoint
+	})
+}
+
+// WatchControl opens this instance's Unix control socket so `aside show` and
+// MCP `aside_open(show: true)` can route reviews into the running UI.
+func (a *Aside) WatchControl(ctx context.Context) {
+	if a.store.Dir == "" {
+		return
+	}
+	repo := ""
+	reviewID := ""
+	commonDir := ""
+	if a.review != nil {
+		repo = a.review.Repo
+		reviewID = a.review.ID
+		if repo != "" {
+			commonDir, _ = gitCommonDir(repo)
+		}
+	}
+	info := instanceInfo{
+		InstanceID:     a.instanceID,
+		Host:           a.selfEndpoint.Host,
+		Endpoint:       a.selfEndpoint.Endpoint,
+		OwnerHost:      a.owner.Host,
+		OwnerEndpoint:  a.owner.Endpoint,
+		ActiveReviewID: reviewID,
+		Repo:           repo,
+		GitCommonDir:   commonDir,
+	}
+	srv, err := startControlServer(ctx, a.store, info, func(req controlRequest) controlResponse {
+		if !a.async {
+			return a.handleControlRequest(req)
+		}
+		done := make(chan controlResponse, 1)
+		t.Dispatch(func() {
+			done <- a.handleControlRequest(req)
+		})
+		select {
+		case resp := <-done:
+			return resp
+		case <-ctx.Done():
+			return controlResponse{OK: false, Error: "aside is closing"}
+		case <-time.After(2 * time.Second):
+			return controlResponse{OK: false, Error: "aside UI busy"}
+		}
+	})
+	if err != nil {
+		return
+	}
+	a.control = srv
+	if a.instanceID == "" {
+		a.instanceID = srv.info.InstanceID
+	}
+}
+
+func (a *Aside) isComposingOrCharSelecting() bool {
+	if a.editing.Peek() {
+		return true
+	}
+	if a.view != nil && a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines {
+		return true
+	}
+	return false
+}
+
+func (a *Aside) isReadingOpenPR() bool {
+	if a.review == nil || !a.review.IsPR() {
+		return false
+	}
+	if a.review.PR == nil {
+		return true
+	}
+	return a.review.PR.State != "MERGED" && a.review.PR.State != "CLOSED"
+}
+
+func (a *Aside) handleControlRequest(req controlRequest) controlResponse {
+	switch req.Op {
+	case "pair":
+		if req.CallerEndpoint == "" {
+			return controlResponse{OK: false, Error: "missing caller endpoint"}
+		}
+		a.owner = HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint}
+		a.syncControlInfo()
+		return controlResponse{OK: true, Action: "paired", ReviewID: a.review.ID}
+	case "show":
+		if !reviewIDPattern.MatchString(req.ReviewID) {
+			return controlResponse{OK: false, Error: "invalid review ID"}
+		}
+		if req.Takeover && req.CallerEndpoint != "" {
+			a.owner = HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint}
+			a.syncControlInfo()
+		}
+		r, err := a.store.Read(req.ReviewID)
+		if err != nil {
+			return controlResponse{OK: false, Error: err.Error()}
+		}
+		if a.review != nil && a.review.ID == r.ID {
+			a.removeIncoming(r.ID)
+			if r.Revision > a.review.Revision && !a.isComposingOrCharSelecting() {
+				if r.IsPR() {
+					a.captured = r.Snapshots[r.Current].Head
+				}
+				a.apply(r)
+			}
+			a.bump()
+			return controlResponse{OK: true, Action: "already_open", ReviewID: r.ID}
+		}
+		if !req.Force && (a.isComposingOrCharSelecting() || a.isReadingOpenPR()) {
+			a.queueIncoming(r)
+			a.bump()
+			return controlResponse{OK: true, Action: "queued", ReviewID: r.ID}
+		}
+		a.openReviewInPlace(r)
+		return controlResponse{OK: true, Action: "switched", ReviewID: r.ID}
+	default:
+		return controlResponse{OK: false, Error: fmt.Sprintf("unknown control op %q", req.Op)}
+	}
+}
+
+func (a *Aside) openReviewInPlace(r *Review) {
+	if r == nil {
+		return
+	}
+	if w := a.workspaces[r.ID]; w != nil {
+		a.show(w)
+		if r.Revision > w.review.Revision && !w.editing.Peek() {
+			if r.IsPR() {
+				w.captured = r.Snapshots[r.Current].Head
+			}
+			a.apply(r)
+		}
+		return
+	}
+	w := a.newWorkspace(r)
+	if r.IsPR() {
+		w.captured = r.Snapshots[r.Current].Head
+	}
+	for _, e := range a.worktrees {
+		if e.ReviewID == r.ID {
+			w.meta = e
+			break
+		}
+	}
+	a.show(w)
+}
+
+func (a *Aside) openQueuedIncoming() {
+	if len(a.incoming) == 0 {
+		return
+	}
+	if len(a.incoming) > 1 {
+		a.openSwitcher()
+		return
+	}
+	next := a.incoming[0]
+	a.removeIncoming(next.ReviewID)
+	r, err := a.store.Read(next.ReviewID)
+	if err != nil {
+		a.status.Set(err.Error())
+		a.bump()
+		return
+	}
+	a.openReviewInPlace(r)
 }
 var singleLineReplacer = strings.NewReplacer("\n", "↵", "\r", "", "\t", "⇥")
 

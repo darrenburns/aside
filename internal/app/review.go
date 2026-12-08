@@ -142,6 +142,8 @@ type Review struct {
 	// History lists snapshot IDs in the order they became current.
 	History []string  `json:"history,omitempty"`
 	Updated time.Time `json:"updated,omitzero"`
+	// Show is set only in open responses when show pulled the review up in Aside's UI.
+	Show *ShowResult `json:"show,omitempty"`
 }
 type ReviewStore struct{ Dir string }
 

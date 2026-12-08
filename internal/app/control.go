@@ -1,0 +1,606 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofrs/flock"
+)
+
+// ShowResult reports how a review was pulled up in the Aside UI.
+type ShowResult struct {
+	ReviewID   string `json:"review_id"`
+	Action     string `json:"action"` // switched, already_open, queued, spawned, unavailable
+	InstanceID string `json:"instance_id,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	Focused    bool   `json:"focused,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ShowOptions controls how showReviewInUI routes a review to the UI.
+type ShowOptions struct {
+	Instance   string // Explicit --instance / ASIDE_INSTANCE override.
+	Focus      bool
+	NewPane    bool
+	Force      bool // Switch even when another open PR is on screen.
+	Takeover   bool // Claim pane ownership when sharing a tab.
+	HostConfig hostConfig
+	Host       TerminalHost // Optional override for tests.
+	AsideBin   string       // Optional override for tests.
+}
+
+// instanceInfo is the host-neutral registry record for one running Aside UI.
+type instanceInfo struct {
+	InstanceID     string    `json:"instance_id"`
+	PID            int       `json:"pid"`
+	Socket         string    `json:"socket"`
+	Host           string    `json:"host,omitempty"`
+	Endpoint       string    `json:"endpoint,omitempty"`
+	OwnerHost      string    `json:"owner_host,omitempty"`
+	OwnerEndpoint  string    `json:"owner_endpoint,omitempty"`
+	ActiveReviewID string    `json:"active_review_id,omitempty"`
+	Repo           string    `json:"repo,omitempty"`
+	GitCommonDir   string    `json:"git_common_dir,omitempty"`
+	StartedAt      time.Time `json:"started_at"`
+}
+
+type paneBinding struct {
+	Host            string    `json:"host"`
+	AgentEndpoint   string    `json:"agent_endpoint"`
+	AsideInstanceID string    `json:"aside_instance_id,omitempty"`
+	AsideEndpoint   string    `json:"aside_endpoint,omitempty"`
+	Updated         time.Time `json:"updated"`
+}
+
+type reviewOwnerBinding struct {
+	Host          string    `json:"host"`
+	AgentEndpoint string    `json:"agent_endpoint"`
+	Updated       time.Time `json:"updated"`
+}
+
+type bindingsFile struct {
+	Panes   map[string]paneBinding        `json:"panes,omitempty"`
+	Reviews map[string]reviewOwnerBinding `json:"reviews,omitempty"`
+}
+
+type controlRequest struct {
+	Op             string `json:"op"` // show, ping, pair
+	ReviewID       string `json:"review_id,omitempty"`
+	CallerHost     string `json:"caller_host,omitempty"`
+	CallerEndpoint string `json:"caller_endpoint,omitempty"`
+	Force          bool   `json:"force,omitempty"`
+	Takeover       bool   `json:"takeover,omitempty"`
+}
+
+type controlResponse struct {
+	OK         bool   `json:"ok"`
+	Action     string `json:"action,omitempty"`
+	Error      string `json:"error,omitempty"`
+	InstanceID string `json:"instance_id,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	ReviewID   string `json:"review_id,omitempty"`
+}
+
+var instanceIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+func sanitizeInstanceID(id string) string {
+	id = strings.TrimSpace(id)
+	if id != "" && instanceIDPattern.MatchString(id) {
+		return id
+	}
+	return fmt.Sprintf("pid-%d", os.Getpid())
+}
+
+func (s ReviewStore) instancesDir() string { return filepath.Join(s.Dir, "ui", "instances") }
+func (s ReviewStore) bindingsPath() string { return filepath.Join(s.Dir, "ui", "bindings.json") }
+
+// LoadBindings reads host-neutral pane pairings and review owners.
+func (s ReviewStore) LoadBindings() bindingsFile {
+	b := bindingsFile{Panes: map[string]paneBinding{}, Reviews: map[string]reviewOwnerBinding{}}
+	if s.Dir == "" {
+		return b
+	}
+	if data, err := os.ReadFile(s.bindingsPath()); err == nil {
+		_ = json.Unmarshal(data, &b)
+		if b.Panes == nil {
+			b.Panes = map[string]paneBinding{}
+		}
+		if b.Reviews == nil {
+			b.Reviews = map[string]reviewOwnerBinding{}
+		}
+	}
+	return b
+}
+
+func (s ReviewStore) updateBindings(fn func(*bindingsFile)) error {
+	if s.Dir == "" {
+		return nil
+	}
+	path := s.bindingsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(path + ".lock")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(ctx, 10*time.Millisecond); err != nil || !ok {
+		return errors.New("bindings are busy; retry")
+	}
+	defer lock.Unlock()
+	b := s.LoadBindings()
+	fn(&b)
+	data, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, data, ".bindings-*")
+}
+
+func (s ReviewStore) SavePaneBinding(host, agentEndpoint, asideInstanceID, asideEndpoint string) error {
+	if host == "" || agentEndpoint == "" || (asideInstanceID == "" && asideEndpoint == "") {
+		return nil
+	}
+	key := (HostEndpoint{Host: host, Endpoint: agentEndpoint}).Key()
+	return s.updateBindings(func(b *bindingsFile) {
+		// Remove any stale agent pairing pointing at the same Aside instance/endpoint.
+		for k, existing := range b.Panes {
+			if k == key {
+				continue
+			}
+			sameInst := asideInstanceID != "" && existing.AsideInstanceID == asideInstanceID
+			sameEnd := asideEndpoint != "" && existing.Host == host && existing.AsideEndpoint == asideEndpoint
+			if sameInst || sameEnd {
+				delete(b.Panes, k)
+			}
+		}
+		b.Panes[key] = paneBinding{
+			Host:            host,
+			AgentEndpoint:   agentEndpoint,
+			AsideInstanceID: asideInstanceID,
+			AsideEndpoint:   asideEndpoint,
+			Updated:         time.Now().UTC(),
+		}
+	})
+}
+
+func (s ReviewStore) DeletePaneBinding(host, agentEndpoint string) error {
+	if host == "" || agentEndpoint == "" {
+		return nil
+	}
+	key := (HostEndpoint{Host: host, Endpoint: agentEndpoint}).Key()
+	return s.updateBindings(func(b *bindingsFile) {
+		delete(b.Panes, key)
+	})
+}
+
+func (s ReviewStore) SaveReviewOwner(reviewID, host, agentEndpoint string) error {
+	if !reviewIDPattern.MatchString(reviewID) || host == "" || agentEndpoint == "" {
+		return nil
+	}
+	return s.updateBindings(func(b *bindingsFile) {
+		b.Reviews[reviewID] = reviewOwnerBinding{
+			Host:          host,
+			AgentEndpoint: agentEndpoint,
+			Updated:       time.Now().UTC(),
+		}
+	})
+}
+
+func (s ReviewStore) OwnerForReview(reviewID string) (HostEndpoint, bool) {
+	if reviewID == "" {
+		return HostEndpoint{}, false
+	}
+	b := s.LoadBindings()
+	if owner, ok := b.Reviews[reviewID]; ok && owner.Host != "" && owner.AgentEndpoint != "" {
+		return HostEndpoint{Host: owner.Host, Endpoint: owner.AgentEndpoint}, true
+	}
+	return HostEndpoint{}, false
+}
+
+func (s ReviewStore) OwnerForAside(asideInstanceID, host, asideEndpoint string) (HostEndpoint, bool) {
+	b := s.LoadBindings()
+	var best paneBinding
+	found := false
+	for _, pb := range b.Panes {
+		sameInst := asideInstanceID != "" && pb.AsideInstanceID == asideInstanceID
+		sameEnd := asideEndpoint != "" && pb.Host == host && pb.AsideEndpoint == asideEndpoint
+		if !sameInst && !sameEnd {
+			continue
+		}
+		if !found || pb.Updated.After(best.Updated) {
+			best, found = pb, true
+		}
+	}
+	if !found {
+		return HostEndpoint{}, false
+	}
+	return HostEndpoint{Host: best.Host, Endpoint: best.AgentEndpoint}, true
+}
+
+func instanceSocketPath(store ReviewStore, instanceID string) string {
+	candidate := filepath.Join(store.instancesDir(), instanceID+".sock")
+	// macOS limits Unix socket sun_path to 104 bytes; fall back to a short
+	// store-scoped path in the OS temp dir when the data dir path is long.
+	if len(candidate) <= 95 {
+		return candidate
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("aside-%s-%s.sock", digest(store.Dir)[:8], digest(instanceID)[:8]))
+}
+
+// controlServer listens on a per-instance Unix domain socket so CLI and MCP
+// commands can pull reviews up inside an already-running Aside UI.
+type controlServer struct {
+	listener net.Listener
+	infoPath string
+	sockPath string
+	mu       sync.Mutex
+	info     instanceInfo
+	once     sync.Once
+}
+
+func startControlServer(ctx context.Context, store ReviewStore, info instanceInfo, handle func(controlRequest) controlResponse) (*controlServer, error) {
+	dir := store.instancesDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	info.InstanceID = sanitizeInstanceID(info.InstanceID)
+	info.PID = os.Getpid()
+	info.StartedAt = time.Now().UTC()
+	sockPath := instanceSocketPath(store, info.InstanceID)
+	info.Socket = sockPath
+	_ = os.Remove(sockPath)
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(sockPath, 0600)
+
+	infoPath := filepath.Join(dir, info.InstanceID+".json")
+	srv := &controlServer{listener: ln, infoPath: infoPath, sockPath: sockPath, info: info}
+	if err := srv.writeInfoLocked(); err != nil {
+		ln.Close()
+		_ = os.Remove(sockPath)
+		return nil, err
+	}
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			srv.mu.Lock()
+			snap := srv.info
+			srv.mu.Unlock()
+			go serveControlConn(conn, snap, handle)
+		}
+	}()
+	return srv, nil
+}
+
+func (c *controlServer) Update(fn func(*instanceInfo)) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fn(&c.info)
+	_ = c.writeInfoLocked()
+}
+
+func (c *controlServer) writeInfoLocked() error {
+	data, err := json.Marshal(c.info)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(c.infoPath, data, ".inst-*")
+}
+
+func (c *controlServer) Close() {
+	if c == nil {
+		return
+	}
+	c.once.Do(func() {
+		_ = c.listener.Close()
+		_ = os.Remove(c.sockPath)
+		_ = os.Remove(c.infoPath)
+	})
+}
+
+func serveControlConn(conn net.Conn, info instanceInfo, handle func(controlRequest) controlResponse) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 0, 4096), 64*1024)
+	if !scanner.Scan() {
+		return
+	}
+	var req controlRequest
+	var resp controlResponse
+	if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+		resp = controlResponse{OK: false, Error: "invalid control request"}
+	} else if req.Op == "ping" {
+		resp = controlResponse{OK: true, InstanceID: info.InstanceID, Host: info.Host, Endpoint: info.Endpoint}
+	} else {
+		resp = handle(req)
+		if resp.InstanceID == "" {
+			resp.InstanceID = info.InstanceID
+		}
+		if resp.Host == "" {
+			resp.Host = info.Host
+		}
+		if resp.Endpoint == "" {
+			resp.Endpoint = info.Endpoint
+		}
+	}
+	out, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	_, _ = conn.Write(append(out, '\n'))
+}
+
+func sendControlRequest(ctx context.Context, sockPath string, req controlRequest) (controlResponse, error) {
+	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+	conn, err := dialer.DialContext(ctx, "unix", sockPath)
+	if err != nil {
+		return controlResponse{}, err
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	data, err := json.Marshal(req)
+	if err != nil {
+		return controlResponse{}, err
+	}
+	if _, err := conn.Write(append(data, '\n')); err != nil {
+		return controlResponse{}, err
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		return controlResponse{}, err
+	}
+	var resp controlResponse
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return controlResponse{}, err
+	}
+	return resp, nil
+}
+
+type discoveredInstance struct {
+	info     instanceInfo
+	infoPath string
+}
+
+func listControlInstances(store ReviewStore) []discoveredInstance {
+	dir := store.instancesDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var instances []discoveredInstance
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var info instanceInfo
+		if err := json.Unmarshal(data, &info); err != nil || info.Socket == "" {
+			_ = os.Remove(path)
+			continue
+		}
+		instances = append(instances, discoveredInstance{info: info, infoPath: path})
+	}
+	sort.SliceStable(instances, func(i, j int) bool {
+		return instances[i].info.StartedAt.After(instances[j].info.StartedAt)
+	})
+	return instances
+}
+
+func removeStaleInstance(inst discoveredInstance) {
+	_ = os.Remove(inst.infoPath)
+	if inst.info.Socket != "" {
+		_ = os.Remove(inst.info.Socket)
+	}
+}
+
+func asideExecutable(override string) string {
+	if override != "" {
+		return override
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return exe
+	}
+	return "aside"
+}
+
+// showReviewInUI resolves the paired or sibling Aside instance through
+// TerminalHost and ui/bindings.json, sends a show request over its Unix socket,
+// or spawns a sibling Aside pane to the right when the tab has none.
+func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts ShowOptions) ShowResult {
+	if r == nil {
+		return ShowResult{Action: "unavailable", Error: "review is nil"}
+	}
+	result := ShowResult{ReviewID: r.ID}
+	host := opts.Host
+	if host == nil {
+		host = resolveTerminalHost(opts.HostConfig)
+	}
+	self, hasSelf := host.Self()
+	if hasSelf {
+		_ = store.SaveReviewOwner(r.ID, host.Name(), self)
+	}
+
+	tryInstance := func(inst discoveredInstance, takeover bool) (ShowResult, bool) {
+		req := controlRequest{
+			Op:             "show",
+			ReviewID:       r.ID,
+			CallerHost:     host.Name(),
+			CallerEndpoint: self,
+			Force:          opts.Force || opts.Takeover,
+			Takeover:       takeover,
+		}
+		resp, err := sendControlRequest(ctx, inst.info.Socket, req)
+		if err != nil {
+			removeStaleInstance(inst)
+			return ShowResult{}, false
+		}
+		if !resp.OK {
+			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: resp.Error}, true
+		}
+		if hasSelf && takeover {
+			_ = store.SavePaneBinding(host.Name(), self, resp.InstanceID, resp.Endpoint)
+		}
+		out := ShowResult{
+			ReviewID:   r.ID,
+			Action:     resp.Action,
+			InstanceID: resp.InstanceID,
+			Host:       resp.Host,
+			Endpoint:   resp.Endpoint,
+		}
+		if opts.Focus && out.Endpoint != "" {
+			if err := host.Focus(ctx, out.Endpoint); err == nil {
+				out.Focused = true
+			}
+		}
+		return out, true
+	}
+
+	instances := listControlInstances(store)
+	targetInstance := strings.TrimSpace(opts.Instance)
+	if targetInstance == "" {
+		targetInstance = strings.TrimSpace(os.Getenv("ASIDE_INSTANCE"))
+	}
+
+	if !opts.NewPane {
+		// 1. Explicit --instance / ASIDE_INSTANCE target.
+		if targetInstance != "" {
+			for _, inst := range instances {
+				if inst.info.InstanceID == targetInstance {
+					if out, ok := tryInstance(inst, opts.Takeover || hasSelf); ok {
+						return out
+					}
+				}
+			}
+		}
+
+		// 2. Persisted 1:1 pane pairing in ui/bindings.json (fast path, <1ms).
+		if hasSelf {
+			bindings := store.LoadBindings()
+			key := (HostEndpoint{Host: host.Name(), Endpoint: self}).Key()
+			if pb, ok := bindings.Panes[key]; ok {
+				for _, inst := range instances {
+					matchInst := pb.AsideInstanceID != "" && inst.info.InstanceID == pb.AsideInstanceID
+					matchEnd := pb.AsideEndpoint != "" && inst.info.Host == host.Name() && inst.info.Endpoint == pb.AsideEndpoint
+					if !matchInst && !matchEnd {
+						continue
+					}
+					if out, ok := tryInstance(inst, true); ok {
+						return out
+					}
+				}
+				_ = store.DeletePaneBinding(host.Name(), self)
+			}
+
+			// 3. Same-tab sibling discovery via Host.Siblings(self) for manually opened panes
+			// and automatic handover when the previous left-pane session exited.
+			if siblings, err := host.Siblings(ctx, self); err == nil && len(siblings) > 0 {
+				siblingSet := make(map[string]bool, len(siblings))
+				for _, s := range siblings {
+					siblingSet[s] = true
+				}
+				for _, inst := range instances {
+					if inst.info.Host != host.Name() || !siblingSet[inst.info.Endpoint] {
+						continue
+					}
+					// Claim pane ownership automatically when the Aside has no owner,
+					// is already owned by us, its previous owner left the tab, or --takeover.
+					ownerAliveInTab := inst.info.OwnerEndpoint != "" && siblingSet[inst.info.OwnerEndpoint]
+					claim := opts.Takeover || inst.info.OwnerEndpoint == "" || inst.info.OwnerEndpoint == self || !ownerAliveInTab
+					if out, ok := tryInstance(inst, claim); ok {
+						return out
+					}
+				}
+			}
+		}
+
+		// 4. Plain-terminal fallback (no host endpoint) or explicit global reuse-scope.
+		globalReuse := normalizeCLIValue(opts.HostConfig.ReuseScope) == "global"
+		if !hasSelf || globalReuse {
+			reviewFamily := ""
+			if r.Repo != "" {
+				reviewFamily, _ = gitCommonDir(r.Repo)
+			}
+			rank := func(inst instanceInfo) int {
+				switch {
+				case inst.ActiveReviewID == r.ID:
+					return 0
+				case r.Repo != "" && (inst.Repo == r.Repo || (reviewFamily != "" && inst.GitCommonDir == reviewFamily)):
+					return 1
+				default:
+					return 2
+				}
+			}
+			candidates := append([]discoveredInstance(nil), instances...)
+			sort.SliceStable(candidates, func(i, j int) bool {
+				ri, rj := rank(candidates[i].info), rank(candidates[j].info)
+				if ri != rj {
+					return ri < rj
+				}
+				return candidates[i].info.StartedAt.After(candidates[j].info.StartedAt)
+			})
+			for _, inst := range candidates {
+				if out, ok := tryInstance(inst, opts.Takeover); ok {
+					return out
+				}
+			}
+		}
+	}
+
+	// 5. Spawn a sibling Aside to the right via TerminalHost.
+	argv := []string{asideExecutable(opts.AsideBin), "--review", r.ID}
+	if targetInstance != "" {
+		argv = append(argv, "--instance", targetInstance)
+	}
+	if hasSelf {
+		argv = append(argv, "--owner", self, "--owner-host", host.Name())
+	}
+	endpoint, err := host.SpawnRight(ctx, self, argv, r.Repo, opts.Focus)
+	if err != nil {
+		result.Action = "unavailable"
+		result.Error = fmt.Sprintf("%v; run: aside --review %s", err, r.ID)
+		return result
+	}
+	if hasSelf && endpoint != "" {
+		_ = store.SavePaneBinding(host.Name(), self, targetInstance, endpoint)
+	}
+	result.Action = "spawned"
+	result.Host = host.Name()
+	result.Endpoint = endpoint
+	result.InstanceID = targetInstance
+	result.Focused = opts.Focus
+	return result
+}

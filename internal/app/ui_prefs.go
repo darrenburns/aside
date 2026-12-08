@@ -145,6 +145,27 @@ func saveStartupConfig(path string, cfg startupConfig) error {
 		if cfg.OpenUnread == nil && existing.OpenUnread != nil {
 			cfg.OpenUnread = existing.OpenUnread
 		}
+		if cfg.Launcher == nil && existing.Launcher != nil {
+			cfg.Launcher = existing.Launcher
+		}
+		if cfg.OpenCommand == nil && existing.OpenCommand != nil {
+			cfg.OpenCommand = existing.OpenCommand
+		}
+		if cfg.FocusCommand == nil && existing.FocusCommand != nil {
+			cfg.FocusCommand = existing.FocusCommand
+		}
+		if cfg.SendCommand == nil && existing.SendCommand != nil {
+			cfg.SendCommand = existing.SendCommand
+		}
+		if cfg.SiblingsCommand == nil && existing.SiblingsCommand != nil {
+			cfg.SiblingsCommand = existing.SiblingsCommand
+		}
+		if cfg.ReuseScope == nil && existing.ReuseScope != nil {
+			cfg.ReuseScope = existing.ReuseScope
+		}
+		if cfg.AutoApplyUpdates == nil && existing.AutoApplyUpdates != nil {
+			cfg.AutoApplyUpdates = existing.AutoApplyUpdates
+		}
 	}
 	if err := validateStartupConfig(path, cfg); err != nil {
 		return err

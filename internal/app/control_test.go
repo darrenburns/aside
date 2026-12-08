@@ -1,0 +1,345 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	terma "github.com/darrenburns/terma"
+)
+
+// fakeTerminalHost implements TerminalHost for deterministic routing tests.
+type fakeTerminalHost struct {
+	name          string
+	self          string
+	siblings      []string
+	siblingsCalls int
+	spawned       []fakeSpawnCall
+	spawnEndpoint string
+	spawnErr      error
+	focused       []string
+	sent          []fakeSendCall
+}
+
+type fakeSpawnCall struct {
+	self  string
+	argv  []string
+	dir   string
+	focus bool
+}
+
+type fakeSendCall struct {
+	endpoint string
+	text     string
+}
+
+func (f *fakeTerminalHost) Name() string {
+	if f.name != "" {
+		return f.name
+	}
+	return "hc"
+}
+
+func (f *fakeTerminalHost) Self() (string, bool) {
+	return f.self, f.self != ""
+}
+
+func (f *fakeTerminalHost) Siblings(context.Context, string) ([]string, error) {
+	f.siblingsCalls++
+	return append([]string(nil), f.siblings...), nil
+}
+
+func (f *fakeTerminalHost) SpawnRight(_ context.Context, self string, argv []string, dir string, focus bool) (string, error) {
+	f.spawned = append(f.spawned, fakeSpawnCall{self: self, argv: append([]string(nil), argv...), dir: dir, focus: focus})
+	if f.spawnErr != nil {
+		return "", f.spawnErr
+	}
+	return f.spawnEndpoint, nil
+}
+
+func (f *fakeTerminalHost) Focus(_ context.Context, endpoint string) error {
+	f.focused = append(f.focused, endpoint)
+	return nil
+}
+
+func (f *fakeTerminalHost) SendPrompt(_ context.Context, endpoint, text string) error {
+	f.sent = append(f.sent, fakeSendCall{endpoint: endpoint, text: text})
+	return nil
+}
+
+func seedTestPRReview(t *testing.T, store ReviewStore, repo string, num int, state string) *Review {
+	t.Helper()
+	url := "https://github.com/acme/widget/pull/" + string(rune('0'+num/10)) + string(rune('0'+num%10))
+	if num < 10 {
+		url = "https://github.com/acme/widget/pull/" + string(rune('0'+num))
+	}
+	snap := ReviewSnapshot{
+		ID:   digest("snap-" + url),
+		Diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n package a\n+// line\n",
+		Base: "aaaa1111",
+		Head: "bbbb2222",
+	}
+	meta := PRMeta{
+		Number:  num,
+		URL:     url,
+		Repo:    "acme/widget",
+		HeadRef: "feat/pr",
+		BaseRef: "main",
+		State:   state,
+	}
+	r, err := store.OpenPR(repo, "Fix auth", meta, snap)
+	if err != nil {
+		t.Fatalf("seed PR %d: %v", num, err)
+	}
+	return r
+}
+
+func TestParseHerdrAppPanesAndSplitTerminal(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want int
+	}{
+		{
+			name: "flat array",
+			raw:  `[{"id":"p1","tab":"tab1","terminal":"t1"},{"id":"p2","tab":"tab1","terminal":"t2"}]`,
+			want: 2,
+		},
+		{
+			name: "nested tabs",
+			raw:  `{"tabs":[{"id":"tab1","panes":[{"id":"p1","terminal":"t1"},{"id":"p2","terminal":"t2"}]}]}`,
+			want: 2,
+		},
+		{
+			name: "nested windows",
+			raw:  `{"windows":[{"id":"w1","tabs":[{"id":"tab1","panes":[{"pane_id":"p1","terminal_id":"t1"}]}]}]}`,
+			want: 1,
+		},
+	}
+	for _, tc := range cases {
+		panes, err := parseHerdrAppPanes([]byte(tc.raw))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(panes) != tc.want {
+			t.Fatalf("%s: got %d panes, want %d", tc.name, len(panes), tc.want)
+		}
+	}
+	if got := parseHerdrAppSplitTerminal([]byte(`{"result":{"pane":{"terminal":"t9"}}}`)); got != "t9" {
+		t.Fatalf("parseHerdrAppSplitTerminal = %q, want t9", got)
+	}
+}
+
+func TestHCHostCLIAdapterAndUnsetsHCTerminalIDOnSend(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "calls.log")
+
+	herdrApp := filepath.Join(binDir, "herdr-app")
+	herdrAppScript := `#!/bin/sh
+echo "herdr-app $*" >> "` + logPath + `"
+if [ "$1" = "ls" ]; then
+  echo '{"tabs":[{"id":"tab1","panes":[{"id":"pane-1","terminal":"t1"},{"id":"pane-2","terminal":"t2"}]},{"id":"tab2","panes":[{"id":"pane-3","terminal":"t3"}]}]}'
+  exit 0
+fi
+if [ "$1" = "do" ] && [ "$2" = "pane.split" ]; then
+  echo '{"terminal":"t9"}'
+  exit 0
+fi
+echo '{"ok":true}'
+`
+	if err := os.WriteFile(herdrApp, []byte(herdrAppScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	hcScriptPath := filepath.Join(binDir, "hc")
+	hcScript := `#!/bin/sh
+echo "hc_env=${HC_TERMINAL_ID:-UNSET} $*" >> "` + logPath + `"
+`
+	if err := os.WriteFile(hcScriptPath, []byte(hcScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HC_TERMINAL_ID", "t1")
+
+	h := hcHost{}
+	if id, ok := h.Self(); !ok || id != "t1" {
+		t.Fatalf("Self = (%q, %v), want (t1, true)", id, ok)
+	}
+	siblings, err := h.Siblings(context.Background(), "t1")
+	if err != nil {
+		t.Fatalf("Siblings: %v", err)
+	}
+	if strings.Join(siblings, ",") != "t1,t2" {
+		t.Fatalf("Siblings = %v, want [t1 t2] (tab2 t3 must be excluded)", siblings)
+	}
+	spawned, err := h.SpawnRight(context.Background(), "t1", []string{"aside", "--review", "pr-1"}, "/tmp/repo", false)
+	if err != nil || spawned != "t9" {
+		t.Fatalf("SpawnRight = (%q, %v), want (t9, nil)", spawned, err)
+	}
+	if err := h.Focus(context.Background(), "t9"); err != nil {
+		t.Fatalf("Focus: %v", err)
+	}
+	if err := h.SendPrompt(context.Background(), "t1", "Review submitted"); err != nil {
+		t.Fatalf("SendPrompt: %v", err)
+	}
+
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := string(rawLog)
+	if !strings.Contains(logText, `"direction":"right"`) || !strings.Contains(logText, `"pane":"pane-1"`) {
+		t.Fatalf("expected pane.split JSON payload with pane-1 and direction right, got:\n%s", logText)
+	}
+	if !strings.Contains(logText, `"terminal":"t9"`) {
+		t.Fatalf("expected pane.focus payload for t9, got:\n%s", logText)
+	}
+	if !strings.Contains(logText, "hc_env=UNSET send t1 Review submitted") {
+		t.Fatalf("expected hc send with HC_TERMINAL_ID unset, got:\n%s", logText)
+	}
+}
+
+func TestControlRoutingTabIsolationPairingHandoverAndQueueing(t *testing.T) {
+	store := ReviewStore{Dir: t.TempDir()}
+	pr42 := seedTestPRReview(t, store, "", 42, "OPEN")
+	pr77 := seedTestPRReview(t, store, "", 77, "OPEN")
+	pr88 := seedTestPRReview(t, store, "", 88, "OPEN")
+	prMerged := seedTestPRReview(t, store, "", 19, "MERGED")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Tab 1: Aside lives in hc:t2, initially viewing open PR #42, paired to agent hc:t1.
+	a := NewAside(store, pr42, DefaultAsideInitialState())
+	a.instanceID = "tab1-aside"
+	a.selfEndpoint = HostEndpoint{Host: "hc", Endpoint: "t2"}
+	a.owner = HostEndpoint{Host: "hc", Endpoint: "t1"}
+	a.WatchControl(ctx)
+	if a.control == nil {
+		t.Fatal("expected control server to start")
+	}
+	defer a.control.Close()
+	if err := store.SavePaneBinding("hc", "t1", a.instanceID, "t2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Tab 2 agent (hc:t3) has NO Aside in its tab -> MUST NOT hijack Tab 1's t2; must spawn right!
+	tab2Host := &fakeTerminalHost{name: "hc", self: "t3", siblings: []string{"t3"}, spawnEndpoint: "t4"}
+	res := showReviewInUI(ctx, store, pr77, ShowOptions{Host: tab2Host, AsideBin: "/usr/local/bin/aside"})
+	if res.Action != "spawned" || res.Endpoint != "t4" {
+		t.Fatalf("Tab 2 should spawn its own sibling Aside, got %+v", res)
+	}
+	if len(tab2Host.spawned) != 1 || tab2Host.spawned[0].self != "t3" {
+		t.Fatalf("expected 1 SpawnRight call for t3, got %+v", tab2Host.spawned)
+	}
+	if owner, ok := store.OwnerForReview(pr77.ID); !ok || owner.Host != "hc" || owner.Endpoint != "t3" {
+		t.Fatalf("expected review owner for PR #77 to be hc:t3, got %+v (%v)", owner, ok)
+	}
+
+	// 2. Tab 1 agent (hc:t1) calls show for PR #77 -> hits persisted binding (0 Siblings calls!),
+	// and because Aside is currently reading open PR #42, PR #77 queues instead of hijacking!
+	tab1Host := &fakeTerminalHost{name: "hc", self: "t1", siblings: []string{"t1", "t2"}}
+	res = showReviewInUI(ctx, store, pr77, ShowOptions{Host: tab1Host})
+	if res.Action != "queued" {
+		t.Fatalf("expected queued while reading open PR #42, got %+v", res)
+	}
+	if tab1Host.siblingsCalls != 0 {
+		t.Fatalf("expected persisted pairing fast-path without Siblings call, got %d calls", tab1Host.siblingsCalls)
+	}
+	if a.review.ID != pr42.ID {
+		t.Fatalf("Aside should still be on PR #42, got %s", a.review.ID)
+	}
+	rendered := terma.RenderToPlainString(a, 120, 20)
+	if !strings.Contains(rendered, "▸ PR #77 ready") {
+		t.Fatalf("expected queued PR alert in header, got:\n%s", rendered)
+	}
+
+	// Queue a second PR (#88) -> multi-slot header shows "▸ 2 PRs ready".
+	res = showReviewInUI(ctx, store, pr88, ShowOptions{Host: tab1Host})
+	if res.Action != "queued" || len(a.incoming) != 2 {
+		t.Fatalf("expected 2 queued PRs, got action=%s incoming=%+v", res.Action, a.incoming)
+	}
+	rendered = terma.RenderToPlainString(a, 120, 20)
+	if !strings.Contains(rendered, "▸ 2 PRs ready") {
+		t.Fatalf("expected multi-PR queued alert, got:\n%s", rendered)
+	}
+
+	// 3. Automatic handover: PR #19 is MERGED (session done), t1 exits Tab 1, new agent t5 starts in Tab 1.
+	a.openReviewInPlace(prMerged)
+	_ = terma.RenderToPlainString(a, 120, 20)
+	tab1NewAgent := &fakeTerminalHost{name: "hc", self: "t5", siblings: []string{"t5", "t2"}}
+	res = showReviewInUI(ctx, store, pr88, ShowOptions{Host: tab1NewAgent, Focus: true})
+	if res.Action != "switched" || !res.Focused {
+		t.Fatalf("expected automatic handover switch + focus on merged PR, got %+v", res)
+	}
+	if a.review.ID != pr88.ID {
+		t.Fatalf("expected Aside to switch to PR #88, got %s", a.review.ID)
+	}
+	if a.owner.Endpoint != "t5" {
+		t.Fatalf("expected Aside owner to hand over to t5, got %+v", a.owner)
+	}
+	if owner, ok := store.OwnerForAside(a.instanceID, "hc", "t2"); !ok || owner.Endpoint != "t5" {
+		t.Fatalf("expected bindings.json pane owner to update to t5, got %+v (%v)", owner, ok)
+	}
+	_ = terma.RenderToPlainString(a, 120, 20) // Drain pending focus before snapshot tests.
+}
+
+func TestShowCLILongSocketPathAndConfigPreservation(t *testing.T) {
+	// Verify long data dir path (>95 bytes) still works via TempDir socket fallback.
+	longDir := filepath.Join(t.TempDir(), strings.Repeat("nested-aside-data-dir-", 4))
+	store := ReviewStore{Dir: longDir}
+	pr42 := seedTestPRReview(t, store, "", 42, "OPEN")
+	pr77 := seedTestPRReview(t, store, "", 77, "OPEN")
+	if got := instanceSocketPath(store, "inst-long"); len(got) > 95 {
+		t.Fatalf("instanceSocketPath exceeded 95 bytes: %d (%q)", len(got), got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := NewAside(store, pr42, DefaultAsideInitialState())
+	a.instanceID = "inst-long"
+	a.WatchControl(ctx)
+	if a.control == nil {
+		t.Fatal("expected control server with long data dir to start")
+	}
+	defer a.control.Close()
+
+	// Exercise `aside show --id <id> --force` via CLI against the running instance.
+	t.Setenv("ASIDE_DATA_DIR", longDir)
+	t.Setenv("HC_TERMINAL_ID", "")
+	var out, errOut bytes.Buffer
+	if err := run([]string{"show", "--id", pr77.ID, "--force", "--no-config"}, strings.NewReader(""), &out, &errOut); err != nil {
+		t.Fatalf("aside show failed: %v (stderr: %s)", err, errOut.String())
+	}
+	var res ShowResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("decode show output: %v\n%s", err, out.String())
+	}
+	if res.Action != "switched" || res.ReviewID != pr77.ID || a.review.ID != pr77.ID {
+		t.Fatalf("unexpected show result %+v (active=%s)", res, a.review.ID)
+	}
+	_ = terma.RenderToPlainString(a, 100, 20) // Drain pending focus.
+
+	// Verify saveStartupConfig preserves new launcher/reuse-scope/auto-apply-updates keys.
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	initialYAML := "launcher: custom\nopen-command: echo {{review_id}}\nsend-command: echo {{text}}\nreuse-scope: global\nauto-apply-updates: false\n"
+	if err := os.WriteFile(cfgPath, []byte(initialYAML), 0644); err != nil {
+		t.Fatal(err)
+	}
+	wrap := false
+	if err := saveStartupConfig(cfgPath, startupConfig{Wrap: &wrap}); err != nil {
+		t.Fatalf("saveStartupConfig: %v", err)
+	}
+	reloaded, err := readStartupConfig(cfgPath, true)
+	if err != nil {
+		t.Fatalf("readStartupConfig: %v", err)
+	}
+	if reloaded.Launcher == nil || *reloaded.Launcher != "custom" || reloaded.ReuseScope == nil || *reloaded.ReuseScope != "global" || reloaded.AutoApplyUpdates == nil || *reloaded.AutoApplyUpdates {
+		t.Fatalf("saveStartupConfig dropped host keys: %+v", reloaded)
+	}
+}
