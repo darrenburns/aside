@@ -476,3 +476,97 @@ func TestSnapshotAsideWorktreeHeaderAlerts(tt *testing.T) {
 	require.Contains(tt, narrow[len(narrow)-1], "Ctrl+P commands")
 	t.AssertSnapshot(tt, a, 120, 20, "Header names the worktree, branch and base; stale and unread-elsewhere alerts sit on the right, their keys in the status bar")
 }
+
+func TestStandbyRepoLessStartupOpensSwitcherAndHandlesFirstRun(tt *testing.T) {
+	t.SetTheme(t.ThemeNameObsidianTide)
+	store := ReviewStore{Dir: tt.TempDir()}
+
+	// 1. First run with nothing saved: stays on standby empty state instead of opening an empty modal.
+	emptyApp := NewAside(store, standbyReview(), AsideInitialState{})
+	emptyApp.openSwitcherOnReady = true
+	require.True(tt, emptyApp.standby())
+	loadingScreen := t.RenderToPlainString(emptyApp, 100, 20)
+	require.Contains(tt, loadingScreen, "Loading reviews")
+
+	emptyApp.setWorktrees(nil)
+	require.False(tt, emptyApp.switcher.Visible.Peek())
+	emptyScreen := t.RenderToPlainString(emptyApp, 100, 20)
+	require.Contains(tt, emptyScreen, "Not in a git repository")
+	require.Contains(tt, emptyScreen, "No saved reviews or known repositories yet.")
+	require.Contains(tt, emptyScreen, "aside --pr")
+	require.Contains(tt, emptyScreen, "REVIEWS")
+
+	// Pressing Ctrl+R with nothing saved explains how to populate the store.
+	emptyApp.openSwitcher()
+	require.Contains(tt, emptyApp.status.Peek(), "No saved reviews or known repos yet")
+
+	// 2. With a saved PR and a known repo in the store (no current repo / seeds == nil):
+	// worktreeScanner discovers both the PR and the repo's sibling worktrees.
+	project, linked := worktreeFixture(tt)
+	_, err := openLiveReview(store, project, "worktree")
+	require.NoError(tt, err)
+	pr := seedTestPRReview(tt, store, "", 42, "OPEN")
+
+	entries := newWorktreeScanner(store, nil).scan("")
+	var hasPR, hasMain, hasLinked bool
+	for _, e := range entries {
+		if e.ReviewID == pr.ID && e.IsPR() {
+			hasPR = true
+		}
+		if e.Path == project && e.Main {
+			hasMain = true
+		}
+		if e.Path == linked && !e.Main {
+			hasLinked = true
+		}
+	}
+	require.True(tt, hasPR, "scanner with no seeds should discover saved PR reviews")
+	require.True(tt, hasMain, "scanner with no seeds should discover known repo main checkout")
+	require.True(tt, hasLinked, "scanner with no seeds should expand known repo to sibling worktrees")
+
+	// Standby app with openSwitcherOnReady opens the Reviews switcher on first scan.
+	app := NewAside(store, standbyReview(), AsideInitialState{})
+	app.openSwitcherOnReady = true
+	app.setWorktrees(entries)
+	require.True(tt, app.switcher.Visible.Peek(), "repo-less launch should open Reviews switcher when entries exist")
+	switcherScreen := t.RenderToPlainString(app, 110, 24)
+	require.Contains(tt, switcherScreen, "Reviews")
+	require.Contains(tt, switcherScreen, "#42")
+
+	// Selecting the PR from the switcher leaves standby and shows the diff.
+	var prEntry worktreeEntry
+	for _, e := range entries {
+		if e.ReviewID == pr.ID {
+			prEntry = e
+			break
+		}
+	}
+	app.switcher.Close()
+	app.switchWorktree(prEntry)
+	require.False(tt, app.standby())
+	require.Equal(tt, pr.ID, app.review.ID)
+	diffScreen := t.RenderToPlainString(app, 110, 24)
+	require.Contains(tt, diffScreen, "#42")
+	require.NotContains(tt, diffScreen, "No review open")
+
+	// 3. Incoming `aside show` control request while in standby closes the switcher and opens the PR.
+	standby2 := NewAside(store, standbyReview(), AsideInitialState{})
+	standby2.openSwitcherOnReady = true
+	standby2.setWorktrees(entries)
+	require.True(tt, standby2.switcher.Visible.Peek())
+	resp := standby2.handleControlRequest(controlRequest{Op: "show", ReviewID: pr.ID})
+	require.True(tt, resp.OK)
+	require.Equal(tt, "switched", resp.Action)
+	require.False(tt, standby2.switcher.Visible.Peek())
+	require.False(tt, standby2.standby())
+	require.Equal(tt, pr.ID, standby2.review.ID)
+}
+
+func TestExplicitRepoOutsideGitStillErrors(tt *testing.T) {
+	notRepo := tt.TempDir()
+	tt.Setenv("ASIDE_DATA_DIR", tt.TempDir())
+	var out, errOut strings.Builder
+	err := run([]string{"--repo", notRepo, "--no-config"}, strings.NewReader(""), &out, &errOut)
+	require.Error(tt, err)
+	require.Contains(tt, err.Error(), "not a git repository")
+}

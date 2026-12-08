@@ -99,8 +99,10 @@ type Aside struct {
 	copyFeedback        func(string) error
 	openURL             func(string) error
 
-	worktrees    []worktreeEntry // Latest discovery results, most urgent first.
-	loading      string          // Review ID being captured for a switch.
+	worktrees           []worktreeEntry // Latest discovery results, most urgent first.
+	worktreesLoaded     bool            // True after the initial worktree/review scan finishes.
+	openSwitcherOnReady bool            // Open Ctrl+R automatically after the initial scan (repo-less launch).
+	loading             string          // Review ID being captured for a switch.
 	refreshingPR string          // PR review ID currently refreshing in the background.
 	watchedID    atomic.Pointer[string]
 	watchedRev   atomic.Int64
@@ -208,7 +210,24 @@ type workspace struct {
 	pendingAnchorScroll *sourceScrollTarget
 }
 
+// standbyReview is the placeholder workspace used when plain `aside` is
+// launched outside a git repository so the Reviews switcher can open instead
+// of exiting with a git error.
+func standbyReview() *Review {
+	return &Review{
+		Title:     "No review open",
+		Snapshots: map[string]ReviewSnapshot{},
+	}
+}
+
+func (a *Aside) standby() bool {
+	return a.review == nil || a.review.ID == ""
+}
+
 func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
+	if r == nil {
+		r = standbyReview()
+	}
 	prefs := store.LoadUIPrefs()
 	sidebarRatio := .25
 	if prefs.SidebarRatio > .05 && prefs.SidebarRatio < .95 {
@@ -218,7 +237,11 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	if prefs.ReviewSplitRatio > .05 && prefs.ReviewSplitRatio < .95 {
 		reviewRatio = prefs.ReviewSplitRatio
 	}
-	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal("j/k hunks · Enter lines · select, then c to comment"), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
+	initialStatus := "j/k hunks · Enter lines · select, then c to comment"
+	if r.ID == "" {
+		initialStatus = ""
+	}
+	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(initialStatus), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
 	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
@@ -446,6 +469,10 @@ func (a *Aside) openReviewInPlace(r *Review) {
 	if r == nil {
 		return
 	}
+	if a.switcher.Visible.Peek() {
+		a.switcher.Close()
+	}
+	a.openSwitcherOnReady = false
 	if w := a.workspaces[r.ID]; w != nil {
 		a.show(w)
 		if r.Revision > w.review.Revision && !w.editing.Peek() {
@@ -887,6 +914,10 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	return anchorForDoc(snapshot.ID, doc, a.active, "new", new.Start, new.End, fileText(text).side("new"))
 }
 func (a *Aside) beginComment() {
+	if a.standby() {
+		a.openSwitcher()
+		return
+	}
 	anchor, err := a.selectionAnchor()
 	if err != nil {
 		a.status.Set(err.Error())
@@ -1008,6 +1039,10 @@ func (a *Aside) resolveWakeTarget(ctx context.Context, reviewID string) (Termina
 }
 
 func (a *Aside) exportFeedback() {
+	if a.standby() {
+		a.status.Set("Open a review first (Ctrl+R)")
+		return
+	}
 	prevRev := a.review.Revision
 	r, err := a.store.Submit(a.review.ID)
 	if err != nil {
@@ -1282,6 +1317,10 @@ func (a *Aside) toggleResolved() {
 	a.status.Set("Use [ or ] to select a comment first")
 }
 func (a *Aside) refresh() {
+	if a.standby() {
+		a.openSwitcher()
+		return
+	}
 	if a.review.IsPR() {
 		a.refreshPR(false)
 		return

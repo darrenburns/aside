@@ -43,36 +43,41 @@ func (a *Aside) fileCommentCounts() map[string][3]int {
 func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	_ = a.version.Get()
 	theme := ctx.Theme()
-	content := a.buildReviewContent()
-	// The scrollbar keeps its focused colour while the diff content has focus.
-	var thumb t.Color
-	if id, ok := ctx.Focused().(t.Identifiable); ok && id.WidgetID() == viewerScrollID {
-		thumb = theme.Primary
-	}
-	viewerTop := []t.Widget{a.viewerTitle(theme)}
-	if banner := a.buildRoundBanner(theme); banner != nil {
-		viewerTop = append(viewerTop, banner)
-	}
-	if bar := a.buildViewerPromptBar(theme); bar != nil {
-		viewerTop = append(viewerTop, bar)
-	}
-	right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
-		t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
-		t.Spacer{},
-	}}, app: a}}
-	var body t.Widget = right
-	if a.sidebarVisible.Get() {
-		divider := theme.TextDisabled
-		if a.dividerHovered.Get() {
-			divider = theme.Accent.WithAlpha(.5)
+	var body t.Widget
+	if a.standby() {
+		body = a.buildStandbyBody(theme)
+	} else {
+		content := a.buildReviewContent()
+		// The scrollbar keeps its focused colour while the diff content has focus.
+		var thumb t.Color
+		if id, ok := ctx.Focused().(t.Identifiable); ok && id.WidgetID() == viewerScrollID {
+			thumb = theme.Primary
 		}
-		body = t.SplitPane{ID: "aside-split", DisableFocus: !a.dividerActive.Get(), State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
-			DividerBackground: theme.Background, DividerForeground: t.NewGradient(theme.Background, divider, theme.Background).WithAngle(0),
-			DividerFocusForeground: t.NewGradient(theme.Background, theme.Accent, theme.Background).WithAngle(0),
-			Hover:                  func(e t.HoverEvent) { a.dividerHovered.Set(e.Type == t.HoverEnter) },
-			MouseUp:                func(t.MouseEvent) { a.persistUIPrefs() },
-			OnExitFocus:            func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
-			First:                  a.buildSidebar(ctx, theme), Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
+		viewerTop := []t.Widget{a.viewerTitle(theme)}
+		if banner := a.buildRoundBanner(theme); banner != nil {
+			viewerTop = append(viewerTop, banner)
+		}
+		if bar := a.buildViewerPromptBar(theme); bar != nil {
+			viewerTop = append(viewerTop, bar)
+		}
+		right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{
+			t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
+			t.Spacer{},
+		}}, app: a}}
+		body = right
+		if a.sidebarVisible.Get() {
+			divider := theme.TextDisabled
+			if a.dividerHovered.Get() {
+				divider = theme.Accent.WithAlpha(.5)
+			}
+			body = t.SplitPane{ID: "aside-split", DisableFocus: !a.dividerActive.Get(), State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
+				DividerBackground: theme.Background, DividerForeground: t.NewGradient(theme.Background, divider, theme.Background).WithAngle(0),
+				DividerFocusForeground: t.NewGradient(theme.Background, theme.Accent, theme.Background).WithAngle(0),
+				Hover:                  func(e t.HoverEvent) { a.dividerHovered.Set(e.Type == t.HoverEnter) },
+				MouseUp:                func(t.MouseEvent) { a.persistUIPrefs() },
+				OnExitFocus:            func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
+				First:                  a.buildSidebar(ctx, theme), Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
+			}
 		}
 	}
 	switcherWidth := 76
@@ -171,10 +176,46 @@ func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
 		spans = append(spans, t.ColorSpan("  since "+since, theme.Warning))
 	}
 	location := ellipsisText{Text: t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}}
-	if len(a.worktrees) > 1 {
+	if len(a.worktrees) > 1 || (a.standby() && len(a.worktrees) > 0) {
 		location.Click = func(t.MouseEvent) { a.openSwitcher() }
 	}
 	return location
+}
+
+func (a *Aside) buildStandbyBody(theme t.ThemeData) t.Widget {
+	var children []t.Widget
+	switch {
+	case !a.worktreesLoaded:
+		children = []t.Widget{
+			t.Text{Content: "Loading reviews…", Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
+			t.Text{Content: "Scanning saved PR reviews and known repositories.", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.TextMuted}},
+		}
+	case len(a.worktrees) > 0:
+		children = []t.Widget{
+			t.Text{Content: "No review open", Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
+			t.Text{Content: "Pick a PR, branch, or worktree from your saved reviews.", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.TextMuted}},
+			t.Spacer{Height: t.Cells(1)},
+			t.Row{Spacing: 2, Children: []t.Widget{
+				shortcutButton{Button: t.Button{ID: "aside-standby-switcher", Label: "Open Reviews", OnPress: a.openSwitcher, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+R", Key: "ctrl+r"},
+			}},
+		}
+	default:
+		children = []t.Widget{
+			t.Text{Content: "Not in a git repository", Style: t.Style{Bold: true, ForegroundColor: theme.Text}},
+			t.Text{Content: "No saved reviews or known repositories yet.", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.TextMuted}},
+			t.Spacer{Height: t.Cells(1)},
+			t.Text{Content: "Aside populates the Reviews switcher from PR reviews and repositories you have opened before. To get started:", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.TextMuted}},
+			t.Spacer{Height: t.Cells(1)},
+			t.Text{Content: "• Run aside inside a git repository", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.Text}},
+			t.Text{Content: "• Open a pull request with aside --pr <number-or-url>", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.Text}},
+			t.Text{Content: "• Have an agent open a review here with aside show", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.Text}},
+		}
+	}
+	return t.Column{
+		ID:    "aside-standby",
+		Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsets{Left: 3, Right: 3, Top: 2}},
+		Children: children,
+	}
 }
 
 func (a *Aside) buildRoundBanner(theme t.ThemeData) t.Widget {

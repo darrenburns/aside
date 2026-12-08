@@ -22,7 +22,7 @@ func (a *Aside) openSwitcher() {
 		return
 	}
 	if len(a.worktrees) == 0 {
-		a.status.Set("No reviews or worktrees found yet")
+		a.status.Set("No saved reviews or known repos yet — run aside in a repo or with --pr <url>")
 		return
 	}
 	a.switcher.SetItems(a.switcherItems())

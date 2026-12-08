@@ -656,6 +656,8 @@ func (a *Aside) worktreeChromeSummary() worktreeChromeSummary {
 }
 
 func (a *Aside) setWorktrees(entries []worktreeEntry) {
+	firstScan := !a.worktreesLoaded
+	a.worktreesLoaded = true
 	prevSummary := a.worktreeChromeSummary()
 	for i, e := range entries {
 		// Activity in the worktree you are looking at is already read.
@@ -666,11 +668,26 @@ func (a *Aside) setWorktrees(entries []worktreeEntry) {
 			a.meta = e
 		}
 	}
-	if !reflect.DeepEqual(entries, a.worktrees) {
+	changed := !reflect.DeepEqual(entries, a.worktrees)
+	if changed {
 		a.worktrees = entries
-		if a.switcher.Visible.Peek() || a.palette.Visible.Peek() || a.worktreeChromeSummary() != prevSummary {
-			a.bump()
+		if a.switcher.Visible.Peek() {
+			a.switcher.SetItems(a.switcherItems())
 		}
+	}
+	if a.openSwitcherOnReady && firstScan {
+		a.openSwitcherOnReady = false
+		if len(a.worktrees) > 0 && a.standby() && !a.palette.Visible.Peek() {
+			a.openSwitcher()
+			return
+		}
+		a.bump()
+		return
+	}
+	if changed && (a.switcher.Visible.Peek() || a.palette.Visible.Peek() || a.standby() || a.worktreeChromeSummary() != prevSummary) {
+		a.bump()
+	} else if firstScan && a.standby() {
+		a.bump()
 	}
 }
 
@@ -709,7 +726,7 @@ func (a *Aside) unreadElsewhere() (threads, worktrees int) {
 }
 
 func (a *Aside) markRead() {
-	if a.review != nil {
+	if a.review != nil && a.review.ID != "" {
 		_ = a.store.MarkSeen(a.review.ID, a.review.Revision)
 		_ = a.store.UpdateReviewUIState(a.review.ID, func(st *reviewUIState) {
 			st.LastSeenSnapshot = a.review.Current
@@ -807,10 +824,15 @@ func (a *Aside) finishSwitch(e worktreeEntry, fingerprint string, r *Review, err
 // show activates w and, unless you left a draft or filter there, opens the
 // newest comment that arrived since you last looked.
 func (a *Aside) show(w *workspace) {
+	wasStandby := a.standby()
+	a.openSwitcherOnReady = false
 	a.rememberPosition()
 	a.loading = ""
 	seen := a.store.SeenRevisions()[w.review.ID]
 	a.activate(w)
+	if wasStandby {
+		a.status.Set("")
+	}
 	if w.files == nil {
 		a.rebuildFiles()
 	}

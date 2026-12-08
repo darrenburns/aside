@@ -50,7 +50,19 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 			break
 		}
 	}
-	if a.searching.Get() {
+	if a.standby() {
+		badge = "REVIEWS"
+		if context == "" {
+			switch {
+			case !a.worktreesLoaded:
+				context = "Scanning saved reviews and known repositories…"
+			case len(a.worktrees) > 0:
+				context = "Pick a PR, branch, or worktree"
+			default:
+				context = "Run aside inside a git repo or with --pr <url>"
+			}
+		}
+	} else if a.searching.Get() {
 		badge = "FIND"
 		if len(a.searchMatches) > 0 {
 			context = fmt.Sprintf("Match %d of %d · Enter next · Shift+Enter prev · Esc close", a.searchIndex+1, len(a.searchMatches))
@@ -80,7 +92,13 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		context = "Select code to leave feedback"
 	}
 	hints := []struct{ key, label string }{{"c", "comment"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
-	if reviewing {
+	if a.standby() {
+		if len(a.worktrees) > 0 {
+			hints = []struct{ key, label string }{{"Ctrl+R", "reviews"}, {"Ctrl+P", "commands"}, {"q", "quit"}}
+		} else {
+			hints = []struct{ key, label string }{{"Ctrl+P", "commands"}, {"q", "quit"}}
+		}
+	} else if reviewing {
 		hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "reply"}, {"Ctrl+P", "commands"}}
 		if draft {
 			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "edit"}, {"x", "discard"}, {"Ctrl+P", "commands"}}
@@ -97,8 +115,10 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		hints = append(hints[:1], append([]struct{ key, label string }{{"o", "reviews"}}, hints[1:]...)...)
 	}
 	// The header flags these; the keys that act on them live here.
-	if threads, _ := a.unreadElsewhere(); threads > 0 {
-		hints = append(hints[:len(hints)-1], struct{ key, label string }{"Ctrl+R", "switch"}, hints[len(hints)-1])
+	if !a.standby() {
+		if threads, _ := a.unreadElsewhere(); threads > 0 {
+			hints = append(hints[:len(hints)-1], struct{ key, label string }{"Ctrl+R", "switch"}, hints[len(hints)-1])
+		}
 	}
 	if a.activeStale() {
 		hints = append([]struct{ key, label string }{{"r", "refresh"}}, hints...)

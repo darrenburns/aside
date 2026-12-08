@@ -122,6 +122,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	var review *Review
 	fingerprint, jumped := "", ""
 	refreshCachedPR := false
+	standbyStart := false
 	seeds := []string{}
 	if *reviewID != "" {
 		review, err = store.Read(*reviewID)
@@ -130,8 +131,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		if rootErr == nil {
 			seeds = append(seeds, root)
 		}
-		// With nothing named, start where an agent is waiting on you.
-		if values.OpenUnread && !explicit["repo"] && *base == "" && *pr == "" {
+		// Inside a repo with nothing named, start where an agent is waiting on you.
+		if rootErr == nil && values.OpenUnread && !explicit["repo"] && *base == "" && *pr == "" {
 			review, fingerprint, jumped = openNewestUnread(store)
 		}
 		if review == nil && *pr != "" && *base == "" {
@@ -143,12 +144,19 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 			}
 		}
 		if review == nil {
-			if rootErr == nil && *base == "" && *pr == "" {
-				fingerprint, _, _ = worktreeActivity(root)
-			}
-			review, err = openReview(store, *repo, *base, *head, *pr)
-			if err == nil && review.IsPR() {
-				fingerprint = review.Snapshots[review.Current].Head
+			if rootErr != nil && !explicit["repo"] && *base == "" && *pr == "" {
+				// Plain `aside` outside a git repository starts in standby and opens
+				// the Reviews switcher once known repos/PRs are scanned.
+				review = standbyReview()
+				standbyStart = true
+			} else {
+				if rootErr == nil && *base == "" && *pr == "" {
+					fingerprint, _, _ = worktreeActivity(root)
+				}
+				review, err = openReview(store, *repo, *base, *head, *pr)
+				if err == nil && review.IsPR() {
+					fingerprint = review.Snapshots[review.Current].Head
+				}
 			}
 		}
 	}
@@ -160,14 +168,18 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if resolvedCfg := resolveStartupConfigPath(xdg.ConfigHome, *config, false); resolvedCfg.Path != "" {
 		app.configPath = resolvedCfg.Path
 	}
-	if *all {
-		app.allFiles.Set(true)
-		app.rebuildFiles()
-	}
-	app.revealUnread(store.SeenRevisions()[review.ID])
-	app.markRead()
-	if jumped != "" {
-		app.status.Set(jumped)
+	if standbyStart {
+		app.openSwitcherOnReady = true
+	} else {
+		if *all {
+			app.allFiles.Set(true)
+			app.rebuildFiles()
+		}
+		app.revealUnread(store.SeenRevisions()[review.ID])
+		app.markRead()
+		if jumped != "" {
+			app.status.Set(jumped)
+		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -198,7 +210,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		app.refreshPR(true)
 	}
 	// Start in the diff so j/k move between hunks straight away.
-	t.RequestFocus(viewerScrollID)
+	if !standbyStart {
+		t.RequestFocus(viewerScrollID)
+	}
 	if review.Repo != "" {
 		seeds = append(seeds, review.Repo)
 	}
