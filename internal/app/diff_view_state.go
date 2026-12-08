@@ -61,6 +61,8 @@ type DiffViewState struct {
 	selectionDragging t.Signal[bool]
 	selectionPointerX int
 	selectionPointerY int
+	gutterPressRow    int
+	gutterPressActive bool
 
 	selectionAutoScrollMu    sync.Mutex
 	selectionAutoScrollTimer *time.Timer

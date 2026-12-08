@@ -21,8 +21,10 @@ type DiffView struct {
 	Embedded         bool // The parent owns scrolling and positions this code section.
 	EmbeddedScroll   func(localX, localY int) (viewportY, viewportHeight int, scrollY func(int) bool, scrollX func(int) bool, ok bool)
 	OnSelectionStart func()
+	// OnGutterClick fires when a user single-clicks a line number without dragging.
+	OnGutterClick func()
 	// OnExpandGap receives the hidden unchanged run whose header was clicked.
-	OnExpandGap     func(gap int)
+	OnExpandGap func(gap int)
 	ID              string
 	DisableFocus    bool
 	State           *DiffViewState
@@ -88,10 +90,13 @@ func (d DiffView) OnMouseDown(event t.MouseEvent) {
 		if d.OnSelectionStart != nil {
 			d.OnSelectionStart()
 		}
+		d.State.gutterPressRow = row
+		d.State.gutterPressActive = true
 		d.State.StartSelection(DiffSelectionTrackLines, DiffSelectionPoint{Row: row, Lane: DiffSelectionLaneLines})
 		d.State.SetSelectionPointer(event.LocalX, event.LocalY)
 		return
 	}
+	d.State.gutterPressActive = false
 
 	track, point, ok := d.selectionStartPoint(event)
 	if !ok {
@@ -117,6 +122,11 @@ func (d DiffView) OnMouseMove(event t.MouseEvent) {
 	if !d.State.SelectionDragging() {
 		return
 	}
+	if d.State.gutterPressActive {
+		if row, ok := d.rowAtMouse(event.LocalY, true); ok && row != d.State.gutterPressRow {
+			d.State.gutterPressActive = false
+		}
+	}
 	if d.Embedded {
 		if d.EmbeddedScroll != nil {
 			d.State.SetSelectionPointer(event.LocalX, event.LocalY)
@@ -141,7 +151,15 @@ func (d DiffView) OnMouseUp(event t.MouseEvent) {
 	if wasDragging {
 		d.State.MarkSideDividerResized()
 	}
+	gutterClick := d.State.gutterPressActive
+	gutterRow := d.State.gutterPressRow
+	d.State.gutterPressActive = false
 	d.State.StopSelectionDrag()
+	if gutterClick && d.OnGutterClick != nil && d.State.SelectionTrack() == DiffSelectionTrackLines {
+		if start, end, ok := d.State.SelectedRows(); ok && start == gutterRow && end == gutterRow {
+			d.OnGutterClick()
+		}
+	}
 }
 
 func (d DiffView) gapHeaderAt(event t.MouseEvent) (int, bool) {

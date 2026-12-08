@@ -111,6 +111,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
 	}
 	if a.review.IsPR() {
+		add("Open PR in GitHub", "G", a.openPRInGitHub)
 		add("Archive review", "", a.archiveCurrentReview)
 	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})

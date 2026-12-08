@@ -386,10 +386,17 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 			break
 		}
 	}
-	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: bg}, Children: []t.Widget{
+	children := []t.Widget{
 		viewerPathText{Text: t.Text{Content: singleLine(a.active), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: singleLine(a.active), EllipsisColor: theme.TextMuted},
-		t.Spacer{Width: t.Cells(1)}, t.Text{Spans: meta},
-	}}
+	}
+	if a.mouseSelected && !a.editing.Get() && a.view != nil && a.view.selectionAnchor.Get() != nil {
+		children = append(children,
+			t.Spacer{Width: t.Cells(1)},
+			t.Text{ID: "aside-click-comment", Content: " + Comment (c) ", Click: func(t.MouseEvent) { a.beginComment() }, Style: t.Style{Bold: true, ForegroundColor: theme.Primary, BackgroundColor: theme.Background}},
+		)
+	}
+	children = append(children, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: meta})
+	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: bg}, Children: children}
 }
 
 func commentCountLabel(count int) string {

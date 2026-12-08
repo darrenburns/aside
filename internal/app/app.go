@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -95,6 +97,7 @@ type Aside struct {
 	status              t.Signal[string]
 	intra               IntralineStyleMode
 	copyFeedback        func(string) error
+	openURL             func(string) error
 
 	worktrees    []worktreeEntry // Latest discovery results, most urgent first.
 	loading      string          // Review ID being captured for a switch.
@@ -179,6 +182,7 @@ type workspace struct {
 	// Keyboard navigation over the whole active file (see diff_cursor.go).
 	cursor              *diffCursor
 	lineCursor          bool
+	mouseSelected       bool
 	pendingCursorReveal bool
 	fileUnified         *RenderedFile
 	fileSplit           *SideBySideRenderedFile
@@ -750,7 +754,37 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "x", Name: "Resolve or discard draft", Hidden: true, Action: a.resolveOrDiscard},
 		{Key: "z", Name: "Whole file", Hidden: true, Action: a.toggleWholeFile},
 		{Key: "s", Name: "Compare with previous snapshot", Hidden: true, Action: a.toggleCompare},
+		{Key: "G", Name: "Open PR in GitHub", Hidden: true, Action: a.openPRInGitHub},
 	}...)...)
+}
+
+func openBrowserURL(url string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", "", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	return cmd.Start()
+}
+
+func (a *Aside) openPRInGitHub() {
+	if a.review == nil || !a.review.IsPR() || a.review.PR == nil || a.review.PR.URL == "" {
+		a.status.Set("Current review is not a GitHub PR")
+		return
+	}
+	opener := a.openURL
+	if opener == nil {
+		opener = openBrowserURL
+	}
+	if err := opener(a.review.PR.URL); err != nil {
+		a.status.Set("Could not open browser: " + err.Error())
+		return
+	}
+	a.status.Set("Opened " + prDisplayTitle(a.review) + " in GitHub")
 }
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	track, start, end, ok := a.view.normalizedSelection()
@@ -834,6 +868,7 @@ func (a *Aside) beginComment() {
 	}
 	a.pending = anchor
 	a.compose = composeNew
+	a.mouseSelected = false
 	a.discarding = ""
 	a.status.Set("")
 	a.editor.SetText("")

@@ -184,7 +184,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.cursor = nil; a.selectCode(state) }, OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.cursor = nil; a.mouseSelected = true; a.selectCode(state); a.bump() }, OnGutterClick: func() { a.beginComment() }, OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
 		if a.largeDiffHidden(a.files[a.active]) {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = largeDiffPlaceholder{app: a, message: code}
@@ -241,6 +241,7 @@ func (a *Aside) selectCode(state *DiffViewState) {
 	a.view = state
 }
 func (a *Aside) clearSelection() {
+	a.mouseSelected = false
 	for _, section := range a.sections {
 		if section.Code != nil {
 			section.Code.ClearSelection()
