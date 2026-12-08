@@ -81,10 +81,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	config := flags.String("config", "", "configuration file")
 	noConfig := flags.Bool("no-config", false, "ignore configuration")
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
-	openUnread := flags.Bool("open-unread", true, "without --repo, start in the worktree with the newest unread agent comment")
+	openUnread := flags.Bool("open-unread", true, "without --repo, start in the review with the newest unread agent comment")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+r worktrees, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+r switch, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -115,6 +115,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap, initial.IgnoreWhitespace = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap, values.IgnoreWhitespace
 	var review *Review
 	fingerprint, jumped := "", ""
+	refreshCachedPR := false
 	seeds := []string{}
 	if *reviewID != "" {
 		review, err = store.Read(*reviewID)
@@ -127,11 +128,22 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		if values.OpenUnread && !explicit["repo"] && *base == "" && *pr == "" {
 			review, fingerprint, jumped = openNewestUnread(store)
 		}
+		if review == nil && *pr != "" && *base == "" {
+			// Render an already-captured PR immediately, then refresh in the background.
+			if cached := findCachedPR(store, *repo, *pr); cached != nil {
+				review = cached
+				fingerprint = cached.Snapshots[cached.Current].Head
+				refreshCachedPR = true
+			}
+		}
 		if review == nil {
 			if rootErr == nil && *base == "" && *pr == "" {
 				fingerprint, _, _ = worktreeActivity(root)
 			}
 			review, err = openReview(store, *repo, *base, *head, *pr)
+			if err == nil && review.IsPR() {
+				fingerprint = review.Snapshots[review.Current].Head
+			}
 		}
 	}
 	if err != nil {
@@ -156,9 +168,15 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	app.captured = fingerprint
 	app.async = true
 	app.Watch(ctx)
+	if refreshCachedPR {
+		app.refreshPR(true)
+	}
 	// Start in the diff so j/k move between hunks straight away.
 	t.RequestFocus(viewerScrollID)
-	app.WatchWorktrees(ctx, append(seeds, review.Repo))
+	if review.Repo != "" {
+		seeds = append(seeds, review.Repo)
+	}
+	app.WatchWorktrees(ctx, seeds)
 	go func() { <-ctx.Done(); t.Quit() }()
 	return t.Run(app)
 }
@@ -212,7 +230,7 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 	if err != nil {
 		return nil, err
 	}
-	if r.Repo != repo {
+	if !reviewAccessibleFrom(r, repo) {
 		return nil, fmt.Errorf("review belongs to a different repository")
 	}
 	if operation == "reply" || operation == "status" {
@@ -334,9 +352,29 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 			return fmt.Errorf("expected one JSON request")
 		}
 	}
+	repoExplicit := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "repo" {
+			repoExplicit = true
+		}
+	})
 	root, err := repoRoot(*repo)
 	if err != nil {
-		return err
+		// PR URLs and repo-less PR reviews can be used outside a local checkout.
+		allowNoRepo := false
+		if !repoExplicit {
+			if op == "open" && req.PR != "" && isPRURL(req.PR) {
+				allowNoRepo = true
+			} else if req.ID != "" && op != "open" && op != "list" {
+				if existing, readErr := store.Read(req.ID); readErr == nil && existing.IsPR() && existing.Repo == "" {
+					allowNoRepo = true
+				}
+			}
+		}
+		if !allowNoRepo {
+			return err
+		}
+		root = ""
 	}
 	if req.Since < 0 {
 		return fmt.Errorf("since must be nonnegative")
@@ -358,7 +396,7 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 		if err != nil {
 			return err
 		}
-		if r.Repo != root {
+		if !reviewAccessibleFrom(r, root) {
 			return fmt.Errorf("review belongs to a different repository")
 		}
 		_, err = fmt.Fprint(out, feedbackMarkdown(r, req.Since))

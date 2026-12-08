@@ -75,7 +75,7 @@ func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, si
 			if err != nil {
 				return FeedbackResult{}, err
 			}
-			if r.Repo != repo {
+			if !reviewAccessibleFrom(r, repo) {
 				return FeedbackResult{}, errors.New("review belongs to a different repository")
 			}
 			if threads := userFeedback(r, since); len(threads) > 0 {

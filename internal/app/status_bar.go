@@ -88,7 +88,7 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	}
 	// The header flags these; the keys that act on them live here.
 	if threads, _ := a.unreadElsewhere(); threads > 0 {
-		hints = append(hints[:len(hints)-1], struct{ key, label string }{"Ctrl+R", "worktrees"}, hints[len(hints)-1])
+		hints = append(hints[:len(hints)-1], struct{ key, label string }{"Ctrl+R", "switch"}, hints[len(hints)-1])
 	}
 	if a.activeStale() {
 		hints = append([]struct{ key, label string }{{"r", "refresh"}}, hints...)

@@ -15,14 +15,15 @@ import (
 	t "github.com/darrenburns/terma"
 )
 
-// worktreeEntry is one checkout, or one of your branches without a checkout,
-// that Aside can switch to across every known project. A checkout's review ID
-// matches what the CLI and MCP open for it.
+// worktreeEntry is one checkout, PR review, or unmerged branch without a
+// checkout that Aside can switch to across every known project.
 type worktreeEntry struct {
 	Worktree
-	Project     string // Worktree family, named by its main checkout.
+	Project     string // Worktree family, named by its main checkout (or PR repo).
 	Source      string
 	ReviewID    string
+	PR          *PRMeta
+	PRTitle     string
 	Unread      int
 	Waiting     time.Time // When the newest unread agent activity arrived.
 	Activity    time.Time
@@ -35,7 +36,19 @@ type worktreeEntry struct {
 // family checkout Aside reads its commits from.
 func (e worktreeEntry) BranchOnly() bool { return strings.HasPrefix(e.Source, "ref:") }
 
+// IsPR reports a saved GitHub pull request review.
+func (e worktreeEntry) IsPR() bool { return e.PR != nil || isPRSource(e.Source) }
+
 func (e worktreeEntry) Name() string {
+	if e.IsPR() {
+		if e.PR != nil && e.PR.Number > 0 {
+			return fmt.Sprintf("#%d", e.PR.Number)
+		}
+		if e.PRTitle != "" {
+			return e.PRTitle
+		}
+		return "PR"
+	}
 	if e.BranchOnly() {
 		return e.Branch
 	}
@@ -81,13 +94,17 @@ func sortWorktrees(entries []worktreeEntry, current string) {
 		if a.Path != b.Path {
 			return a.Path < b.Path
 		}
-		return a.Branch < b.Branch
+		if a.Branch != b.Branch {
+			return a.Branch < b.Branch
+		}
+		return a.ReviewID < b.ReviewID
 	})
 }
 
 type indexedReview struct {
 	modified time.Time
-	review   *Review // Threads only; snapshots are dropped to bound memory.
+	head     string
+	review   *Review // Threads and metadata only; snapshots are dropped to bound memory.
 }
 type polledWorktree struct {
 	at          time.Time
@@ -193,8 +210,9 @@ func (s *worktreeScanner) indexReviews() {
 		if err != nil {
 			continue
 		}
+		head := r.Snapshots[r.Current].Head
 		r.Snapshots = nil
-		s.reviews[id] = indexedReview{modified: info.ModTime(), review: r}
+		s.reviews[id] = indexedReview{modified: info.ModTime(), head: head, review: r}
 	}
 	for id := range s.reviews {
 		if !present[id] {
@@ -452,11 +470,40 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			entries = append(entries, e)
 		}
 	}
+	// Saved PR reviews appear alongside worktrees in the switcher.
+	for id, indexed := range s.reviews {
+		r := indexed.review
+		if found[id] || !r.IsPR() {
+			continue
+		}
+		project := "PR"
+		branch := ""
+		if r.PR != nil && r.PR.Repo != "" {
+			project = r.PR.Repo
+		} else if r.Repo != "" {
+			project = filepath.Base(r.Repo)
+		}
+		if r.PR != nil {
+			branch = r.PR.HeadRef
+		}
+		e := worktreeEntry{
+			Worktree:    Worktree{Path: r.Repo, Head: indexed.head, Branch: branch},
+			Project:     project,
+			Source:      r.Source,
+			ReviewID:    id,
+			PR:          r.PR,
+			PRTitle:     r.Title,
+			Fingerprint: indexed.head,
+		}
+		withReview(&e)
+		found[id] = true
+		entries = append(entries, e)
+	}
 	// Keep worktrees removed during this session reachable; their reviews
-	// still hold the captured snapshot and any conversation. A branch row
-	// just goes: it was deleted, merged, or now has a worktree.
+	// still hold the captured snapshot and any conversation. Branch and PR
+	// rows drop out once gone.
 	for id, old := range s.previous {
-		if !found[id] && !old.BranchOnly() {
+		if !found[id] && !old.BranchOnly() && !old.IsPR() {
 			old.Removed = true
 			entries = append(entries, old)
 		}
@@ -469,35 +516,45 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 	return entries
 }
 
-// newestUnread finds the worktree whose agent most recently wrote something you
-// haven't seen, so Aside can open there instead of where it was started.
-func (s *worktreeScanner) newestUnread() (repo, source string, unread int, ok bool) {
+// newestUnread finds the worktree or PR review whose agent most recently wrote
+// something you haven't seen, so Aside can open there instead of where it was started.
+func (s *worktreeScanner) newestUnread() (id, repo, source string, isPR bool, unread int, ok bool) {
 	s.indexReviews()
 	seen := s.store.SeenRevisions()
 	var newest time.Time
-	for id, indexed := range s.reviews {
+	for reviewID, indexed := range s.reviews {
 		r := indexed.review
-		if id != liveReviewID(r.Repo, r.Source) {
-			continue // PR, range, and saved reviews aren't worktrees.
+		pr := r.IsPR()
+		if !pr && (!isLiveSource(r.Source) || reviewID != liveReviewID(r.Repo, r.Source)) {
+			continue // Arbitrary range and saved reviews aren't auto-opened.
 		}
-		n, at := unreadThreads(r, seen[id])
+		n, at := unreadThreads(r, seen[reviewID])
 		if n == 0 || !at.After(newest) {
 			continue
 		}
-		if info, err := os.Stat(r.Repo); err != nil || !info.IsDir() {
-			continue
+		if !pr {
+			if info, err := os.Stat(r.Repo); err != nil || !info.IsDir() {
+				continue
+			}
 		}
-		repo, source, unread, newest, ok = r.Repo, r.Source, n, at, true
+		id, repo, source, isPR, unread, newest, ok = reviewID, r.Repo, r.Source, pr, n, at, true
 	}
 	return
 }
 
-// openNewestUnread captures the worktree with the newest unread agent activity.
-// It returns nil when nothing is waiting or the worktree can't be captured.
+// openNewestUnread opens the worktree or PR review with the newest unread agent
+// activity. It returns nil when nothing is waiting or it can't be captured.
 func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string) {
-	repo, source, unread, ok := newWorktreeScanner(store, nil).newestUnread()
+	id, repo, source, isPR, unread, ok := newWorktreeScanner(store, nil).newestUnread()
 	if !ok {
 		return nil, "", ""
+	}
+	if isPR {
+		r, err := store.Read(id)
+		if err != nil {
+			return nil, "", ""
+		}
+		return r, r.Snapshots[r.Current].Head, fmt.Sprintf("Opened %s: %d new", prDisplayTitle(r), unread)
 	}
 	fingerprint = liveFingerprint(repo, source)
 	r, err := openLiveReview(store, repo, source)
@@ -570,7 +627,7 @@ func (a *Aside) setWorktrees(entries []worktreeEntry) {
 		if e.ReviewID == a.review.ID {
 			entries[i].Unread = 0
 		}
-		if a.meta.Path == "" && e.ReviewID == a.review.ID {
+		if a.meta.ReviewID == "" && a.meta.Path == "" && e.ReviewID == a.review.ID {
 			a.meta = e
 		}
 	}
@@ -589,7 +646,7 @@ func (a *Aside) currentWorktree() (worktreeEntry, bool) {
 			return e, true
 		}
 	}
-	return a.meta, a.meta.Path != ""
+	return a.meta, a.meta.Path != "" || a.meta.ReviewID != ""
 }
 
 // stale reports that the active worktree changed since its snapshot.
@@ -629,6 +686,18 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 		return
 	}
 	if w := a.workspaces[e.ReviewID]; w != nil {
+		a.show(w)
+		return
+	}
+	if e.IsPR() {
+		r, err := a.store.Read(e.ReviewID)
+		if err != nil {
+			a.status.Set(err.Error())
+			return
+		}
+		w := a.newWorkspace(r)
+		w.meta = e
+		w.captured = r.Snapshots[r.Current].Head
 		a.show(w)
 		return
 	}

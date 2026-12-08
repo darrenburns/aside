@@ -34,6 +34,7 @@ type ReviewSummary struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
 	Source    string    `json:"source"`
+	PR        *PRMeta   `json:"pr,omitempty"`
 	Current   string    `json:"current"`
 	Snapshots int       `json:"snapshots"`
 	Revision  int       `json:"revision"`
@@ -54,7 +55,7 @@ func summarizeReviews(reviews []*Review) []ReviewSummary {
 				submitted++
 			}
 		}
-		summaries = append(summaries, ReviewSummary{ID: r.ID, Title: r.Title, Source: r.Source, Current: r.Current, Snapshots: len(r.Snapshots), Revision: r.Revision, Updated: r.Updated, Threads: submitted, Feedback: len(userFeedback(r, 0))})
+		summaries = append(summaries, ReviewSummary{ID: r.ID, Title: r.Title, Source: r.Source, PR: r.PR, Current: r.Current, Snapshots: len(r.Snapshots), Revision: r.Revision, Updated: r.Updated, Threads: submitted, Feedback: len(userFeedback(r, 0))})
 	}
 	sort.SliceStable(summaries, func(i, j int) bool { return summaries[i].Updated.After(summaries[j].Updated) })
 	return summaries

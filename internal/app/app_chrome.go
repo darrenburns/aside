@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 
 	t "github.com/darrenburns/terma"
 )
@@ -78,7 +79,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	return asideRoot{Stack: t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
 		t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
 		t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
-		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
+		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch PR, branch, or worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
 	}}, app: a}
 }
 
@@ -89,9 +90,16 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 	if a.activeStale() {
 		alerts = append(alerts, t.Text{ID: "aside-stale", Content: "◌ Out of date", Click: func(t.MouseEvent) { a.refresh() }, Style: t.Style{ForegroundColor: theme.Warning}})
 	}
-	if threads, worktrees := a.unreadElsewhere(); threads > 0 {
-		label := fmt.Sprintf("● %d new in %d worktrees", threads, worktrees)
-		if worktrees == 1 {
+	if threads, others := a.unreadElsewhere(); threads > 0 {
+		noun := "worktrees"
+		for _, e := range a.worktrees {
+			if e.ReviewID != a.review.ID && e.Unread > 0 && e.IsPR() {
+				noun = "reviews"
+				break
+			}
+		}
+		label := fmt.Sprintf("● %d new in %d %s", threads, others, noun)
+		if others == 1 {
 			label = fmt.Sprintf("● %d new elsewhere", threads)
 		}
 		alerts = append(alerts, t.Text{ID: "aside-worktrees", Content: label, Click: func(t.MouseEvent) { a.openSwitcher() }, Style: t.Style{ForegroundColor: theme.Accent}})
@@ -102,13 +110,33 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 }
 
 // headerLocation names where you are: project ▸ worktree, its branch, and what
-// the diff compares against. Reviews outside a worktree show their title.
+// the diff compares against. PR reviews show project ▸ #number title and refs.
 func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
 	var spans []t.Span
 	e, ok := a.currentWorktree()
-	if !ok || e.ReviewID != a.review.ID {
+	switch {
+	case a.review.IsPR() && a.review.PR != nil:
+		pr := a.review.PR
+		project := pr.Repo
+		if project == "" && a.review.Repo != "" {
+			project = filepath.Base(a.review.Repo)
+		}
+		if project != "" {
+			spans = append(spans, t.ColorSpan(singleLine(project), theme.TextMuted), t.ColorSpan(" ▸ ", theme.TextDisabled))
+		}
+		if pr.Number > 0 {
+			spans = append(spans, t.ColorSpan(fmt.Sprintf("#%d ", pr.Number), theme.Primary))
+		}
+		spans = append(spans, t.ColorSpan(singleLine(a.review.Title), theme.Text))
+		if pr.Draft {
+			spans = append(spans, t.ColorSpan("  draft", theme.TextMuted))
+		}
+		if pr.HeadRef != "" && pr.BaseRef != "" {
+			spans = append(spans, t.ColorSpan("  "+singleLine(pr.HeadRef), theme.Secondary), t.ColorSpan(" → ", theme.TextDisabled), t.ColorSpan(singleLine(pr.BaseRef), theme.TextMuted))
+		}
+	case !ok || e.ReviewID != a.review.ID:
 		spans = []t.Span{t.ColorSpan(singleLine(a.review.Title), theme.Text)}
-	} else {
+	default:
 		spans = []t.Span{t.ColorSpan(singleLine(e.Project), theme.TextMuted)}
 		if !e.Main {
 			spans = append(spans, t.ColorSpan(" ▸ ", theme.TextDisabled), t.ColorSpan(singleLine(e.Name()), theme.Text))

@@ -91,13 +91,14 @@ type Aside struct {
 	intra               IntralineStyleMode
 	copyFeedback        func(string) error
 
-	worktrees  []worktreeEntry // Latest discovery results, most urgent first.
-	loading    string          // Review ID being captured for a switch.
-	watchedID  atomic.Pointer[string]
-	watchedRev atomic.Int64
-	async      bool // Run Git refresh/comparison off the UI loop when t.Run is active.
-	refreshID  uint64
-	compareID  uint64
+	worktrees    []worktreeEntry // Latest discovery results, most urgent first.
+	loading      string          // Review ID being captured for a switch.
+	refreshingPR string          // PR review ID currently refreshing in the background.
+	watchedID    atomic.Pointer[string]
+	watchedRev   atomic.Int64
+	async        bool // Run Git refresh/comparison off the UI loop when t.Run is active.
+	refreshID    uint64
+	compareID    uint64
 
 	reviewSplit         *t.SplitPaneState
 	reviewDividerActive t.Signal[bool]
@@ -199,7 +200,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.termWidth = t.NewSignal(0)
 	a.wideViewer = t.NewSignal(false)
 	a.palette = t.NewCommandPaletteState("Commands", nil)
-	a.switcher = t.NewCommandPaletteState("Worktrees", nil)
+	a.switcher = t.NewCommandPaletteState("Reviews", nil)
 	a.activate(a.newWorkspace(r))
 	a.rebuildFiles()
 	return a
@@ -475,7 +476,7 @@ func (a *Aside) Keybinds() []t.Keybind {
 		return nil
 	}
 	// Switching keeps a draft or filter in its own workspace for your return.
-	switchKey := t.Keybind{Key: "ctrl+r", Name: "Worktrees", Action: a.openSwitcher}
+	switchKey := t.Keybind{Key: "ctrl+r", Name: "Switch review", Action: a.openSwitcher}
 	if a.editing.Get() || a.filtering.Get() || a.searching.Get() || a.jumping.Get() {
 		return []t.Keybind{switchKey}
 	}
@@ -850,6 +851,10 @@ func (a *Aside) toggleResolved() {
 	a.status.Set("Use [ or ] to select a comment first")
 }
 func (a *Aside) refresh() {
+	if a.review.IsPR() {
+		a.refreshPR(false)
+		return
+	}
 	reviewID := a.review.ID
 	source := a.review.Source
 	repo := a.review.Repo
@@ -901,6 +906,60 @@ func (a *Aside) finishRefresh(seq uint64, reviewID, previous string, live bool, 
 	a.status.Set("Refreshed · comments on earlier snapshots are marked outdated")
 	if r.Current != previous && a.compareFrom == "" {
 		a.status.Set("Refreshed · s shows what changed since the previous snapshot")
+	}
+}
+
+func (a *Aside) refreshPR(background bool) {
+	if !a.review.IsPR() || a.refreshingPR == a.review.ID {
+		return
+	}
+	reviewID := a.review.ID
+	repo := a.review.Repo
+	prRef := a.review.Source
+	if a.review.PR != nil && a.review.PR.URL != "" {
+		prRef = a.review.PR.URL
+	}
+	previous := a.review.Current
+	label := prDisplayTitle(a.review)
+	a.refreshingPR = reviewID
+	if !background {
+		a.status.Set("Refreshing " + label + "…")
+	}
+	store := a.store
+	go func() {
+		r, err := refreshPRReview(store, repo, prRef)
+		t.Dispatch(func() { a.finishRefreshPR(reviewID, previous, background, r, err) })
+	}()
+}
+
+func (a *Aside) finishRefreshPR(reviewID, previous string, background bool, r *Review, err error) {
+	if a.refreshingPR == reviewID {
+		a.refreshingPR = ""
+	}
+	if err != nil {
+		if !background {
+			a.status.Set(err.Error())
+		}
+		return
+	}
+	if r == nil || a.review.ID != reviewID {
+		return
+	}
+	if a.editing.Peek() || (a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines) {
+		return
+	}
+	a.captured = r.Snapshots[r.Current].Head
+	a.apply(r)
+	if r.Current != previous {
+		if a.compareFrom == "" {
+			a.status.Set("Refreshed " + prDisplayTitle(r) + " · s shows what changed since the previous snapshot")
+		} else {
+			a.status.Set("Refreshed " + prDisplayTitle(r) + " · comments on earlier snapshots are marked outdated")
+		}
+		return
+	}
+	if !background {
+		a.status.Set(prDisplayTitle(r) + " is up to date")
 	}
 }
 
@@ -966,6 +1025,9 @@ func (a *Aside) receiveReview(r *Review) {
 		if anchor, head, ok := a.cursorRows(); ok {
 			a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.displayMode(), Anchor: anchor, Head: head}
 		}
+	}
+	if r.IsPR() {
+		a.captured = r.Snapshots[r.Current].Head
 	}
 	a.apply(r)
 	a.status.Set("Review updated by another client")

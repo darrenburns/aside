@@ -438,6 +438,9 @@ func (s ReviewStore) snapshotTextWithDoc(r *Review, snapshotID, path, side strin
 		}
 		return nil, false, true, errors.New("full text unavailable: snapshot predates stored text")
 	}
+	if r.Repo == "" {
+		return nil, false, false, errors.New("full text unavailable: no local repository for this PR")
+	}
 	rev := snapshotTree(snap)
 	if side == "old" {
 		rev = snap.Base

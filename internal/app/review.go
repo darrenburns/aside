@@ -134,6 +134,7 @@ type Review struct {
 	Repo      string                    `json:"repo"`
 	Title     string                    `json:"title"`
 	Source    string                    `json:"source"`
+	PR        *PRMeta                   `json:"pr,omitempty"`
 	Current   string                    `json:"current"`
 	Snapshots map[string]ReviewSnapshot `json:"snapshots"`
 	Threads   []ReviewThread            `json:"threads"`
@@ -322,10 +323,20 @@ func (s ReviewStore) snapshotDocument(snap ReviewSnapshot) (*DiffDocument, error
 }
 
 func (s ReviewStore) Open(repo, title, source string, snapshot ReviewSnapshot) (*Review, error) {
+	return s.openWithID(digest(repo+"\x00"+source), repo, title, source, nil, snapshot)
+}
+
+// OpenPR opens or updates a PR review keyed by its canonical GitHub URL so
+// every worktree and checkout of the repository shares one review.
+func (s ReviewStore) OpenPR(repo, title string, pr PRMeta, snapshot ReviewSnapshot) (*Review, error) {
+	prCopy := pr
+	return s.openWithID(prReviewID(pr.URL), repo, title, pr.URL, &prCopy, snapshot)
+}
+
+func (s ReviewStore) openWithID(id, repo, title, source string, pr *PRMeta, snapshot ReviewSnapshot) (*Review, error) {
 	if _, err := snapshotDocument(snapshot); err != nil {
 		return nil, err
 	}
-	id := digest(repo + "\x00" + source)
 	origDiff := snapshot.Diff
 	snapshot.ID = digest(snapshot.Base + "\x00" + snapshot.Head + "\x00" + origDiff)
 	// Text and snapshot payloads are written before any review refers to them.
@@ -354,8 +365,20 @@ func (s ReviewStore) Open(repo, title, source string, snapshot ReviewSnapshot) (
 	if snapshot.Captured == "" {
 		snapshot.Captured = time.Now().UTC().Format(time.RFC3339)
 	}
-	r, err := s.Update(id, &Review{Version: 1, ID: id, Repo: repo, Title: title, Source: source, Snapshots: map[string]ReviewSnapshot{}, Threads: []ReviewThread{}}, func(r *Review) error {
+	r, err := s.Update(id, &Review{Version: 1, ID: id, Repo: repo, Title: title, Source: source, PR: pr, Snapshots: map[string]ReviewSnapshot{}, Threads: []ReviewThread{}}, func(r *Review) error {
 		r.Title = title
+		if pr != nil {
+			prCopy := *pr
+			r.PR = &prCopy
+			r.Source = pr.URL
+			if repo != "" {
+				if r.Repo == "" {
+					r.Repo = repo
+				} else if _, err := os.Stat(r.Repo); err != nil {
+					r.Repo = repo
+				}
+			}
+		}
 		if existing, ok := r.Snapshots[snapshot.ID]; ok {
 			// Same diff: keep the first capture time, fill in newly available text.
 			snapshot.Captured = existing.Captured
@@ -412,12 +435,14 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 		}
 		if repo != "" {
 			var header struct {
-				Repo string `json:"repo"`
+				Repo   string  `json:"repo"`
+				Source string  `json:"source"`
+				PR     *PRMeta `json:"pr"`
 			}
 			if err := json.Unmarshal(data, &header); err != nil {
 				return nil, fmt.Errorf("read review: %w", err)
 			}
-			if header.Repo != repo {
+			if !reviewAccessibleFrom(&Review{Repo: header.Repo, Source: header.Source, PR: header.PR}, repo) {
 				continue
 			}
 		}
@@ -425,7 +450,7 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 		if err != nil {
 			return nil, err
 		}
-		if repo == "" || r.Repo == repo {
+		if repo == "" || reviewAccessibleFrom(r, repo) {
 			reviews = append(reviews, r)
 		}
 	}
@@ -882,7 +907,14 @@ func feedbackMarkdown(r *Review, after int) string {
 }
 func feedbackMarkdownFor(r *Review, threads []ReviewThread) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Aside feedback: %s\n\nReview: %s\nRepository: %s\nCurrent snapshot: %s\nRevision: %d\n", r.Title, r.ID, r.Repo, r.Current, r.Revision)
+	fmt.Fprintf(&b, "# Aside feedback: %s\n\nReview: %s\n", r.Title, r.ID)
+	if r.PR != nil && r.PR.URL != "" {
+		fmt.Fprintf(&b, "PR: %s\n", r.PR.URL)
+	}
+	if r.Repo != "" {
+		fmt.Fprintf(&b, "Repository: %s\n", r.Repo)
+	}
+	fmt.Fprintf(&b, "Current snapshot: %s\nRevision: %d\n", r.Current, r.Revision)
 	for _, thread := range threads {
 		a := thread.Anchor
 		outdated := ""

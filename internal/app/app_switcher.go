@@ -22,7 +22,7 @@ func (a *Aside) openSwitcher() {
 		return
 	}
 	if len(a.worktrees) == 0 {
-		a.status.Set("No worktrees found yet")
+		a.status.Set("No reviews or worktrees found yet")
 		return
 	}
 	a.switcher.SetItems(a.switcherItems())
@@ -36,7 +36,11 @@ func (a *Aside) switcherItems() []t.CommandPaletteItem {
 		if !e.Main {
 			label += " / " + e.Name()
 		}
-		items = append(items, t.CommandPaletteItem{Label: singleLine(label), FilterText: singleLine(label + " " + e.Branch), Data: e, Action: func() {
+		filter := label + " " + e.Branch
+		if e.IsPR() && e.PRTitle != "" {
+			filter += " " + e.PRTitle
+		}
+		items = append(items, t.CommandPaletteItem{Label: singleLine(label), FilterText: singleLine(filter), Data: e, Action: func() {
 			a.switcher.SetNextFocusIDOnClose(viewerScrollID)
 			a.switcher.Close()
 			a.switchWorktree(e)
@@ -92,11 +96,15 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 			}
 		}
 		branch := e.Branch
-		switch branch {
-		case "":
-			branch = "detached"
-		case e.Name():
-			branch = ""
+		if e.IsPR() {
+			branch = e.PRTitle
+		} else {
+			switch branch {
+			case "":
+				branch = "detached"
+			case e.Name():
+				branch = ""
+			}
 		}
 		if branch != "" {
 			spans = append(spans, t.ColorSpan("  "+singleLine(branch), muted))
@@ -112,6 +120,14 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 			status = append(status, t.ColorSpan(fmt.Sprintf("%d new", e.Unread), accent))
 		case a.stale(e):
 			status = append(status, t.ColorSpan("changed", warn))
+		case e.IsPR():
+			tag := "PR"
+			if e.PR != nil && e.PR.Draft {
+				tag = "draft PR"
+			} else if e.PR != nil && e.PR.State != "" && e.PR.State != "OPEN" {
+				tag = e.PR.State
+			}
+			status = append(status, t.ColorSpan(tag, muted))
 		case e.BranchOnly():
 			status = append(status, t.ColorSpan("no worktree", muted))
 		}

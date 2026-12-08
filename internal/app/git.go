@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -201,16 +200,12 @@ func openReview(store ReviewStore, dir, base, head, pr string) (*Review, error) 
 	if base == "" && pr == "" && head != "" && head != "HEAD" {
 		return nil, errors.New("head requires a base ref")
 	}
+	if pr != "" {
+		return openPRReview(store, dir, pr)
+	}
 	repo, err := repoRoot(dir)
 	if err != nil {
 		return nil, err
-	}
-	if pr != "" {
-		snapshot, title, source, err := capturePR(repo, pr)
-		if err != nil {
-			return nil, err
-		}
-		return store.Open(repo, title, source, snapshot)
 	}
 	if base != "" {
 		if head == "" {
@@ -535,59 +530,4 @@ func worktreeActivity(repo string) (fingerprint string, latest time.Time, err er
 		}
 	}
 	return digest(b.String()), latest, nil
-}
-func capturePR(repo, pr string) (ReviewSnapshot, string, string, error) {
-	if strings.HasPrefix(pr, "-") {
-		return ReviewSnapshot{}, "", "", errors.New("invalid PR number or URL")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	run := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "gh", args...)
-		cmd.Dir = repo
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		data, err := cmd.Output()
-		if err != nil {
-			return nil, fmt.Errorf("gh: %s: %w", strings.TrimSpace(stderr.String()), err)
-		}
-		return data, nil
-	}
-	type metadata struct{ BaseRefOid, HeadRefOid, Title, URL string }
-	read := func() (metadata, error) {
-		var m metadata
-		data, err := run("pr", "view", pr, "--json", "baseRefOid,headRefOid,title,url")
-		if err == nil {
-			err = json.Unmarshal(data, &m)
-		}
-		return m, err
-	}
-	before, err := read()
-	if err != nil {
-		return ReviewSnapshot{}, "", "", err
-	}
-	if before.BaseRefOid == "" || before.HeadRefOid == "" || before.URL == "" {
-		return ReviewSnapshot{}, "", "", errors.New("PR metadata is incomplete")
-	}
-	diff, err := run("pr", "diff", pr, "--color", "never")
-	if err != nil {
-		return ReviewSnapshot{}, "", "", err
-	}
-	after, err := read()
-	if err != nil {
-		return ReviewSnapshot{}, "", "", err
-	}
-	if before.BaseRefOid != after.BaseRefOid || before.HeadRefOid != after.HeadRefOid {
-		return ReviewSnapshot{}, "", "", errors.New("PR changed while reading; retry to capture a consistent review")
-	}
-	snapshot := ReviewSnapshot{Diff: string(diff), Base: before.BaseRefOid, Head: before.HeadRefOid}
-	// Full text needs the PR's commits locally. Aside never fetches, so a clone
-	// without them keeps the diff-only view and says why.
-	oldSide := contentSource{missing: "the PR's commits are not in this clone; fetch the PR branch to see whole files"}
-	newSide := oldSide
-	if mergeBase, err := runGit(ctx, repo, "merge-base", before.BaseRefOid, before.HeadRefOid); err == nil {
-		oldSide, newSide = contentSource{rev: strings.TrimSpace(mergeBase)}, contentSource{rev: before.HeadRefOid}
-	}
-	snapshot, err = withContents(ctx, repo, snapshot, oldSide, newSide)
-	return snapshot, before.Title, before.URL, err
 }

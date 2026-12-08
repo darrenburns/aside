@@ -470,7 +470,7 @@ func TestSnapshotAsideWorktreeHeaderAlerts(tt *testing.T) {
 	require.NotContains(tt, lines[0], "Unified")
 	// The keys that act on the header's alerts live in the status bar.
 	require.Contains(tt, lines[len(lines)-1], "r refresh")
-	require.Contains(tt, lines[len(lines)-1], "Ctrl+R worktrees  Ctrl+P commands")
+	require.Contains(tt, lines[len(lines)-1], "Ctrl+R switch  Ctrl+P commands")
 	// Narrow status bars drop other hints before the command palette's.
 	narrow := strings.Split(t.RenderToPlainString(a, 70, 20), "\n")
 	require.Contains(tt, narrow[len(narrow)-1], "Ctrl+P commands")

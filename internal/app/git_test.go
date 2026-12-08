@@ -142,7 +142,7 @@ fi
 			t.Setenv("ASIDE_GH_COUNTER", filepath.Join(dir, "counter"))
 			t.Setenv("ASIDE_GH_MOVING", fmt.Sprint(moving))
 			t.Setenv("ASIDE_GH_DIFF", diffPath)
-			snap, title, source, err := capturePR(dir, "123")
+			snap, title, meta, err := capturePR(dir, "123")
 			if moving {
 				require.ErrorContains(t, err, "changed while reading")
 				return
@@ -151,7 +151,7 @@ fi
 			require.Equal(t, "head", snap.Head)
 			require.Equal(t, reviewFixture, snap.Diff)
 			require.Equal(t, "Fixture PR", title)
-			require.Equal(t, "https://example.test/pr/1", source)
+			require.Equal(t, "https://example.test/pr/1", meta.URL)
 			require.Contains(t, snap.Contents[0].Missing, "not in this clone", "Aside never fetches; the diff-only view explains why")
 		})
 	}

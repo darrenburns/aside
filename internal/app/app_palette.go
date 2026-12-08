@@ -94,7 +94,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		}})
 	}
 	if len(a.worktrees) > 0 {
-		add("Switch worktree", "Ctrl+R", a.openSwitcher)
+		add("Switch review", "Ctrl+R", a.openSwitcher)
 	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})
 	add("Find in file", "Ctrl+F", func() {

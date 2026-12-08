@@ -41,7 +41,7 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 		paths[file.DisplayPath] = true
 	}
 	// Files outside both diffs can still differ when the base commit moved.
-	if fromTree, toTree := snapshotTree(from), snapshotTree(to); fromTree != toTree {
+	if fromTree, toTree := snapshotTree(from), snapshotTree(to); fromTree != toTree && r.Repo != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		out, err := runGit(ctx, r.Repo, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", fromTree, toTree, "--")
 		cancel()

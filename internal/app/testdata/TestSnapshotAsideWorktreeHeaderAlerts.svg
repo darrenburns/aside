@@ -2501,15 +2501,16 @@
   <text x="302.0" y="390.2" fill="#8EA2BA">select,</text>
   <text x="369.2" y="390.2" fill="#8EA2BA">then</text>
   <text x="411.2" y="390.2" fill="#8EA2BA">c</text>
-  <text x="428.0" y="390.2" fill="#8EA2BA">to…</text>
-  <text x="461.6" y="390.2" class="bold" fill="#5CC8FF">r</text>
-  <text x="478.4" y="390.2" fill="#8EA2BA">refresh</text>
-  <text x="554.0" y="390.2" class="bold" fill="#5CC8FF">c</text>
-  <text x="570.8" y="390.2" fill="#8EA2BA">comment</text>
-  <text x="646.4" y="390.2" class="bold" fill="#5CC8FF">/</text>
-  <text x="663.2" y="390.2" fill="#8EA2BA">filter</text>
-  <text x="730.4" y="390.2" class="bold" fill="#5CC8FF">Ctrl+R</text>
-  <text x="789.2" y="390.2" fill="#8EA2BA">worktrees</text>
+  <text x="428.0" y="390.2" fill="#8EA2BA">to</text>
+  <text x="453.2" y="390.2" fill="#8EA2BA">co…</text>
+  <text x="486.8" y="390.2" class="bold" fill="#5CC8FF">r</text>
+  <text x="503.6" y="390.2" fill="#8EA2BA">refresh</text>
+  <text x="579.2" y="390.2" class="bold" fill="#5CC8FF">c</text>
+  <text x="596.0" y="390.2" fill="#8EA2BA">comment</text>
+  <text x="671.6" y="390.2" class="bold" fill="#5CC8FF">/</text>
+  <text x="688.4" y="390.2" fill="#8EA2BA">filter</text>
+  <text x="755.6" y="390.2" class="bold" fill="#5CC8FF">Ctrl+R</text>
+  <text x="814.4" y="390.2" fill="#8EA2BA">switch</text>
   <text x="881.6" y="390.2" class="bold" fill="#5CC8FF">Ctrl+P</text>
   <text x="940.4" y="390.2" fill="#8EA2BA">commands</text>
 </svg>
