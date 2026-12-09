@@ -753,7 +753,7 @@ type AnnotationInput struct {
 	New   *LineRange `json:"new,omitempty"`
 	Kind string `json:"kind"`
 	// Title is an optional short heading for a walkthrough step.
-	Title string `json:"title,omitempty"`
+	Title string `json:"title,omitempty" jsonschema:"optional short one-line step title shown in Aside's Walkthrough tab"`
 	Body  string `json:"body"`
 }
 

@@ -34,9 +34,9 @@ type ReviewWalkthrough struct {
 // in the exact slice order they are supplied.
 type WalkthroughInput struct {
 	// Key makes an agent's walkthrough retry idempotent within this review.
-	Key     string `json:"key"`
-	Title   string `json:"title,omitempty"`
-	Summary string `json:"summary,omitempty"`
+	Key     string `json:"key" jsonschema:"stable key for idempotent retries within this review"`
+	Title   string `json:"title,omitempty" jsonschema:"short one-line heading shown in Aside's Walkthrough tab"`
+	Summary string `json:"summary,omitempty" jsonschema:"optional brief overview of the walkthrough"`
 }
 
 type navTabKind int
