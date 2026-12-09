@@ -80,6 +80,7 @@ type Aside struct {
 
 	palette            *t.CommandPaletteState
 	switcher           *t.CommandPaletteState
+	jump               *t.JumpState
 	overview           overviewLists
 	overviewStopY      map[string]int // Scroll-content row of each overview focus stop, from the last layout.
 	themeBeforePreview string
@@ -268,6 +269,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.wideViewer = t.NewSignal(false)
 	a.palette = t.NewCommandPaletteState("Commands", nil)
 	a.switcher = t.NewCommandPaletteState("Reviews", nil)
+	a.jump = t.NewJumpState()
 	a.activate(a.newWorkspace(r))
 	a.rebuildFiles()
 	a.syncOverviewLists()
@@ -318,6 +320,7 @@ func (a *Aside) displayMode() DiffLayoutMode {
 
 // activate makes w the embedded workspace and points store polling at it.
 func (a *Aside) activate(w *workspace) {
+	a.deactivateJump()
 	a.resetOverscroll()
 	a.workspace = w
 	id := w.review.ID
@@ -325,6 +328,31 @@ func (a *Aside) activate(w *workspace) {
 	a.watchedID.Store(&id)
 	a.removeIncoming(id)
 	a.syncControlInfo()
+}
+
+func (a *Aside) deactivateJump() {
+	if a.jump != nil {
+		a.jump.Deactivate()
+	}
+}
+
+func (a *Aside) activateJumpMode() {
+	if a.jump == nil || a.palette.Visible.Peek() || a.switcher.Visible.Peek() {
+		return
+	}
+	a.jump.Activate()
+}
+
+func (a *Aside) hasResolvedThreads() bool {
+	if a.review == nil {
+		return false
+	}
+	for _, thread := range a.review.Threads {
+		if thread.Submitted && thread.Status == "resolved" {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Aside) removeIncoming(reviewID string) {

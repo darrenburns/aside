@@ -114,6 +114,15 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	if context == "" {
 		context = "j/k hunks · Enter lines · select, then c to comment"
 	}
+	jumpActive := a.jump != nil && a.jump.IsActive()
+	if jumpActive {
+		badge = "JUMP"
+		if typed := a.jump.Typed(); typed != "" {
+			context = fmt.Sprintf("Jump %q · Backspace undoes · Esc cancels", typed)
+		} else {
+			context = "Type a label to jump · Esc or Ctrl+O cancels"
+		}
+	}
 	hints := []struct{ key, label string }{{"c", "comment"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
 	if a.standby() {
 		if len(a.worktrees) > 0 {
@@ -158,9 +167,9 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	if pending := pendingSubmitCount(a.review); pending > 0 {
 		hints = append([]struct{ key, label string }{{"f", fmt.Sprintf("submit (%d)", pending)}}, hints...)
 	}
-	if a.editing.Get() || a.searching.Get() || a.jumping.Get() {
+	if a.editing.Get() || a.searching.Get() || a.jumping.Get() || jumpActive {
 		hints = nil
-	} // Editing/prompt shortcuts are already inside the controls.
+	} // Editing/prompt/jump shortcuts are already inside the controls.
 	hintWidth := func() int {
 		n := 0
 		for _, hint := range hints {

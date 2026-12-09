@@ -53,7 +53,7 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 | `f`, `r`, `s` | Submit feedback, recapture changes, compare with previous snapshot |
 | `v`, `z`, `w` / `W` | Split/unified, whole file, wrap / ignore whitespace |
 | `m` / `M`, `y`, `t`, `G` | Mark seen / clear, copy selection or path, themes, open PR in GitHub |
-| `Ctrl+F` / `Ctrl+G`, `Ctrl+R`, `q` | Find / go to line, switch reviews, quit |
+| `Ctrl+O`, `Ctrl+F` / `Ctrl+G`, `Ctrl+R`, `q` | Jump mode, find / go to line, switch reviews, quit |
 
 Comments stay private until submitted, render Markdown with highlighted code blocks, and keep their original quote if later snapshots make them outdated. Agents mark threads addressed; only you resolve them.
 

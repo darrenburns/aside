@@ -266,17 +266,21 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			}
 		}
 		statusText.Click = selectEntry
-		entry := t.Column{
-			ID: "review-entry-" + thread.ID, Click: selectEntry,
-			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
-			Children: []t.Widget{
-				t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
-					ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(reviewEntryRange(thread.Anchor), label)}, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
-					t.Spacer{Width: t.Cells(1)},
-					statusText,
-				}},
-				ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+		entry := reviewEntryItem{
+			Column: t.Column{
+				ID: "review-entry-" + thread.ID, Click: selectEntry,
+				Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
+				Children: []t.Widget{
+					t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
+						ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(reviewEntryRange(thread.Anchor), label)}, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+						t.Spacer{Width: t.Cells(1)},
+						statusText,
+					}},
+					ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+				},
 			},
+			app:    a,
+			thread: thread,
 		}
 		if !firstOfFile[thread.ID] {
 			return entry
@@ -334,6 +338,27 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		First: files, Second: navigator, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 		MouseUp:     func(t.MouseEvent) { a.persistUIPrefs() },
 		OnExitFocus: func() { a.reviewDividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(reviewListID) },
+	}
+}
+
+type reviewEntryItem struct {
+	t.Column
+	app    *Aside
+	thread ReviewThread
+}
+
+func (r reviewEntryItem) Build(t.BuildContext) t.Widget { return r }
+func (r reviewEntryItem) ChildWidgets() []t.Widget      { return r.Children }
+func (r reviewEntryItem) Jump() {
+	for i, item := range r.app.reviewList.GetItems() {
+		if item.ID == r.thread.ID {
+			r.app.reviewList.SelectIndex(i)
+			break
+		}
+	}
+	r.app.selectReviewEntry(r.thread)
+	if !r.app.editing.Peek() {
+		t.RequestFocus(reviewListID)
 	}
 }
 

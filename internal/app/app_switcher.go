@@ -17,6 +17,7 @@ func (a *Aside) openSwitcher() {
 	if a.palette.Visible.Peek() {
 		return
 	}
+	a.deactivateJump()
 	if a.switcher.Visible.Peek() {
 		a.switcher.Close()
 		return

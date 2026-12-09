@@ -123,12 +123,79 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	if tw := a.termWidth.Get(); tw > 0 {
 		switcherWidth = min(76, max(32, tw-4))
 	}
+	var jumpState *t.JumpState
+	if !a.palette.Visible.Get() && !a.switcher.Visible.Get() {
+		jumpState = a.jump
+	}
 	footer := []t.Widget{asideStatusBar{app: a}}
-	return asideRoot{Stack: t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
-		t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
-		t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
-		t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch PR, branch, or worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
-	}}, app: a}
+	return t.Jumper{
+		State:      jumpState,
+		Targets:    a.jumpTargets(),
+		Dynamic:    true,
+		LabelStyle: t.Style{Bold: true},
+		Child: asideRoot{Stack: t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
+			t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
+			t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
+			t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch PR, branch, or worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
+		}}, app: a},
+	}
+}
+
+func (a *Aside) jumpTargets() []t.JumpTarget {
+	if a.standby() {
+		var targets []t.JumpTarget
+		if a.worktreesLoaded && len(a.worktrees) > 0 {
+			targets = append(targets, t.JumpTarget{Key: "1", ID: "aside-standby-switcher"})
+		}
+		if len(a.incoming) > 0 {
+			targets = append(targets, t.JumpTarget{Key: "4", ID: "aside-incoming", Action: a.openQueuedIncoming})
+		}
+		if len(a.worktrees) > 0 {
+			targets = append(targets, t.JumpTarget{Key: "6", ID: "aside-worktrees", Action: a.openSwitcher})
+		}
+		return targets
+	}
+	targets := []t.JumpTarget{
+		{Key: "1", ID: filesTreeID},
+		{Key: "2", ID: viewerScrollID},
+		{Key: "3", ID: reviewListID},
+		{Key: "0", ID: "aside-brand", Action: a.toggleSidebar},
+	}
+	if len(a.incoming) > 0 {
+		targets = append(targets, t.JumpTarget{Key: "4", ID: "aside-incoming", Action: a.openQueuedIncoming})
+	}
+	if a.activeStale() {
+		targets = append(targets, t.JumpTarget{Key: "5", ID: "aside-stale", Action: a.refresh})
+	}
+	if threads, _ := a.unreadElsewhere(); threads > 0 {
+		targets = append(targets, t.JumpTarget{Key: "6", ID: "aside-worktrees", Action: a.openSwitcher})
+	}
+	if a.roundBanner != nil {
+		targets = append(targets,
+			t.JumpTarget{Key: "7", ID: "aside-round-compare", Action: a.toggleCompare},
+			t.JumpTarget{Key: "8", ID: "aside-round-dismiss", Action: a.dismissRoundBanner},
+		)
+	}
+	if a.hasResolvedThreads() {
+		targets = append(targets, t.JumpTarget{Key: "9", ID: "aside-toggle-resolved", Action: a.toggleHideResolved})
+	}
+	if a.filtering.Get() || a.filter.GetText() != "" {
+		targets = append(targets, t.JumpTarget{Key: "/", ID: filterID, Action: a.openFilter})
+	}
+	if a.searching.Get() {
+		targets = append(targets, t.JumpTarget{Key: "?", ID: diffSearchID})
+	}
+	if a.jumping.Get() {
+		targets = append(targets, t.JumpTarget{Key: ":", ID: jumpLineID})
+	}
+	if a.editing.Get() {
+		targets = append(targets,
+			t.JumpTarget{Key: "e", ID: editorID, Action: a.refocusComposer},
+			t.JumpTarget{Key: "s", ID: "aside-save-comment"},
+			t.JumpTarget{Key: "c", ID: "aside-cancel-comment"},
+		)
+	}
+	return targets
 }
 
 // The header says where you are and flags what needs you elsewhere; keys and

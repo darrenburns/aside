@@ -15,6 +15,7 @@ func (a *Aside) openPalette() {
 	if a.editing.Peek() {
 		return
 	}
+	a.deactivateJump()
 	if a.palette.Visible.Peek() {
 		a.dismissPalette()
 		a.palette.Close()
@@ -28,6 +29,7 @@ func (a *Aside) openThemes() {
 	if a.editing.Peek() {
 		return
 	}
+	a.deactivateJump()
 	if !a.palette.Visible.Peek() {
 		a.openPalette()
 	}
@@ -135,6 +137,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	if a.active != "" || a.activeDir != "" {
 		add("Show review overview", "", a.showOverview)
 	}
+	add("Jump mode", "Ctrl+O", a.activateJumpMode)
 	add("Find in file", "Ctrl+F", func() {
 		a.palette.SetNextFocusIDOnClose(diffSearchID)
 		a.openDiffSearch()

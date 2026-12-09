@@ -188,7 +188,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
 		if a.largeDiffHidden(a.files[a.active]) {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = largeDiffPlaceholder{app: a, message: code}
@@ -370,6 +370,22 @@ func (b collapsedResolvedBar) Keybinds() []t.Keybind {
 	}
 }
 
+type jumpableCollapsedBar struct {
+	collapsedResolvedBar
+}
+
+func (b jumpableCollapsedBar) Build(t.BuildContext) t.Widget { return b }
+func (b jumpableCollapsedBar) Jump() {
+	if b.app.editing.Peek() {
+		return
+	}
+	b.app.cursor = nil
+	b.app.activeThread = b.threadID
+	b.app.markThreadRead(b.threadID)
+	b.app.syncReviewNavigator()
+	b.app.bump()
+}
+
 // compactAnchorLabel formats a thread's code coordinates concisely for the
 // comment box border header (e.g. "L4", "L4–5", "old L3", "old L4 → L4–5").
 func compactAnchorLabel(a ReviewAnchor) string {
@@ -429,6 +445,20 @@ func (b reviewCardBody) PointerShapeAt(_, localY int) t.PointerShape {
 		return t.PointerPointer
 	}
 	return t.PointerInherit
+}
+
+type jumpableReviewCard struct {
+	reviewCardBody
+	app      *Aside
+	threadID string
+}
+
+func (c jumpableReviewCard) Build(t.BuildContext) t.Widget { return c }
+func (c jumpableReviewCard) Jump() {
+	if c.app.editing.Peek() {
+		return
+	}
+	c.app.focusComment(c.threadID)
 }
 
 type reviewCard struct {
@@ -612,7 +642,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		}
 	}
 	cardBorder := t.TallBorder(border, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
-	card := reviewCardBody{
+	cardBody := reviewCardBody{
 		Column: t.Column{
 			ID:       "anchor-" + thread.ID,
 			Click:    cardClick,
@@ -620,6 +650,10 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			Children: children,
 		},
 		collapsible: collapsible,
+	}
+	var card t.Widget = cardBody
+	if !c.app.editing.Get() {
+		card = jumpableReviewCard{reviewCardBody: cardBody, app: c.app, threadID: thread.ID}
 	}
 	if c.stacked {
 		return cardFrame(theme, card, t.Spacer{Height: t.Cells(0)})
@@ -669,7 +703,11 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 		app:      c.app,
 		threadID: thread.ID,
 	}
-	return cardFrame(theme, bar, t.Spacer{Height: t.Cells(0)})
+	var barWidget t.Widget = bar
+	if !c.app.editing.Get() {
+		barWidget = jumpableCollapsedBar{collapsedResolvedBar: bar}
+	}
+	return cardFrame(theme, barWidget, t.Spacer{Height: t.Cells(0)})
 }
 
 // composerHeight auto-grows the comment TextArea between 3 and 12 text lines
