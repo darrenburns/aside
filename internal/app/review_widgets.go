@@ -184,7 +184,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.cursor = nil; a.mouseSelected = true; a.selectCode(state); a.bump() }, OnGutterClick: func() { a.beginComment() }, OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
 		if a.largeDiffHidden(a.files[a.active]) {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = largeDiffPlaceholder{app: a, message: code}
@@ -232,6 +232,28 @@ func (p largeDiffPlaceholder) Build(ctx t.BuildContext) t.Widget {
 		t.Row{Style: t.Style{Padding: t.EdgeInsets{Left: 2}}, Children: []t.Widget{show}},
 	}}
 }
+// diffPressed makes the pressed code section the one that holds the selection.
+// While a comment is being written the press must not take the keyboard from
+// its editor: nothing in the diff has keys to give back while composing.
+func (a *Aside) diffPressed(state *DiffViewState) {
+	a.cursor = nil
+	a.selectCode(state)
+	if a.editing.Peek() {
+		t.RequestFocus(editorID)
+	}
+}
+
+// commentOnGutterSelection opens the composer beneath the line a gutter click
+// selected, or the range a gutter drag selected. Starting another comment
+// would replace the editor's text, so a comment already being written stays.
+func (a *Aside) commentOnGutterSelection() {
+	if a.editing.Peek() && strings.TrimSpace(a.editor.GetText()) != "" {
+		a.clearSelection()
+		a.status.Set("Add or cancel the open comment before starting another")
+		return
+	}
+	a.beginComment()
+}
 func (a *Aside) selectCode(state *DiffViewState) {
 	for _, section := range a.sections {
 		if section.Code != nil && section.Code != state {
@@ -241,7 +263,6 @@ func (a *Aside) selectCode(state *DiffViewState) {
 	a.view = state
 }
 func (a *Aside) clearSelection() {
-	a.mouseSelected = false
 	for _, section := range a.sections {
 		if section.Code != nil {
 			section.Code.ClearSelection()
@@ -479,6 +500,10 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			markdownBody(message.Body, theme),
 		)
 	}
+	if awaitingAgent(thread) {
+		// Stands where the agent's reply will appear.
+		children = append(children, messageDivider{theme: theme}, c.app.awaitingText("Awaiting agent reply…", theme.TextMuted, theme.Text))
+	}
 	reply := func() {
 		if c.app.editing.Peek() {
 			return
@@ -559,7 +584,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		Children: children,
 	}
 	if c.stacked {
-		return hatchedFrame(theme, card, t.Spacer{Height: t.Cells(0)})
+		return cardFrame(theme, card, t.Spacer{Height: t.Cells(0)})
 	}
 	return c.app.anchorFrame(theme, card, a, focused, c.connected)
 }
@@ -606,7 +631,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 		app:      c.app,
 		threadID: thread.ID,
 	}
-	return hatchedFrame(theme, bar, t.Spacer{Height: t.Cells(0)})
+	return cardFrame(theme, bar, t.Spacer{Height: t.Cells(0)})
 }
 
 // composerHeight auto-grows the comment TextArea between 3 and 12 text lines
@@ -614,7 +639,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 func (a *Aside) composerHeight() int {
 	// Subscribe to Content so typing/newlines trigger a rebuild of the composer.
 	graphemes := a.editor.Content.Get()
-	innerWidth := a.reviewViewportWidth - 8
+	innerWidth := a.reviewViewportWidth - 6
 	if innerWidth < 24 {
 		innerWidth = 60
 	}
@@ -634,6 +659,55 @@ func (a *Aside) composerHeight() int {
 	}
 	contentRows := clampInt(lines, 3, 12)
 	return contentRows
+}
+
+// composerHasFocus reports whether keys reach the open composer. A click on
+// the diff or the sidebar moves focus out of it while it stays open.
+func composerHasFocus(ctx t.BuildContext) bool {
+	focused, ok := ctx.Focused().(t.Identifiable)
+	if !ok {
+		return true
+	}
+	switch focused.WidgetID() {
+	case editorID, "aside-save-comment", "aside-cancel-comment":
+		return true
+	}
+	return false
+}
+
+// awaitingAgent reports whether the user's submitted feedback on a thread is
+// the latest word on it: the same threads userFeedback hands to agents.
+func awaitingAgent(thread ReviewThread) bool {
+	if !thread.Submitted || len(thread.Messages) == 0 {
+		return false
+	}
+	visible := submittedThread(thread)
+	return visible.Status != "resolved" && len(visible.Messages) > 0 && visible.lastActor() == localUser
+}
+
+// syncAwaitingShimmer runs the shared shimmer only while a thread of the
+// review on screen awaits an agent. Called from bump, never from Build.
+func (a *Aside) syncAwaitingShimmer() {
+	waiting := false
+	if a.review != nil {
+		for _, thread := range a.review.Threads {
+			if awaitingAgent(thread) {
+				waiting = true
+				break
+			}
+		}
+	}
+	switch {
+	case waiting && !a.awaitingShimmer.IsRunning():
+		a.awaitingShimmer.Start()
+	case !waiting && a.awaitingShimmer.IsRunning():
+		a.awaitingShimmer.Stop()
+	}
+}
+
+// awaitingText is a label whose highlight sweeps while the shimmer runs.
+func (a *Aside) awaitingText(content string, base, highlight t.Color) t.Text {
+	return t.Text{Content: content, Style: t.Style{ForegroundColor: t.Shimmer{State: a.awaitingShimmer, Base: base, Highlight: highlight}}}
 }
 
 // inlineComposer is shared by new code comments and replies within a thread.
@@ -674,11 +748,22 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 			{Key: "pgdown", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
 		}},
 		t.Spacer{Height: t.Cells(1)},
-		t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
-			shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"},
-			shortcutButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment}, Shortcut: "Esc", Key: "escape"},
-		}},
 	)
+	save := shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"}
+	if composerHasFocus(ctx) {
+		children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
+			save,
+			shortcutButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment}, Shortcut: "Esc", Key: "escape"},
+		}})
+	} else {
+		// Esc cannot cancel from outside the composer: there it brings focus
+		// back, so a stray press never discards text. Cancel stays clickable.
+		children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
+			save,
+			t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment},
+			t.Text{Spans: []t.Span{t.ColorSpan("Esc", theme.Text), t.ColorSpan(" to edit", theme.TextMuted)}, Click: func(t.MouseEvent) { a.refocusComposer() }},
+		}})
+	}
 	content := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: children}
 	var child t.Widget = content
 	if c.standalone {

@@ -13,55 +13,17 @@ var darkThemeStructuralSyntaxResolvers = map[TokenRole]syntaxColorResolver{
 	},
 }
 
-var lightThemeReadableSyntaxResolvers = map[TokenRole]syntaxColorResolver{
-	TokenRoleSyntaxPlain: func(theme t.ThemeData) t.Color { return theme.Text },
-	TokenRoleSyntaxKeyword: func(theme t.ThemeData) t.Color {
-		return theme.AccentText
-	},
-	TokenRoleSyntaxType: func(theme t.ThemeData) t.Color { return theme.PrimaryText },
-	TokenRoleSyntaxFunction: func(theme t.ThemeData) t.Color {
-		return theme.SecondaryText
-	},
-	TokenRoleSyntaxIdentifier: func(theme t.ThemeData) t.Color { return theme.Text },
-	TokenRoleSyntaxConstant:   func(theme t.ThemeData) t.Color { return theme.WarningText },
-	TokenRoleSyntaxBuiltin:    func(theme t.ThemeData) t.Color { return theme.InfoText },
-	TokenRoleSyntaxPreprocessor: func(theme t.ThemeData) t.Color {
-		return theme.ErrorText
-	},
-	TokenRoleSyntaxAttribute: func(theme t.ThemeData) t.Color { return theme.PrimaryText },
-	TokenRoleSyntaxParameter: func(theme t.ThemeData) t.Color { return theme.SecondaryText },
-	TokenRoleSyntaxString:    func(theme t.ThemeData) t.Color { return theme.SuccessText },
-	TokenRoleSyntaxNumber:    func(theme t.ThemeData) t.Color { return theme.WarningText },
-	TokenRoleSyntaxRegex:     func(theme t.ThemeData) t.Color { return theme.WarningText },
-	TokenRoleSyntaxStringEscape: func(theme t.ThemeData) t.Color {
-		return theme.WarningText
-	},
-	TokenRoleSyntaxTag: func(theme t.ThemeData) t.Color { return theme.AccentText },
-	TokenRoleSyntaxComment: func(theme t.ThemeData) t.Color {
-		return theme.TextMuted.Blend(theme.Text, 0.4)
-	},
-	TokenRoleSyntaxOperator:    func(theme t.ThemeData) t.Color { return theme.Text },
-	TokenRoleSyntaxPunctuation: func(theme t.ThemeData) t.Color { return theme.Text },
-}
-
 var syntaxThemeOverrides = map[string]map[TokenRole]syntaxColorResolver{
-	t.ThemeNameCatppuccinLatte: lightThemeReadableSyntaxResolvers,
-	t.ThemeNameDraculaLight:    lightThemeReadableSyntaxResolvers,
-	t.ThemeNameGruvboxLight:    lightThemeReadableSyntaxResolvers,
-	t.ThemeNameMonokaiLight:    lightThemeReadableSyntaxResolvers,
-	t.ThemeNameNordLight:       lightThemeReadableSyntaxResolvers,
-	t.ThemeNameRosePineDawn:    lightThemeReadableSyntaxResolvers,
-	t.ThemeNameSolarizedLight:  lightThemeReadableSyntaxResolvers,
-	t.ThemeNameTokyoNightDay:   lightThemeReadableSyntaxResolvers,
 	t.ThemeNameTokyoNight: {
-		TokenRoleSyntaxPlain:        func(theme t.ThemeData) t.Color { return t.Hex("#c0caf5") },
-		TokenRoleSyntaxKeyword:      func(theme t.ThemeData) t.Color { return t.Hex("#bb9af7") },
-		TokenRoleSyntaxType:         func(theme t.ThemeData) t.Color { return t.Hex("#7dcfff") },
-		TokenRoleSyntaxFunction:     func(theme t.ThemeData) t.Color { return t.Hex("#7aa2f7") },
-		TokenRoleSyntaxIdentifier:   func(theme t.ThemeData) t.Color { return t.Hex("#c0caf5") },
-		TokenRoleSyntaxConstant:     func(theme t.ThemeData) t.Color { return t.Hex("#ff9e64") },
-		TokenRoleSyntaxBuiltin:      func(theme t.ThemeData) t.Color { return t.Hex("#7dcfff") },
-		TokenRoleSyntaxPreprocessor: func(theme t.ThemeData) t.Color { return t.Hex("#f7768e") },
+		TokenRoleSyntaxPlain:      func(theme t.ThemeData) t.Color { return t.Hex("#c0caf5") },
+		TokenRoleSyntaxKeyword:    func(theme t.ThemeData) t.Color { return t.Hex("#bb9af7") },
+		TokenRoleSyntaxType:       func(theme t.ThemeData) t.Color { return t.Hex("#7dcfff") },
+		TokenRoleSyntaxFunction:   func(theme t.ThemeData) t.Color { return t.Hex("#7aa2f7") },
+		TokenRoleSyntaxIdentifier: func(theme t.ThemeData) t.Color { return t.Hex("#c0caf5") },
+		TokenRoleSyntaxConstant:   func(theme t.ThemeData) t.Color { return t.Hex("#ff9e64") },
+		TokenRoleSyntaxBuiltin:    func(theme t.ThemeData) t.Color { return t.Hex("#7dcfff") },
+		// Directives are metadata, not errors: teal rather than the theme's red.
+		TokenRoleSyntaxPreprocessor: func(theme t.ThemeData) t.Color { return t.Hex("#73daca") },
 		TokenRoleSyntaxAttribute:    func(theme t.ThemeData) t.Color { return t.Hex("#bb9af7") },
 		TokenRoleSyntaxParameter:    func(theme t.ThemeData) t.Color { return t.Hex("#e0af68") },
 		TokenRoleSyntaxString:       func(theme t.ThemeData) t.Color { return t.Hex("#9ece6a") },
@@ -82,8 +44,9 @@ var syntaxThemeOverrides = map[string]map[TokenRole]syntaxColorResolver{
 		TokenRoleSyntaxIdentifier: func(theme t.ThemeData) t.Color { return theme.Text },
 		TokenRoleSyntaxConstant:   func(theme t.ThemeData) t.Color { return t.Hex("#FFA066") },
 		TokenRoleSyntaxBuiltin:    func(theme t.ThemeData) t.Color { return theme.Info },
+		// Directives are metadata, not errors: spring violet rather than wave red.
 		TokenRoleSyntaxPreprocessor: func(theme t.ThemeData) t.Color {
-			return t.Hex("#E46876")
+			return t.Hex("#938AA9")
 		},
 		TokenRoleSyntaxAttribute: func(theme t.ThemeData) t.Color { return t.Hex("#FFA066") },
 		TokenRoleSyntaxParameter: func(theme t.ThemeData) t.Color { return t.Hex("#B8B4D0") },
@@ -123,29 +86,7 @@ func applySyntaxThemeOverrides(theme t.ThemeData, roleStyles map[TokenRole]t.Spa
 }
 
 func isSyntaxOverrideableRole(role TokenRole) bool {
-	switch role {
-	case TokenRoleSyntaxPlain,
-		TokenRoleSyntaxKeyword,
-		TokenRoleSyntaxType,
-		TokenRoleSyntaxFunction,
-		TokenRoleSyntaxIdentifier,
-		TokenRoleSyntaxConstant,
-		TokenRoleSyntaxBuiltin,
-		TokenRoleSyntaxPreprocessor,
-		TokenRoleSyntaxAttribute,
-		TokenRoleSyntaxParameter,
-		TokenRoleSyntaxString,
-		TokenRoleSyntaxNumber,
-		TokenRoleSyntaxRegex,
-		TokenRoleSyntaxStringEscape,
-		TokenRoleSyntaxTag,
-		TokenRoleSyntaxComment,
-		TokenRoleSyntaxOperator,
-		TokenRoleSyntaxPunctuation:
-		return true
-	default:
-		return false
-	}
+	return role >= firstSyntaxRole && role <= lastSyntaxRole
 }
 
 func applySyntaxResolvers(theme t.ThemeData, roleStyles map[TokenRole]t.SpanStyle, resolvers map[TokenRole]syntaxColorResolver) {

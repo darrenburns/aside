@@ -80,7 +80,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	ignoreWhitespaceLong := flags.Bool("ignore-whitespace", false, "ignore whitespace changes")
 	view := flags.String("view", "unified", "unified or split")
 	intraline := flags.String("intraline-style", "background", "background, underline, or off")
-	theme := flags.String("theme", t.ThemeNameObsidianTide, "theme name")
+	theme := flags.String("theme", defaultThemeName, "theme name")
 	config := flags.String("config", "", "configuration file")
 	noConfig := flags.Bool("no-config", false, "ignore configuration")
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")

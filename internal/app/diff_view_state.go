@@ -44,6 +44,14 @@ type DiffSelectionPoint struct {
 	Lane     DiffSelectionLane
 }
 
+// diffHover is the row the pointer rests on. Lane is the split pane it is
+// over, and DiffSelectionLaneNone in the unified layout.
+type diffHover struct {
+	Row    int
+	Lane   DiffSelectionLane
+	Active bool
+}
+
 // DiffViewState tracks scroll state and rendered diff content for DiffView.
 type DiffViewState struct {
 	ScrollY    t.Signal[int]
@@ -61,13 +69,21 @@ type DiffViewState struct {
 	selectionDragging t.Signal[bool]
 	selectionPointerX int
 	selectionPointerY int
-	gutterPressRow    int
+	// gutterPressActive marks a selection begun by pressing a line-number
+	// gutter; releasing it asks for a comment on the selected lines.
 	gutterPressActive bool
+	// hunkFocus marks a whole-line selection made by the keyboard hunk cursor,
+	// which is drawn more faintly than lines picked one by one.
+	hunkFocus bool
+	// hover is the row under a resting pointer, for the gutter's [+] and the
+	// hover tint on "Show N lines" rows.
+	hover t.Signal[diffHover]
 
 	selectionAutoScrollMu    sync.Mutex
 	selectionAutoScrollTimer *time.Timer
 
 	sideDividerDragging     t.Signal[bool]
+	sideDividerHovered      t.Signal[bool]
 	sideDividerDragOffset   int
 	sideDividerLastResize   t.Signal[int64]
 	sideDividerOverlayPing  t.Signal[int]
@@ -109,8 +125,10 @@ func NewDiffViewStatePair(rendered *RenderedFile, sideBySide *SideBySideRendered
 		selectionAnchor:        t.NewAnySignal((*DiffSelectionPoint)(nil)),
 		selectionCursor:        t.NewAnySignal((*DiffSelectionPoint)(nil)),
 		selectionDragging:      t.NewSignal(false),
+		hover:                  t.NewSignal(diffHover{}),
 		sideDividerDragging:    t.NewSignal(false),
-		sideDividerLastResize:  t.NewSignal(int64(0)),
+		sideDividerHovered:     t.NewSignal(false),
+		sideDividerLastResize: t.NewSignal(int64(0)),
 		sideDividerOverlayPing: t.NewSignal(0),
 	}
 }
@@ -174,6 +192,21 @@ func (s *DiffViewState) StopSideDividerDrag() {
 
 func (s *DiffViewState) SideDividerDragging() bool {
 	return s != nil && s.sideDividerDragging.Peek()
+}
+
+// SetSideDividerHovered records whether the pointer is over the divider
+// between the old and new panes, which tints it the way the sidebar's divider
+// is tinted.
+func (s *DiffViewState) SetSideDividerHovered(hovered bool) {
+	if s == nil || !s.sideDividerHovered.IsValid() {
+		return
+	}
+	s.sideDividerHovered.Set(hovered)
+}
+
+// SideDividerHovered subscribes the caller, so a render repaints on change.
+func (s *DiffViewState) SideDividerHovered() bool {
+	return s != nil && s.sideDividerHovered.IsValid() && s.sideDividerHovered.Get()
 }
 
 func (s *DiffViewState) SideDividerDragOffset() int {
@@ -432,6 +465,7 @@ func (s *DiffViewState) StartSelection(track DiffSelectionTrack, point DiffSelec
 	}
 	anchor := point
 	cursor := point
+	s.hunkFocus = false
 	s.selectionTrack.Set(track)
 	s.selectionAnchor.Set(&anchor)
 	s.selectionCursor.Set(&cursor)
@@ -463,11 +497,39 @@ func (s *DiffViewState) SelectLines(start, end int) {
 	}
 	anchor := DiffSelectionPoint{Row: start, Lane: DiffSelectionLaneLines}
 	cursor := DiffSelectionPoint{Row: end, Lane: DiffSelectionLaneLines}
+	s.hunkFocus = false
+	s.gutterPressActive = false
 	s.selectionTrack.Set(DiffSelectionTrackLines)
 	s.selectionAnchor.Set(&anchor)
 	s.selectionCursor.Set(&cursor)
 	s.selectionDragging.Set(false)
 	s.stopSelectionAutoscrollTimer()
+}
+
+// SelectHunk selects whole rows as SelectLines does, marking them as the
+// keyboard's focused hunk rather than lines chosen one by one.
+func (s *DiffViewState) SelectHunk(start, end int) {
+	if s == nil || start < 0 || end < 0 {
+		return
+	}
+	s.SelectLines(start, end)
+	s.hunkFocus = true
+}
+
+// SetHover records the row under a resting pointer.
+func (s *DiffViewState) SetHover(row int, lane DiffSelectionLane) {
+	if s == nil || !s.hover.IsValid() {
+		return
+	}
+	s.hover.Set(diffHover{Row: row, Lane: lane, Active: true})
+}
+
+// ClearHover forgets the hovered row, when the pointer leaves the code.
+func (s *DiffViewState) ClearHover() {
+	if s == nil || !s.hover.IsValid() {
+		return
+	}
+	s.hover.Set(diffHover{})
 }
 
 // LineSelected reports whether a row is inside a whole-line selection.
@@ -553,6 +615,8 @@ func (s *DiffViewState) ClearSelection() {
 	if s == nil {
 		return
 	}
+	s.hunkFocus = false
+	s.gutterPressActive = false
 	s.selectionTrack.Set(DiffSelectionTrackNone)
 	s.selectionAnchor.Set(nil)
 	s.selectionCursor.Set(nil)

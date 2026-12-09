@@ -86,7 +86,7 @@ func (a *Aside) navigatorThreads() []ReviewThread {
 // selectReviewEntry shows a comment beside its code, opening its file first
 // (and clearing a file filter that hides it) when it belongs to another file.
 func (a *Aside) selectReviewEntry(thread ReviewThread) {
-	if a.editing.Peek() {
+	if !a.stashComposer() {
 		return
 	}
 	if thread.Anchor.Path != a.active {
@@ -176,6 +176,8 @@ func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color)
 		return "reopen", theme.Warning
 	case thread.Status == "resolved":
 		return "resolved", theme.Success
+	case awaitingAgent(thread):
+		return "awaiting", theme.Info
 	}
 	return thread.Status, theme.Info
 }
@@ -234,6 +236,10 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		if cursor && focused {
 			statusColor = theme.SelectionText
 		}
+		statusText := t.Text{Content: status, Style: t.Style{ForegroundColor: statusColor}}
+		if awaitingAgent(thread) && !(cursor && focused) {
+			statusText = a.awaitingText(status, statusColor, theme.Text)
+		}
 		label := fg
 		if thread.Status == "resolved" && !(cursor && focused) {
 			label = muted
@@ -252,6 +258,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				t.RequestFocus(reviewListID)
 			}
 		}
+		statusText.Click = selectEntry
 		entry := t.Column{
 			ID: "review-entry-" + thread.ID, Click: selectEntry,
 			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
@@ -259,7 +266,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 					ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(reviewEntryRange(thread.Anchor), label)}, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
 					t.Spacer{Width: t.Cells(1)},
-					t.Text{Content: status, Click: selectEntry, Style: t.Style{ForegroundColor: statusColor}},
+					statusText,
 				}},
 				ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
 			},

@@ -20,7 +20,9 @@ func reviewBufferText(buffer *uv.Buffer, width, height int) string {
 	}
 	return s.String()
 }
-func TestFocusedCommentCoversWholeGutter(tt *testing.T) {
+// The active comment's range is marked by a bar at the left edge of its gutter,
+// the comment box's own left edge, rather than by filling the gutter.
+func TestFocusedCommentMarksGutterEdge(tt *testing.T) {
 	for _, mode := range []DiffLayoutMode{DiffLayoutUnified, DiffLayoutSideBySide} {
 		tt.Run(map[DiffLayoutMode]string{DiffLayoutUnified: "unified", DiffLayoutSideBySide: "split"}[mode], func(tt *testing.T) {
 			a := appFixture(tt)
@@ -49,11 +51,15 @@ func TestFocusedCommentCoversWholeGutter(tt *testing.T) {
 					}
 				}
 			}
-			bg := b.CellAt(x, row).Style.Bg
+			primary := theme.Primary.Hex()
+			edge := b.CellAt(x, row)
+			require.Equal(tt, commentBoxLeftEdge, edge.Content, "bar at the gutter's left edge")
+			require.Equal(tt, primary, t.FromANSI(edge.Style.Fg).Hex())
+			require.NotZero(tt, edge.Style.Attrs&uv.AttrReverse, "drawn reversed, as the comment box draws its left edge")
 			for col := x; col < x+gutter; col++ {
-				require.Equal(tt, bg, b.CellAt(col, row).Style.Bg, "gap in highlighted gutter at %d", col)
+				require.NotEqual(tt, primary, t.FromANSI(b.CellAt(col, row).Style.Bg).Hex(), "gutter filled solid at %d", col)
 			}
-			require.NotEqual(tt, bg, b.CellAt(x+gutter+1, row).Style.Bg, "gutter must be stronger than the code highlight")
+			require.NotEqual(tt, commentBoxLeftEdge, b.CellAt(x, row-1).Content, "bar stops where the range does")
 		})
 	}
 }
@@ -203,7 +209,14 @@ func TestFocusedGutterContrastAcrossThemes(tt *testing.T) {
 		require.True(tt, ok)
 		style := commentGutterStyle(theme, true)
 		fg, bg := style.ForegroundColor.ColorAt(1, 1, 0, 0), style.BackgroundColor.ColorAt(1, 1, 0, 0)
-		require.GreaterOrEqual(tt, fg.ContrastRatio(bg), 4.5, "unreadable gutter in %s", name)
+		// The numbers sit on a faint tint of the page, so they read as well as
+		// the theme's own text does, and better than an inactive range's.
+		require.GreaterOrEqual(tt, fg.ContrastRatio(bg), 3.0, "unreadable gutter in %s", name)
+		inactive := commentGutterStyle(theme, false).ForegroundColor.ColorAt(1, 1, 0, 0)
+		require.Greater(tt, fg.ContrastRatio(bg), inactive.ContrastRatio(bg), "active range no stronger in %s", name)
+		// The active range is marked by a bar, not by filling its gutter.
+		require.NotEqual(tt, theme.Primary, bg, "solid gutter in %s", name)
+		require.Equal(tt, commentGutterStyle(theme, false).BackgroundColor, style.BackgroundColor)
 	}
 }
 

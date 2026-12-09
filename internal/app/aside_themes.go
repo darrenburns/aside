@@ -9,6 +9,9 @@ const (
 	themeKintsugi  = "kintsugi"
 	themeAmethyst  = "amethyst"
 	themeLantern   = "lantern"
+
+	// defaultThemeName applies when neither --theme nor the config names one.
+	defaultThemeName = themeLantern
 )
 
 // Aside-specific palettes use Terma's registry, so the picker, live preview,

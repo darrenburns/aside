@@ -215,7 +215,7 @@ func TestSnapshotAsideReviewOverview(tt *testing.T) {
 	a.bump() // Rows derive from the state set directly above.
 	a.wideViewer.Set(true)
 	t.RequestFocus(viewerScrollID)
-	t.AssertSnapshot(tt, a, 118, 36, "Review overview card centered over halved hatched backdrop")
+	t.AssertSnapshot(tt, a, 118, 36, "Review overview card centered over the plain viewer background")
 }
 
 func TestSnapshotAsideDirectoryOverview(tt *testing.T) {

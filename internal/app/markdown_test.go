@@ -1,9 +1,12 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/lexers"
 	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
 	"github.com/stretchr/testify/require"
@@ -135,4 +138,70 @@ func TestSnapshotAsideMarkdownComment(tt *testing.T) {
 	a.apply(r)
 	a.nextThread(1)
 	t.AssertSnapshot(tt, a, 110, 46, "An agent finding written in Markdown: bold, inline code, a numbered list, a highlighted Go block, a quote and a link")
+}
+
+// failingLexer stands in for a lexer that cannot tokenise its input.
+type failingLexer struct {
+	chroma.Lexer
+	panics bool
+}
+
+func (l failingLexer) Tokenise(*chroma.TokeniseOptions, string) (chroma.Iterator, error) {
+	if l.panics {
+		panic("lexer bug")
+	}
+	return nil, errors.New("cannot tokenise")
+}
+
+func TestMarkdownCodeFencesAreLexedAsABlock(tt *testing.T) {
+	body := strings.Join([]string{
+		"```python",
+		"def greet():",
+		`    """Return a greeting.`,
+		"    import os is prose here",
+		`    """`,
+		"    return 42",
+		"```",
+		"",
+		"```js",
+		"const html = `",
+		"  function notCode() {}",
+		"`;",
+		"```",
+	}, "\n")
+	out, buffer := renderMarkdown(tt, body, 60)
+	require.Contains(tt, out, "    import os is prose here")
+	docstring := cellWith(buffer, 60, 40, "Return a greeting").Style.Fg
+	require.Equal(tt, docstring, cellWith(buffer, 60, 40, "import os").Style.Fg, "a docstring's later lines are still string-coloured")
+	require.NotEqual(tt, docstring, cellWith(buffer, 60, 40, "def greet").Style.Fg)
+	require.NotEqual(tt, docstring, cellWith(buffer, 60, 40, "42").Style.Fg, "numbers are not string-coloured")
+	require.NotEqual(tt, cellWith(buffer, 60, 40, "return 42").Style.Fg, cellWith(buffer, 60, 40, "42").Style.Fg)
+	require.Equal(tt, cellWith(buffer, 60, 40, "const html = `").Style.Fg == cellWith(buffer, 60, 40, "function notCode").Style.Fg, false, "template text is not keyword-coloured")
+}
+
+func TestMarkdownDiffFenceIsColoured(tt *testing.T) {
+	out, buffer := renderMarkdown(tt, "```diff\n-old line\n+new line\n same line\n```", 60)
+	require.Contains(tt, out, "-old line\n +new line\n  same line")
+	removed, added, same := cellWith(buffer, 60, 40, "-old line").Style.Fg, cellWith(buffer, 60, 40, "+new line").Style.Fg, cellWith(buffer, 60, 40, "same line").Style.Fg
+	require.NotEqual(tt, removed, added)
+	require.NotEqual(tt, removed, same)
+	require.NotEqual(tt, added, same)
+}
+
+func TestMarkdownFenceThatFailsToTokeniseIsPlainNotBlank(tt *testing.T) {
+	lines := []string{"first line", "", "third line"}
+	for _, lexer := range []chroma.Lexer{failingLexer{Lexer: lexers.Get("go")}, failingLexer{Lexer: lexers.Get("go"), panics: true}} {
+		lexed := lexMultiLines(lexer, lines)
+		require.Equal(tt, []RenderedSegment{{Text: "first line", Role: TokenRoleSyntaxPlain}}, lexed[0])
+		require.Empty(tt, lexed[1])
+		require.Equal(tt, []RenderedSegment{{Text: "third line", Role: TokenRoleSyntaxPlain}}, lexed[2])
+	}
+	// Unknown and attribute-laden fence languages still show their text.
+	out, _ := renderMarkdown(tt, "```no-such-language\nkeep this text\n```\n\n```go title=\"main.go\"\nfunc main() {}\n```\n\n```ts\nconst n: number = f<T>(1);\n```", 60)
+	require.Contains(tt, out, "keep this text")
+	require.Contains(tt, out, "func main() {}")
+	require.Contains(tt, out, "const n: number = f<T>(1);")
+	require.Equal(tt, "go", fenceLanguage("go title=main.go"))
+	require.Equal(tt, "python", fenceLanguage("{.python .numberLines}"))
+	require.Nil(tt, lexerForLanguage(""))
 }

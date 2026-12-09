@@ -8,18 +8,24 @@ import (
 	terma "github.com/darrenburns/terma"
 )
 
-func TestGutterSingleClickOpensComposerAndDragShowsCommentPill(t *testing.T) {
+func TestGutterClickAndDragBothOpenComposer(t *testing.T) {
 	a := appFixture(t)
 	a.renderActive(false)
 	a.view.SetViewport(120, 30, 0)
 
-	view := DiffView{
-		State:            a.view,
-		LayoutMode:       DiffLayoutUnified,
-		Embedded:         true,
-		OnSelectionStart: func() { a.cursor = nil; a.mouseSelected = true; a.selectCode(a.view); a.bump() },
-		OnGutterClick:    func() { a.beginComment() },
+	// Opening or closing the composer re-splits the code, so each gesture gets
+	// a view of the current section, as a rebuild gives the real widget.
+	newView := func() DiffView {
+		a.view.SetViewport(120, 30, 0)
+		return DiffView{
+			State:            a.view,
+			LayoutMode:       DiffLayoutUnified,
+			Embedded:         true,
+			OnSelectionStart: func() { a.diffPressed(a.view) },
+			OnGutterSelect:   a.commentOnGutterSelection,
+		}
 	}
+	view := newView()
 
 	line4 := rowWhere(a, func(_, new int) bool { return new == 4 })
 	line5 := rowWhere(a, func(_, new int) bool { return new == 5 })
@@ -27,21 +33,43 @@ func TestGutterSingleClickOpensComposerAndDragShowsCommentPill(t *testing.T) {
 		t.Fatalf("unexpected rows: line4=%d line5=%d", line4, line5)
 	}
 
-	// 1. Multi-line gutter drag preserves selection without immediately opening composer,
-	// and shows the clickable "+ Comment (c)" pill in the viewer title bar.
+	// 1. Dragging down the gutter selects the range and, on release, opens the
+	// composer beneath it, as a click does for one line.
 	view.OnMouseDown(terma.MouseEvent{LocalX: 0, LocalY: line4, Button: uv.MouseLeft})
 	view.OnMouseMove(terma.MouseEvent{LocalX: 0, LocalY: line5})
-	view.OnMouseUp(terma.MouseEvent{LocalX: 0, LocalY: line5})
 	if a.editing.Peek() {
-		t.Fatal("multi-line gutter drag must not immediately open composer")
+		t.Fatal("the composer must wait for the drag to be released")
+	}
+	view.OnMouseUp(terma.MouseEvent{LocalX: 0, LocalY: line5})
+	if !a.editing.Peek() {
+		t.Fatal("expected releasing a gutter drag to open the inline composer")
+	}
+	if a.pending.Start != 4 || a.pending.End != 5 {
+		t.Fatalf("expected composer anchored to lines 4-5, got %+v", a.pending)
 	}
 	rendered := terma.RenderToPlainString(a, 120, 24)
-	if !strings.Contains(rendered, "+ Comment (c)") {
-		t.Fatalf("expected clickable '+ Comment (c)' pill after multi-line gutter drag, got:\n%s", rendered)
+	if strings.Contains(rendered, "+ Comment") {
+		t.Fatalf("the file header must no longer offer a '+ Comment' button, got:\n%s", rendered)
 	}
+	if !strings.Contains(rendered, "New comment") {
+		t.Fatalf("expected the composer on screen after a gutter drag, got:\n%s", rendered)
+	}
+	a.cancelComment()
 
-	// 2. Single-click on a line number in the gutter immediately opens the inline composer.
+	// 2. Dragging upwards opens the same composer.
 	a.clearSelection()
+	view = newView()
+	view.OnMouseDown(terma.MouseEvent{LocalX: 0, LocalY: line5, Button: uv.MouseLeft})
+	view.OnMouseMove(terma.MouseEvent{LocalX: 0, LocalY: line4})
+	view.OnMouseUp(terma.MouseEvent{LocalX: 0, LocalY: line4})
+	if !a.editing.Peek() || a.pending.Start != 4 || a.pending.End != 5 {
+		t.Fatalf("expected an upward drag to anchor lines 4-5, editing=%v pending=%+v", a.editing.Peek(), a.pending)
+	}
+	a.cancelComment()
+
+	// 3. Single-click on a line number in the gutter immediately opens the inline composer.
+	a.clearSelection()
+	view = newView()
 	view.OnMouseDown(terma.MouseEvent{LocalX: 0, LocalY: line5, Button: uv.MouseLeft})
 	view.OnMouseUp(terma.MouseEvent{LocalX: 0, LocalY: line5})
 	if !a.editing.Peek() {
@@ -50,7 +78,26 @@ func TestGutterSingleClickOpensComposerAndDragShowsCommentPill(t *testing.T) {
 	if a.pending.Start != 5 || a.pending.End != 5 {
 		t.Fatalf("expected composer anchored to line 5, got %+v", a.pending)
 	}
+
+	// 4. A gutter press while a comment is being written must not replace it.
+	a.editor.SetText("half-written thought")
+	view.OnMouseDown(terma.MouseEvent{LocalX: 0, LocalY: line4, Button: uv.MouseLeft})
+	view.OnMouseUp(terma.MouseEvent{LocalX: 0, LocalY: line4})
+	if a.editor.GetText() != "half-written thought" || a.pending.Start != 5 {
+		t.Fatalf("a gutter click replaced the open comment: text=%q pending=%+v", a.editor.GetText(), a.pending)
+	}
 	a.cancelComment()
+
+	// 5. Dragging across the code itself selects text to copy, not a comment.
+	a.clearSelection()
+	view = newView()
+	gutter := renderedGutterWidth(a.view.Rendered.Peek(), false)
+	view.OnMouseDown(terma.MouseEvent{LocalX: gutter + 2, LocalY: line4, Button: uv.MouseLeft})
+	view.OnMouseMove(terma.MouseEvent{LocalX: gutter + 6, LocalY: line5})
+	view.OnMouseUp(terma.MouseEvent{LocalX: gutter + 6, LocalY: line5})
+	if a.editing.Peek() {
+		t.Fatal("a text selection in the code must not open the composer")
+	}
 	_ = terma.RenderToPlainString(a, 100, 20)
 }
 

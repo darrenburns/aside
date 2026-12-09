@@ -42,6 +42,7 @@ func (a *Aside) fileCommentCounts() map[string][3]int {
 
 func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	_ = a.version.Get()
+	a.focused = ctx.FocusedSignal()
 	theme := ctx.Theme()
 	var body t.Widget
 	if a.standby() {
@@ -52,7 +53,11 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		if id, ok := ctx.Focused().(t.Identifiable); ok && (id.WidgetID() == viewerScrollID || strings.HasPrefix(id.WidgetID(), overviewFocusPrefix)) {
 			thumb = theme.Primary
 		}
-		viewerTop := []t.Widget{a.viewerTitle(theme)}
+		var viewerTop []t.Widget
+		// A clean tree's card already says so; the pane needs no title above it.
+		if !a.showingCleanTree() {
+			viewerTop = append(viewerTop, a.viewerTitle(theme))
+		}
 		if banner := a.buildRoundBanner(theme); banner != nil {
 			viewerTop = append(viewerTop, banner)
 		}
@@ -72,17 +77,18 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: viewportChildren}, app: a}}
 		body = right
 		if a.sidebarVisible.Get() {
-			divider := theme.TextDisabled
-			if a.dividerHovered.Get() {
-				divider = theme.Accent.WithAlpha(.5)
-			}
+			// The divider is the sidebar's border, as in Posting: a stroke
+			// against the sidebar's edge, lit from the top by the theme.
+			// Terma tints it under the pointer, shows the resize pointer
+			// there and while dragging, and draws it in the focus colour
+			// while it is held.
+			sidebar := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}}, Children: []t.Widget{a.buildSidebar(ctx, theme)}}
 			body = t.SplitPane{ID: "aside-split", DisableFocus: !a.dividerActive.Get(), State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
-				DividerBackground: theme.Background, DividerForeground: t.NewGradient(theme.Background, divider, theme.Background).WithAngle(0),
-				DividerFocusForeground: t.NewGradient(theme.Background, theme.Accent, theme.Background).WithAngle(0),
-				Hover:                  func(e t.HoverEvent) { a.dividerHovered.Set(e.Type == t.HoverEnter) },
+				DividerChar: "▏", DividerForeground: sidebarDividerColors(theme), DividerFocusForeground: theme.Primary,
+				DividerBackground: theme.Background, DividerFocusBackground: theme.Background,
 				MouseUp:                func(t.MouseEvent) { a.persistUIPrefs() },
 				OnExitFocus:            func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
-				First:                  a.buildSidebar(ctx, theme), Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
+				First:                  sidebar, Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 			}
 		}
 	}
@@ -127,7 +133,7 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 		alerts = append(alerts, t.Text{ID: "aside-worktrees", Content: label, Click: func(t.MouseEvent) { a.openSwitcher() }, Style: t.Style{ForegroundColor: theme.Accent}})
 	}
 	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: theme.Surface}, Spacing: 1, Children: []t.Widget{
-		t.Label("ASIDE", t.LabelPrimary, theme), a.headerLocation(theme), t.Row{Spacing: 2, Children: alerts},
+		t.Label("Aside", t.LabelPrimary, theme), a.headerLocation(theme), t.Row{Spacing: 2, Children: alerts},
 	}}
 }
 
@@ -421,7 +427,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	}
 	if a.filtering.Get() || a.filter.GetText() != "" {
 		top = append(top, t.TextInput{ID: filterID, State: a.filter, Placeholder: "Filter files…", Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface},
-			OnChange: func(string) { a.onFilterChange() }, ExtraKeybinds: []t.Keybind{
+			OnChange: func(string) { a.onFilterChange() }, Blur: a.promptBlurred(func() { a.filtering.Set(false) }), ExtraKeybinds: []t.Keybind{
 				{Key: "escape", Name: "Clear filter", Action: a.clearFilter},
 				{Key: "enter", Name: "Browse", Action: func() { a.filtering.Set(false); t.RequestFocus(filesTreeID) }},
 				{Key: "down", Hidden: true, Action: func() { a.nextFile(1) }},
@@ -490,12 +496,6 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 	}
 	children := []t.Widget{
 		viewerPathText{Text: t.Text{Content: title, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: title, EllipsisColor: theme.TextMuted},
-	}
-	if !a.showingOverview() && a.mouseSelected && !a.editing.Get() && a.view != nil && a.view.selectionAnchor.Get() != nil {
-		children = append(children,
-			t.Spacer{Width: t.Cells(1)},
-			t.Text{ID: "aside-click-comment", Content: " + Comment (c) ", Click: func(t.MouseEvent) { a.beginComment() }, Style: t.Style{Bold: true, ForegroundColor: theme.Primary, BackgroundColor: theme.Background}},
-		)
 	}
 	children = append(children, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: meta})
 	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: bg}, Children: children}

@@ -32,14 +32,14 @@ type AsideInitialState struct {
 }
 
 func DefaultAsideInitialState() AsideInitialState {
-	return AsideInitialState{ThemeName: t.ThemeNameObsidianTide}
+	return AsideInitialState{ThemeName: defaultThemeName}
 }
 func normalizeAsideInitialState(s AsideInitialState) AsideInitialState {
 	if s.LayoutMode != DiffLayoutUnified && s.LayoutMode != DiffLayoutSideBySide {
 		s.LayoutMode = DiffLayoutUnified
 	}
 	if _, err := parseThemeName(s.ThemeName); err != nil {
-		s.ThemeName = t.ThemeNameObsidianTide
+		s.ThemeName = defaultThemeName
 	}
 	if s.IntralineStyle < 0 || s.IntralineStyle > IntralineStyleModeOff {
 		s.IntralineStyle = IntralineStyleModeBackground
@@ -89,7 +89,7 @@ type Aside struct {
 	ignoreWhitespace    t.Signal[bool]
 	sidebarVisible      t.Signal[bool]
 	dividerActive       t.Signal[bool]
-	dividerHovered      t.Signal[bool]
+	focused             t.AnySignal[t.Focusable] // Terma's focused widget, kept for Keybinds.
 	diffRatio           t.Signal[float64]
 	store               ReviewStore
 	configPath          string
@@ -132,6 +132,8 @@ type Aside struct {
 	narrowSplitFallback  bool
 	lastSavedPrefs       uiPrefs
 	reviewViewportWidth  int
+	// awaitingShimmer animates "awaiting agent" labels; see syncAwaitingShimmer.
+	awaitingShimmer *t.ShimmerState
 	reviewViewportHeight int
 }
 
@@ -173,6 +175,10 @@ type workspace struct {
 	compose      composeMode
 	discarding   string
 
+	// Full-text highlighting per snapshot, path and side (see syntax_text.go).
+	syntaxCache      map[string]syntaxCacheEntry
+	syntaxCacheBytes int
+
 	// Full-file context and snapshot comparison (see context_view.go).
 	texts         map[string]textResult
 	lineMaps      map[string]lineMap
@@ -189,7 +195,6 @@ type workspace struct {
 	// Keyboard navigation over the whole active file (see diff_cursor.go).
 	cursor              *diffCursor
 	lineCursor          bool
-	mouseSelected       bool
 	pendingCursorReveal bool
 	fileUnified         *RenderedFile
 	fileSplit           *SideBySideRenderedFile
@@ -244,6 +249,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
 	a.overview = newOverviewLists()
+	a.awaitingShimmer = t.NewShimmerState(2 * time.Second)
 	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
@@ -251,7 +257,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.hideResolved = t.NewSignal(prefs.HideResolved)
 	a.ignoreWhitespace = t.NewSignal(initial.IgnoreWhitespace)
 	a.sidebarVisible = t.NewSignal(!initial.HideSidebar)
-	a.dividerActive, a.dividerHovered = t.NewSignal(false), t.NewSignal(false)
+	a.dividerActive = t.NewSignal(false)
 	a.termWidth = t.NewSignal(0)
 	a.viewerWidth = t.NewSignal(0)
 	a.wideViewer = t.NewSignal(false)
@@ -402,6 +408,35 @@ func (a *Aside) WatchControl(ctx context.Context) {
 	a.control = srv
 	if a.instanceID == "" {
 		a.instanceID = srv.info.InstanceID
+	}
+}
+
+// promptFocused reports whether a text prompt (the file filter, find in file,
+// or go to line) has the keyboard, so plain browsing keys stand aside for it.
+// It asks where focus is rather than whether a prompt is open: focus can leave
+// an open prompt (a click or Tab elsewhere), and the keys must come back then.
+func (a *Aside) promptFocused() bool {
+	if !a.focused.IsValid() {
+		// Not built yet: all there is to go on is which prompts are open.
+		return a.filtering.Get() || a.searching.Get() || a.jumping.Get()
+	}
+	if widget, ok := a.focused.Peek().(t.Identifiable); ok {
+		switch widget.WidgetID() {
+		case filterID, diffSearchID, jumpLineID:
+			return true
+		}
+	}
+	return false
+}
+
+// promptBlurred ends a prompt's mode when its input loses the keyboard. The
+// palette and the switcher only borrow focus and hand it back when they close.
+func (a *Aside) promptBlurred(end func()) func() {
+	return func() {
+		if a.palette.Visible.Peek() || a.switcher.Visible.Peek() {
+			return
+		}
+		end()
 	}
 }
 
@@ -713,7 +748,7 @@ func (a *Aside) renderActive(preserve bool) {
 	var unified *RenderedFile
 	var split *SideBySideRenderedFile
 	if view, message := a.viewFile(file); view != nil {
-		unified, split = buildRenderedPair(view, true)
+		unified, split = buildRenderedPairWithSyntax(view, true, a.fileSyntax(file))
 	} else {
 		unified = buildMetaRenderedFile(file.DisplayPath, message)
 		split = buildSideBySideFromRendered(unified)
@@ -743,13 +778,15 @@ func (a *Aside) resectionActive(preserve bool) {
 	}
 }
 func (a *Aside) selectFile(path string) {
-	if a.editing.Peek() {
+	if path == a.active {
+		return
+	}
+	// Leaving a file with a composer open keeps its text as a pending draft.
+	// Only a draft that could not be kept holds the tree on the current file.
+	if !a.stashComposer() {
 		if p, ok := a.treePaths[a.active]; ok {
 			a.tree.CursorPath.Set(p)
 		}
-		return
-	}
-	if path == a.active {
 		return
 	}
 	a.rememberPosition()
@@ -800,7 +837,15 @@ func (a *Aside) Keybinds() []t.Keybind {
 	}
 	// Switching keeps a draft or filter in its own workspace for your return.
 	switchKey := t.Keybind{Key: "ctrl+r", Name: "Switch review", Action: a.openSwitcher}
-	if a.editing.Get() || a.filtering.Get() || a.searching.Get() || a.jumping.Get() {
+	if a.editing.Get() {
+		// Focus can leave an open composer by mouse. These reach the app only
+		// then: inside the composer its own Esc and Ctrl+S run first.
+		return []t.Keybind{switchKey,
+			{Key: "escape", Name: "Back to comment", Hidden: true, Action: a.refocusComposer},
+			{Key: "ctrl+s", Name: "Save comment", Hidden: true, Action: a.saveComment},
+		}
+	}
+	if a.promptFocused() {
 		return []t.Keybind{switchKey}
 	}
 	return append(a.browseKeybinds(), append([]t.Keybind{switchKey}, []t.Keybind{
@@ -973,7 +1018,6 @@ func (a *Aside) beginComment() {
 	}
 	a.pending = anchor
 	a.compose = composeNew
-	a.mouseSelected = false
 	a.discarding = ""
 	a.status.Set("")
 	a.editor.SetText("")
@@ -1003,6 +1047,31 @@ func (a *Aside) saveAndSubmitComment() {
 }
 
 func (a *Aside) saveCommentInternal(submitNow bool) {
+	mode := a.compose
+	if !a.commitComposer() {
+		return
+	}
+	a.scrollToThread(a.activeThread)
+	if submitNow {
+		a.exportFeedback()
+		t.RequestFocus(viewerScrollID)
+		return
+	}
+	switch mode {
+	case composeReply:
+		a.status.Set("Reply added · f submits review")
+	case composeEdit:
+		a.status.Set("Comment updated · f submits review")
+	default:
+		a.status.Set("Comment added · f submits review")
+	}
+	t.RequestFocus(viewerScrollID)
+}
+
+// commitComposer writes the composer's text to the store as a pending draft
+// and closes it. On failure the composer stays open with its text, and the
+// status bar says why.
+func (a *Aside) commitComposer() bool {
 	var r *Review
 	var err error
 	switch a.compose {
@@ -1011,7 +1080,7 @@ func (a *Aside) saveCommentInternal(submitNow bool) {
 	case composeEdit:
 		if strings.TrimSpace(a.editor.GetText()) == "" {
 			a.status.Set("Comment is empty · Esc keeps it, x discards it")
-			return
+			return false
 		}
 		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
 	default:
@@ -1021,7 +1090,7 @@ func (a *Aside) saveCommentInternal(submitNow bool) {
 	}
 	if err != nil {
 		a.status.Set(err.Error())
-		return
+		return false
 	}
 	a.editing.Set(false)
 	if a.compose == composeNew && len(r.Threads) > 0 {
@@ -1029,21 +1098,55 @@ func (a *Aside) saveCommentInternal(submitNow bool) {
 	}
 	a.markThreadRead(a.activeThread)
 	a.apply(r)
-	a.scrollToThread(a.activeThread)
-	if submitNow {
-		a.exportFeedback()
-		t.RequestFocus(viewerScrollID)
+	return true
+}
+
+// stashComposer settles an open composer before navigation moves away from
+// it, so a click elsewhere is never swallowed and typed text is never lost.
+// An empty composer just closes. Text is kept as a pending draft, the same
+// private state Ctrl+S leaves it in: it can be edited or discarded later and
+// reaches no agent until the review is submitted. It reports false when the
+// text could not be kept; the composer then stays open and says why.
+func (a *Aside) stashComposer() bool {
+	if !a.editing.Peek() {
+		return true
+	}
+	if strings.TrimSpace(a.editor.GetText()) == "" {
+		a.status.Set("")
+		a.editing.Set(false)
+		a.pendingScroll = ""
+		a.resectionActive(true)
+		return true
+	}
+	mode := a.compose
+	if !a.commitComposer() {
+		a.bump()
+		return false
+	}
+	a.pendingScroll = ""
+	switch mode {
+	case composeReply:
+		a.status.Set("Reply kept as pending · f submits review")
+	case composeEdit:
+		a.status.Set("Edit kept · f submits review")
+	default:
+		a.status.Set("Comment kept as pending · e edits, x discards, f submits review")
+	}
+	return true
+}
+
+// refocusComposer returns keyboard focus to an open composer after a click
+// elsewhere took it, and scrolls the composer back into view.
+func (a *Aside) refocusComposer() {
+	if !a.editing.Peek() {
 		return
 	}
-	switch a.compose {
-	case composeReply:
-		a.status.Set("Reply added · f submits review")
-	case composeEdit:
-		a.status.Set("Comment updated · f submits review")
-	default:
-		a.status.Set("Comment added · f submits review")
+	a.pendingScroll = a.activeThread
+	if a.compose == composeNew {
+		a.pendingScroll = editorID
 	}
-	t.RequestFocus(viewerScrollID)
+	a.bump()
+	t.RequestFocus(editorID)
 }
 
 func (a *Aside) resolveWakeTarget(ctx context.Context, reviewID string) (TerminalHost, HostEndpoint, bool) {

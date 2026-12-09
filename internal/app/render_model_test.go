@@ -30,7 +30,8 @@ func TestBuildRenderedFile_StructuredLinesAndGutters(t *testing.T) {
 	require.NotNil(t, rendered)
 	require.Equal(t, "main.go", rendered.Title)
 	require.Len(t, rendered.Lines, 4)
-	require.Equal(t, 1, rendered.OldNumWidth)
+	// One digit, behind the blank column the selection bar is drawn in.
+	require.Equal(t, gutterLeadWidth+1, rendered.OldNumWidth)
 	require.Equal(t, 1, rendered.NewNumWidth)
 
 	hunk := rendered.Lines[0]

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -36,7 +35,6 @@ const (
 	TokenRoleDiffFileHeader
 	TokenRoleDiffHunkHeader
 	TokenRoleDiffMeta
-	TokenRoleDiffHatch
 	TokenRoleSyntaxPlain
 	TokenRoleSyntaxKeyword
 	TokenRoleSyntaxType
@@ -55,6 +53,22 @@ const (
 	TokenRoleSyntaxComment
 	TokenRoleSyntaxOperator
 	TokenRoleSyntaxPunctuation
+	// Markup roles (chroma's Generic tokens): Markdown, diffs, console output.
+	TokenRoleSyntaxHeading
+	TokenRoleSyntaxSubheading
+	TokenRoleSyntaxEmphasis
+	TokenRoleSyntaxStrong
+	TokenRoleSyntaxInserted
+	TokenRoleSyntaxDeleted
+	TokenRoleSyntaxPrompt
+	TokenRoleSyntaxOutput
+	TokenRoleSyntaxError
+)
+
+// Syntax roles are contiguous, so palettes and tests can range over them.
+const (
+	firstSyntaxRole = TokenRoleSyntaxPlain
+	lastSyntaxRole  = TokenRoleSyntaxError
 )
 
 const diffTabWidth = 4
@@ -124,10 +138,19 @@ type SideBySideRenderedFile struct {
 }
 
 func buildRenderedPair(file *DiffFile, intralineEnabled bool) (*RenderedFile, *SideBySideRenderedFile) {
+	return buildRenderedPairWithSyntax(file, intralineEnabled, nil)
+}
+
+// buildRenderedPairWithSyntax renders a file using highlighting worked out
+// from its full text, where syntax has it. A nil syntax lexes each hunk alone.
+func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *fileSyntax) (*RenderedFile, *SideBySideRenderedFile) {
 	if file == nil {
 		return nil, nil
 	}
 	lexer := chooseLexer(file)
+	if syntax != nil {
+		lexer = syntax.lexer
+	}
 	totalLines := len(file.Headers)
 	for i := range file.Hunks {
 		totalLines += len(file.Hunks[i].Lines) + 1
@@ -148,13 +171,17 @@ func buildRenderedPair(file *DiffFile, intralineEnabled bool) (*RenderedFile, *S
 		headerCopy := header
 		rows = append(rows, SideBySideRenderedRow{Shared: &headerCopy})
 
-		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled)
+		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled, syntax)
 		for _, block := range blocks {
 			if block.Shared != nil {
 				lines = append(lines, *block.Shared)
 				if block.Shared.Kind == RenderedLineContext {
+					left := block.Shared
+					if block.SharedOld != nil {
+						left = block.SharedOld
+					}
 					rows = append(rows, SideBySideRenderedRow{
-						Left:  leftCellFromRenderedLine(*block.Shared),
+						Left:  leftCellFromRenderedLine(*left),
 						Right: rightCellFromRenderedLine(*block.Shared),
 					})
 				} else {
@@ -378,7 +405,7 @@ func buildRenderLines(file *DiffFile, lexer chroma.Lexer, intralineEnabled bool)
 		)
 		header.Gap = hunk.Gap
 		lines = append(lines, header)
-		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled)
+		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled, nil)
 		for _, block := range blocks {
 			if block.Shared != nil {
 				lines = append(lines, *block.Shared)
@@ -417,7 +444,7 @@ func buildSideBySideRows(file *DiffFile, lexer chroma.Lexer, intralineEnabled bo
 		)
 		header.Gap = hunk.Gap
 		rows = append(rows, SideBySideRenderedRow{Shared: &header})
-		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled)
+		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled, nil)
 		for _, block := range blocks {
 			if block.Shared != nil {
 				if block.Shared.Kind == RenderedLineContext {
@@ -456,49 +483,65 @@ func buildSideBySideRows(file *DiffFile, lexer chroma.Lexer, intralineEnabled bo
 }
 
 type hunkRenderedBlock struct {
-	Shared  *RenderedDiffLine
-	Removes []RenderedDiffLine
-	Adds    []RenderedDiffLine
+	Shared *RenderedDiffLine
+	// SharedOld is an unchanged line as highlighted in the old file, set only
+	// when that differs from the new file's highlighting.
+	SharedOld *RenderedDiffLine
+	Removes   []RenderedDiffLine
+	Adds      []RenderedDiffLine
 }
 
-func lexMultiLines(lexer chroma.Lexer, contents []string) [][]RenderedSegment {
+func plainLineSegments(contents []string) [][]RenderedSegment {
 	out := make([][]RenderedSegment, len(contents))
-	if len(contents) == 0 {
-		return out
-	}
-	if lexer == nil {
-		for i, c := range contents {
-			if c != "" {
-				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
-			} else {
-				out[i] = []RenderedSegment{}
-			}
-		}
-		return out
-	}
-	var joined strings.Builder
-	totalLen := len(contents)
-	for _, c := range contents {
-		totalLen += len(c)
-	}
-	joined.Grow(totalLen)
 	for i, c := range contents {
-		if i > 0 {
-			joined.WriteByte('\n')
+		if c != "" {
+			out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
+		} else {
+			out[i] = []RenderedSegment{}
 		}
-		joined.WriteString(c)
 	}
-	iterator, err := lexer.Tokenise(nil, joined.String())
-	if err != nil {
-		for i, c := range contents {
+	return out
+}
+
+// lexMultiLines highlights consecutive lines as one text, so constructs that
+// span lines (block comments, multi-line strings) are recognised. Lines the
+// lexer produces nothing for, or all of them when it fails, are plain text.
+func lexMultiLines(lexer chroma.Lexer, contents []string) [][]RenderedSegment {
+	if len(contents) == 0 {
+		return [][]RenderedSegment{}
+	}
+	if lexer == nil || !withinLexLimits(contents, maxHunkLexBytes, maxHunkLexLineBytes) {
+		return plainLineSegments(contents)
+	}
+	out, ok := lexTextLines(lexer, strings.Join(contents, "\n"), len(contents))
+	if !ok {
+		return plainLineSegments(contents)
+	}
+	for i, c := range contents {
+		if len(out[i]) == 0 {
 			if c != "" {
 				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
 			} else {
 				out[i] = []RenderedSegment{}
 			}
 		}
-		return out
 	}
+	return out
+}
+
+// lexTextLines tokenises text and splits the result into lineCount lines.
+// It reports false when the lexer fails or panics.
+func lexTextLines(lexer chroma.Lexer, text string, lineCount int) (out [][]RenderedSegment, ok bool) {
+	defer func() {
+		if recover() != nil {
+			out, ok = nil, false
+		}
+	}()
+	iterator, err := lexer.Tokenise(nil, text)
+	if err != nil {
+		return nil, false
+	}
+	out = make([][]RenderedSegment, lineCount)
 	lineIdx := 0
 	appendSeg := func(idx int, text string, role TokenRole) {
 		if idx >= len(out) || text == "" {
@@ -531,23 +574,17 @@ func lexMultiLines(lexer chroma.Lexer, contents []string) [][]RenderedSegment {
 			val = val[nl+1:]
 		}
 	}
-	for i, c := range contents {
-		if len(out[i]) == 0 {
-			if c != "" {
-				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
-			} else {
-				out[i] = []RenderedSegment{}
-			}
-		}
-	}
-	return out
+	return out, true
 }
 
-func lexHunkLines(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
+// lexHunkLines returns the highlighted segments of each hunk line. oldContext
+// is nil unless an unchanged line is highlighted differently in the old file
+// (it sits inside a string there, say), in which case it holds that version.
+func lexHunkLines(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax) (perLine [][]RenderedSegment, oldContext [][]RenderedSegment) {
 	n := len(hunk.Lines)
-	perLine := make([][]RenderedSegment, n)
+	perLine = make([][]RenderedSegment, n)
 	if n == 0 {
-		return perLine
+		return perLine, nil
 	}
 	if lexer == nil {
 		for i, line := range hunk.Lines {
@@ -559,8 +596,97 @@ func lexHunkLines(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
 				}
 			}
 		}
-		return perLine
+		return perLine, nil
 	}
+	if syntax == nil || (syntax.old == nil && syntax.new == nil) {
+		return lexHunkLinesAlone(hunk, lexer), nil
+	}
+
+	// Highlighting from the full text: look each line up by its number. A
+	// line the full text does not account for falls back to the hunk alone.
+	var alone [][]RenderedSegment
+	fallback := func(i int) []RenderedSegment {
+		if alone == nil {
+			alone = lexHunkLinesAlone(hunk, lexer)
+		}
+		return alone[i]
+	}
+	for i, line := range hunk.Lines {
+		switch line.Kind {
+		case DiffLineAdd:
+			if segs, ok := syntaxLine(syntax.new, line.NewLine, line.Content); ok {
+				perLine[i] = segs
+			} else {
+				perLine[i] = fallback(i)
+			}
+		case DiffLineRemove:
+			if segs, ok := syntaxLine(syntax.old, line.OldLine, line.Content); ok {
+				perLine[i] = segs
+			} else {
+				perLine[i] = fallback(i)
+			}
+		case DiffLineContext:
+			newSegs, newOK := syntaxLine(syntax.new, line.NewLine, line.Content)
+			oldSegs, oldOK := syntaxLine(syntax.old, line.OldLine, line.Content)
+			switch {
+			case newOK:
+				perLine[i] = newSegs
+			case oldOK:
+				perLine[i] = oldSegs
+			default:
+				perLine[i] = fallback(i)
+			}
+			if newOK && oldOK && !sameSegments(oldSegs, newSegs) {
+				if oldContext == nil {
+					oldContext = make([][]RenderedSegment, n)
+				}
+				oldContext[i] = oldSegs
+			}
+		}
+	}
+	return perLine, oldContext
+}
+
+// syntaxLine looks up a line's segments in a file's highlighting, checking
+// that they spell the line being drawn.
+func syntaxLine(lines [][]RenderedSegment, number int, content string) ([]RenderedSegment, bool) {
+	if number <= 0 || number > len(lines) {
+		return nil, false
+	}
+	segs := lines[number-1]
+	rest := strings.TrimRight(content, "\r")
+	for _, seg := range segs {
+		if !strings.HasPrefix(rest, seg.Text) {
+			return nil, false
+		}
+		rest = rest[len(seg.Text):]
+	}
+	if rest != "" {
+		return nil, false
+	}
+	if segs == nil {
+		segs = []RenderedSegment{}
+	}
+	return segs, true
+}
+
+func sameSegments(a, b []RenderedSegment) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// lexHunkLinesAlone highlights a hunk from its own lines, without the rest of
+// the file: each side is lexed as if the hunk's first line began the file.
+func lexHunkLinesAlone(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
+	n := len(hunk.Lines)
+	perLine := make([][]RenderedSegment, n)
 
 	var oldIndices, newIndices []int
 	var oldContents, newContents []string
@@ -629,15 +755,20 @@ func renderedLineFromLexedDiffLine(line DiffLine, segs []RenderedSegment) Render
 	}
 }
 
-func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled bool) []hunkRenderedBlock {
-	lexed := lexHunkLines(hunk, lexer)
+func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled bool, syntax *fileSyntax) []hunkRenderedBlock {
+	lexed, oldContext := lexHunkLines(hunk, lexer, syntax)
 	blocks := make([]hunkRenderedBlock, 0, len(hunk.Lines))
 	for idx := 0; idx < len(hunk.Lines); {
 		line := hunk.Lines[idx]
 		switch line.Kind {
 		case DiffLineContext:
 			rendered := renderedLineFromLexedDiffLine(line, lexed[idx])
-			blocks = append(blocks, hunkRenderedBlock{Shared: &rendered})
+			block := hunkRenderedBlock{Shared: &rendered}
+			if oldContext != nil && oldContext[idx] != nil {
+				old := renderedLineFromLexedDiffLine(line, oldContext[idx])
+				block.SharedOld = &old
+			}
+			blocks = append(blocks, block)
 			idx++
 		case DiffLineRemove:
 			removes := make([]RenderedDiffLine, 0, 4)
@@ -970,8 +1101,8 @@ func sideBySideMetrics(rows []SideBySideRenderedRow) (leftNumWidth int, rightNum
 		}
 	}
 
-	leftNumWidth = len(strconv.Itoa(maxLeftLine))
-	rightNumWidth = len(strconv.Itoa(maxRightLine))
+	leftNumWidth = gutterLeadWidth + len(strconv.Itoa(maxLeftLine))
+	rightNumWidth = gutterLeadWidth + len(strconv.Itoa(maxRightLine))
 	return leftNumWidth, rightNumWidth, leftMax, rightMax
 }
 
@@ -1028,8 +1159,14 @@ func lineNumberWidths(lines []RenderedDiffLine) (oldWidth int, newWidth int) {
 			maxNew = line.NewLine
 		}
 	}
-	return len(strconv.Itoa(maxOld)), len(strconv.Itoa(maxNew))
+	return gutterLeadWidth + len(strconv.Itoa(maxOld)), len(strconv.Itoa(maxNew))
 }
+
+// gutterLeadWidth is a blank column kept at the left edge of each gutter (the
+// unified gutter, and each pane's in the split layout), in front of the first
+// line number. The bar that marks selected lines is drawn there, so it never
+// covers a digit.
+const gutterLeadWidth = 1
 
 func lineNumberText(number int, width int) string {
 	if number <= 0 {
@@ -1049,21 +1186,6 @@ func prefixRoleForLine(kind RenderedLineKind) (TokenRole, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func chooseLexer(file *DiffFile) chroma.Lexer {
-	path := file.NewPath
-	if path == "" {
-		path = file.OldPath
-	}
-	if path == "" {
-		return nil
-	}
-	lexer := lexers.Match(path)
-	if lexer == nil {
-		return nil
-	}
-	return chroma.Coalesce(lexer)
 }
 
 func lexLineSegments(lexer chroma.Lexer, content string) []RenderedSegment {
@@ -1213,23 +1335,28 @@ func renderedLineText(line RenderedDiffLine) string {
 	return builder.String()
 }
 
+// tokenRoleFromChroma maps a chroma token type to a role. Chroma's InCategory
+// compares thousands (every Literal* is one category), so literals are told
+// apart by sub-category (hundreds) instead.
 func tokenRoleFromChroma(token chroma.TokenType) TokenRole {
 	switch {
 	case token == chroma.CommentPreproc || token == chroma.CommentPreprocFile:
 		return TokenRoleSyntaxPreprocessor
 	case token.InCategory(chroma.Comment):
 		return TokenRoleSyntaxComment
-	case token.InCategory(chroma.LiteralString):
-		switch token {
-		case chroma.LiteralStringRegex:
-			return TokenRoleSyntaxRegex
-		case chroma.LiteralStringEscape:
-			return TokenRoleSyntaxStringEscape
-		default:
-			return TokenRoleSyntaxString
-		}
-	case token.InCategory(chroma.LiteralNumber):
+	case token.InSubCategory(chroma.LiteralNumber):
 		return TokenRoleSyntaxNumber
+	case token == chroma.LiteralStringRegex:
+		return TokenRoleSyntaxRegex
+	case token == chroma.LiteralStringEscape || token == chroma.LiteralStringInterpol:
+		return TokenRoleSyntaxStringEscape
+	case token == chroma.LiteralStringSymbol:
+		return TokenRoleSyntaxConstant
+	case token.InCategory(chroma.Literal):
+		// Strings, dates, and plain Literal (such as YAML plain scalars).
+		return TokenRoleSyntaxString
+	case token.InCategory(chroma.Generic):
+		return tokenRoleFromGeneric(token)
 	case token == chroma.NameConstant || token == chroma.KeywordConstant:
 		return TokenRoleSyntaxConstant
 	case token == chroma.NameBuiltin || token == chroma.NameBuiltinPseudo:
@@ -1257,6 +1384,31 @@ func tokenRoleFromChroma(token chroma.TokenType) TokenRole {
 		return TokenRoleSyntaxKeyword
 	case token.InCategory(chroma.Name):
 		return TokenRoleSyntaxIdentifier
+	default:
+		return TokenRoleSyntaxPlain
+	}
+}
+
+func tokenRoleFromGeneric(token chroma.TokenType) TokenRole {
+	switch token {
+	case chroma.GenericHeading:
+		return TokenRoleSyntaxHeading
+	case chroma.GenericSubheading:
+		return TokenRoleSyntaxSubheading
+	case chroma.GenericEmph, chroma.GenericUnderline:
+		return TokenRoleSyntaxEmphasis
+	case chroma.GenericStrong:
+		return TokenRoleSyntaxStrong
+	case chroma.GenericInserted:
+		return TokenRoleSyntaxInserted
+	case chroma.GenericDeleted:
+		return TokenRoleSyntaxDeleted
+	case chroma.GenericPrompt:
+		return TokenRoleSyntaxPrompt
+	case chroma.GenericOutput:
+		return TokenRoleSyntaxOutput
+	case chroma.GenericError, chroma.GenericTraceback:
+		return TokenRoleSyntaxError
 	default:
 		return TokenRoleSyntaxPlain
 	}

@@ -104,7 +104,7 @@ func TestSnapshotAsideSeenFiles(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
 	a := appFixture(tt)
 	a.markSeen()
-	t.AssertSnapshot(tt, a, 110, 26, "Seen file strikethrough, progress, colored statistics, and unused-space hatch")
+	t.AssertSnapshot(tt, a, 110, 26, "Seen file strikethrough, progress, and colored statistics")
 }
 
 func TestAsideThemeMenuDoesNotInterruptComposition(tt *testing.T) {

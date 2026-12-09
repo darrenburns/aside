@@ -217,7 +217,7 @@ func TestShouldRenderSideDivider(tt *testing.T) {
 	require.False(tt, shouldRenderSideDivider(SideBySideRenderedRow{}))
 }
 
-func TestSideDividerStyle_UsesHatchStyleWhenRightIsEmpty(tt *testing.T) {
+func TestSideDividerStyle_PlainBackgroundWhenRightIsEmpty(tt *testing.T) {
 	theme, ok := t.GetTheme(t.CurrentThemeName())
 	require.True(tt, ok)
 
@@ -230,16 +230,13 @@ func TestSideDividerStyle_UsesHatchStyleWhenRightIsEmpty(tt *testing.T) {
 
 	style, ok := view.sideDividerStyle(line)
 	require.True(tt, ok)
+	require.Nil(tt, style.BackgroundColor)
 
-	expectedHatch := view.styleForRole(TokenRoleDiffHatch)
-	if expectedHatch.ForegroundColor == nil || !expectedHatch.ForegroundColor.IsSet() {
-		require.Nil(tt, style.ForegroundColor)
-		return
-	}
+	removeFg, ok := view.Palette.StyleForRole(TokenRoleLineNumberRemove)
+	require.True(tt, ok)
 	require.NotNil(tt, style.ForegroundColor)
-	expectedFg := expectedHatch.ForegroundColor.ColorAt(1, 1, 0, 0)
-	actualFg := style.ForegroundColor.ColorAt(1, 1, 0, 0)
-	require.Equal(tt, expectedFg, actualFg)
+	expectedFg := removeFg.Foreground.WithAlpha(removeFg.Foreground.Alpha() * 0.24)
+	require.Equal(tt, expectedFg, style.ForegroundColor.ColorAt(1, 1, 0, 0))
 }
 
 func TestSideDividerStyle_DraggingEmphasizesDividerColumn(tt *testing.T) {

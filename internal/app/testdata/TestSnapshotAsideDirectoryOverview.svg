@@ -127,7 +127,7 @@
   <rect x="974.0" y="8.0" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="982.4" y="8.0" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="990.8" y="8.0" width="8.4" height="19.6" fill="#131C2A"/>
-  <text x="16.4" y="17.8" fill="#A9DFFB">ASIDE</text>
+  <text x="16.4" y="17.8" fill="#A9DFFB">Aside</text>
   <text x="75.2" y="17.8" fill="#F5F5F6">Improve</text>
   <text x="142.4" y="17.8" fill="#F5F5F6">empty</text>
   <text x="192.8" y="17.8" fill="#F5F5F6">states</text>
@@ -249,12 +249,12 @@
   <rect x="974.0" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="982.4" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="990.8" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
-  <text x="16.4" y="37.4" fill="#8EA2BA">Changes</text>
-  <text x="83.6" y="37.4" fill="#8EA2BA">·</text>
-  <text x="100.4" y="37.4" fill="#8EA2BA">5</text>
-  <text x="192.8" y="37.4" fill="#43E6B0">+12</text>
-  <text x="226.4" y="37.4" fill="#FF647C">−2</text>
-  <path d="M 255.8000 27.6000 L 255.8000 47.2000" fill="none" stroke="#0B111A" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="24.8" y="37.4" fill="#8EA2BA">Changes</text>
+  <text x="92.0" y="37.4" fill="#8EA2BA">·</text>
+  <text x="108.8" y="37.4" fill="#8EA2BA">5</text>
+  <text x="184.4" y="37.4" fill="#43E6B0">+12</text>
+  <text x="218.0" y="37.4" fill="#FF647C">−2</text>
+  <rect x="251.60" y="27.60" width="1.05" height="19.60" fill="#3A6585"/>
   <text x="268.4" y="37.4" class="bold" fill="#F5F5F6">internal/app/</text>
   <text x="873.2" y="37.4" fill="#43E6B0">+9</text>
   <text x="898.4" y="37.4" fill="#FF647C">−2</text>
@@ -378,21 +378,11 @@
   <rect x="974.0" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="16.4" y="57.0" fill="#43E6B0">1/5</text>
-  <text x="50.0" y="57.0" fill="#43E6B0">seen</text>
-  <text x="92.0" y="57.0" fill="#43E6B0">·</text>
-  <text x="108.8" y="57.0" fill="#43E6B0">20%</text>
-  <path d="M 255.8000 47.2000 L 255.8000 66.8000" fill="none" stroke="#111822" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="57.0" fill="#161F2A">╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="360.8" y="57.0" fill="#161F2B">╱╱╱</text>
-  <text x="386.0" y="57.0" fill="#151F2B">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="503.6" y="57.0" fill="#15202B">╱╱╱╱╱</text>
-  <text x="545.6" y="57.0" fill="#15202C">╱╱╱╱╱╱╱╱╱</text>
-  <text x="621.2" y="57.0" fill="#14202C">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="738.8" y="57.0" fill="#14202D">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="856.4" y="57.0" fill="#13202D">╱╱╱╱╱╱╱╱╱</text>
-  <text x="932.0" y="57.0" fill="#13202E">╱╱╱╱╱</text>
-  <text x="974.0" y="57.0" fill="#13212E">╱╱╱</text>
+  <text x="24.8" y="57.0" fill="#43E6B0">1/5</text>
+  <text x="58.4" y="57.0" fill="#43E6B0">seen</text>
+  <text x="100.4" y="57.0" fill="#43E6B0">·</text>
+  <text x="117.2" y="57.0" fill="#43E6B0">20%</text>
+  <rect x="251.60" y="47.20" width="1.05" height="19.60" fill="#3A6383"/>
   <rect x="8.0" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -511,20 +501,10 @@
   <rect x="974.0" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="66.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="8.0" y="76.6" fill="#F5F5F6">▼</text>
-  <text x="24.8" y="76.6" fill="#8EA2BA">cmd/aside/</text>
-  <text x="226.4" y="76.6" fill="#8EA2BA">+2</text>
-  <path d="M 255.8000 66.8000 L 255.8000 86.4000" fill="none" stroke="#17202B" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="76.6" fill="#161F2A">╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="352.4" y="76.6" fill="#161F2B">╱╱╱</text>
-  <text x="377.6" y="76.6" fill="#151F2B">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="495.2" y="76.6" fill="#15202B">╱╱╱╱╱</text>
-  <text x="537.2" y="76.6" fill="#15202C">╱╱╱╱╱╱╱╱╱</text>
-  <text x="612.8" y="76.6" fill="#14202C">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="730.4" y="76.6" fill="#14202D">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="848.0" y="76.6" fill="#13202D">╱╱╱╱╱╱╱╱╱</text>
-  <text x="923.6" y="76.6" fill="#13202E">╱╱╱╱╱</text>
-  <text x="965.6" y="76.6" fill="#13212E">╱╱╱╱</text>
+  <text x="16.4" y="76.6" fill="#F5F5F6">▼</text>
+  <text x="33.2" y="76.6" fill="#8EA2BA">cmd/aside/</text>
+  <text x="218.0" y="76.6" fill="#8EA2BA">+2</text>
+  <rect x="251.60" y="66.80" width="1.05" height="19.60" fill="#396181"/>
   <rect x="8.0" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -642,13 +622,12 @@
   <rect x="974.0" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="86.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 12.2000 96.2000 L 16.4000 96.2000 M 12.2000 86.4000 L 12.2000 96.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 16.4000 96.2000 L 24.8000 96.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="41.6" y="96.2" class="bold" fill="#FFD166">M</text>
-  <text x="58.4" y="96.2" fill="#F5F5F6">main.go</text>
-  <text x="226.4" y="96.2" fill="#43E6B0">+2</text>
-  <path d="M 255.8000 86.4000 L 255.8000 106.0000" fill="none" stroke="#1D2733" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="96.2" fill="#161F2A">╱╱</text>
+  <path d="M 20.6000 96.2000 L 24.8000 96.2000 M 20.6000 86.4000 L 20.6000 96.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <path d="M 24.8000 96.2000 L 33.2000 96.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="50.0" y="96.2" class="bold" fill="#FFD166">M</text>
+  <text x="66.8" y="96.2" fill="#F5F5F6">main.go</text>
+  <text x="218.0" y="96.2" fill="#43E6B0">+2</text>
+  <rect x="251.60" y="86.40" width="1.05" height="19.60" fill="#395F7F"/>
   <rect x="276.80" y="86.40" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="86.40" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="293.6" y="96.2" class="bold" fill="#F5F5F6">Directory</text>
@@ -712,8 +691,7 @@
   <text x="923.6" y="96.2" fill="#43E6B0">+9</text>
   <text x="948.8" y="96.2" fill="#FF647C">−2</text>
   <rect x="974.00" y="86.40" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="96.2" fill="#13212E">╱╱</text>
-  <rect x="8.0" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
+  <rect x="8.0" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
   <rect x="24.8" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
   <rect x="33.2" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
@@ -741,7 +719,7 @@
   <rect x="218.0" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
   <rect x="226.4" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
   <rect x="234.8" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
-  <rect x="243.2" y="106.0" width="8.4" height="19.6" fill="#5CC8FF"/>
+  <rect x="243.2" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="251.6" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="260.0" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="268.4" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -830,16 +808,14 @@
   <rect x="974.0" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="106.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="8.0" y="115.8" fill="#0B111A">▼</text>
-  <text x="24.8" y="115.8" fill="#0B111A">internal/app/</text>
-  <text x="201.2" y="115.8" fill="#0B111A">+9</text>
-  <text x="226.4" y="115.8" fill="#0B111A">−2</text>
-  <path d="M 255.8000 106.0000 L 255.8000 125.6000" fill="none" stroke="#232E3C" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="115.8" fill="#161F2A">╱╱</text>
+  <text x="16.4" y="115.8" fill="#0B111A">▼</text>
+  <text x="33.2" y="115.8" fill="#0B111A">internal/app/</text>
+  <text x="192.8" y="115.8" fill="#0B111A">+9</text>
+  <text x="218.0" y="115.8" fill="#0B111A">−2</text>
+  <rect x="251.60" y="106.00" width="1.05" height="19.60" fill="#395E7D"/>
   <rect x="276.80" y="106.00" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="106.00" width="6.30" height="19.60" fill="#0B111A"/>
   <rect x="974.00" y="106.00" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="115.8" fill="#13212E">╱╱</text>
   <rect x="8.0" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -957,21 +933,19 @@
   <rect x="974.0" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 12.2000 135.4000 L 16.4000 135.4000 M 12.2000 125.6000 L 12.2000 135.4000 M 12.2000 135.4000 L 12.2000 145.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 16.4000 135.4000 L 24.8000 135.4000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="24.8" y="135.4" fill="#F5F5F6">▼</text>
-  <text x="41.6" y="135.4" fill="#8EA2BA">sub/</text>
-  <text x="201.2" y="135.4" fill="#8EA2BA">+1</text>
-  <text x="226.4" y="135.4" fill="#8EA2BA">−1</text>
-  <path d="M 255.8000 125.6000 L 255.8000 145.2000" fill="none" stroke="#293544" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="135.4" fill="#161F2A">╱╱</text>
+  <path d="M 20.6000 135.4000 L 24.8000 135.4000 M 20.6000 125.6000 L 20.6000 135.4000 M 20.6000 135.4000 L 20.6000 145.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <path d="M 24.8000 135.4000 L 33.2000 135.4000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="33.2" y="135.4" fill="#F5F5F6">▼</text>
+  <text x="50.0" y="135.4" fill="#8EA2BA">sub/</text>
+  <text x="192.8" y="135.4" fill="#8EA2BA">+1</text>
+  <text x="218.0" y="135.4" fill="#8EA2BA">−1</text>
+  <rect x="251.60" y="125.60" width="1.05" height="19.60" fill="#395C7B"/>
   <rect x="276.80" y="125.60" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="125.60" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="135.4" fill="#8EA2BA">internal</text>
   <text x="377.6" y="135.4" fill="#5D738C">▸</text>
   <text x="394.4" y="135.4" class="bold" fill="#F5F5F6">app/</text>
   <rect x="974.00" y="125.60" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="135.4" fill="#13212E">╱╱</text>
   <rect x="8.0" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1089,15 +1063,14 @@
   <rect x="974.0" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="145.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 12.2000 145.2000 L 12.2000 164.8000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 29.0000 155.0000 L 33.2000 155.0000 M 29.0000 145.2000 L 29.0000 155.0000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 33.2000 155.0000 L 41.6000 155.0000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="58.4" y="155.0" class="bold" fill="#FFD166">M</text>
-  <text x="75.2" y="155.0" class="strikethrough" fill="#F5F5F6">helper.go</text>
-  <text x="201.2" y="155.0" fill="#43E6B0">+1</text>
-  <text x="226.4" y="155.0" fill="#FF647C">−1</text>
-  <path d="M 255.8000 145.2000 L 255.8000 164.8000" fill="none" stroke="#2F3D4D" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="155.0" fill="#161F2A">╱╱</text>
+  <path d="M 20.6000 145.2000 L 20.6000 164.8000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <path d="M 37.4000 155.0000 L 41.6000 155.0000 M 37.4000 145.2000 L 37.4000 155.0000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <path d="M 41.6000 155.0000 L 50.0000 155.0000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="66.8" y="155.0" class="bold" fill="#FFD166">M</text>
+  <text x="83.6" y="155.0" class="strikethrough" fill="#F5F5F6">helper.go</text>
+  <text x="192.8" y="155.0" fill="#43E6B0">+1</text>
+  <text x="218.0" y="155.0" fill="#FF647C">−1</text>
+  <rect x="251.60" y="145.20" width="1.05" height="19.60" fill="#385A79"/>
   <rect x="276.80" y="145.20" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="145.20" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="155.0" fill="#8EA2BA">3</text>
@@ -1118,7 +1091,6 @@
   <path d="M 587.6000 155.0000 L 596.0000 155.0000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 596.0000 155.0000 L 604.4000 155.0000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <rect x="974.00" y="145.20" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="155.0" fill="#13212E">╱╱</text>
   <rect x="8.0" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1236,15 +1208,14 @@
   <rect x="974.0" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 12.2000 174.6000 L 16.4000 174.6000 M 12.2000 164.8000 L 12.2000 174.6000 M 12.2000 174.6000 L 12.2000 184.4000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 16.4000 174.6000 L 24.8000 174.6000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="41.6" y="174.6" class="bold" fill="#FFD166">M</text>
-  <text x="58.4" y="174.6" fill="#F5F5F6">app.go</text>
-  <text x="176.0" y="174.6" fill="#7AC7FF">●1</text>
-  <text x="201.2" y="174.6" fill="#43E6B0">+4</text>
-  <text x="226.4" y="174.6" fill="#FF647C">−1</text>
-  <path d="M 255.8000 164.8000 L 255.8000 184.4000" fill="none" stroke="#364455" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="174.6" fill="#161F2A">╱╱</text>
+  <path d="M 20.6000 174.6000 L 24.8000 174.6000 M 20.6000 164.8000 L 20.6000 174.6000 M 20.6000 174.6000 L 20.6000 184.4000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <path d="M 24.8000 174.6000 L 33.2000 174.6000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="50.0" y="174.6" class="bold" fill="#FFD166">M</text>
+  <text x="66.8" y="174.6" fill="#F5F5F6">app.go</text>
+  <text x="167.6" y="174.6" fill="#7AC7FF">●1</text>
+  <text x="192.8" y="174.6" fill="#43E6B0">+4</text>
+  <text x="218.0" y="174.6" fill="#FF647C">−1</text>
+  <rect x="251.60" y="164.80" width="1.05" height="19.60" fill="#385876"/>
   <rect x="276.80" y="164.80" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="164.80" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="174.6" fill="#43E6B0">1</text>
@@ -1253,7 +1224,6 @@
   <text x="386.0" y="174.6" fill="#FFD166">2</text>
   <text x="402.8" y="174.6" fill="#FFD166">modified</text>
   <rect x="974.00" y="164.80" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="174.6" fill="#13212E">╱╱</text>
   <rect x="8.0" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1371,13 +1341,12 @@
   <rect x="974.0" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 12.2000 194.2000 L 16.4000 194.2000 M 12.2000 184.4000 L 12.2000 194.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 16.4000 194.2000 L 24.8000 194.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="41.6" y="194.2" class="bold" fill="#43E6B0">A</text>
-  <text x="58.4" y="194.2" fill="#F5F5F6">empty_state.go</text>
-  <text x="226.4" y="194.2" fill="#43E6B0">+4</text>
-  <path d="M 255.8000 184.4000 L 255.8000 204.0000" fill="none" stroke="#3C4B5E" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="194.2" fill="#161F2A">╱╱</text>
+  <path d="M 20.6000 194.2000 L 24.8000 194.2000 M 20.6000 184.4000 L 20.6000 194.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <path d="M 24.8000 194.2000 L 33.2000 194.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
+  <text x="50.0" y="194.2" class="bold" fill="#43E6B0">A</text>
+  <text x="66.8" y="194.2" fill="#F5F5F6">empty_state.go</text>
+  <text x="218.0" y="194.2" fill="#43E6B0">+4</text>
+  <rect x="251.60" y="184.40" width="1.05" height="19.60" fill="#385674"/>
   <rect x="276.80" y="184.40" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="184.40" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="194.2" fill="#43E6B0">1/3</text>
@@ -1395,7 +1364,6 @@
   <path d="M 503.6000 194.2000 L 512.0000 194.2000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 512.0000 194.2000 L 520.4000 194.2000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="974.00" y="184.40" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="194.2" fill="#13212E">╱╱</text>
   <rect x="8.0" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1513,18 +1481,16 @@
   <rect x="974.0" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="204.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="24.8" y="213.8" class="bold" fill="#FFD166">M</text>
-  <text x="41.6" y="213.8" fill="#F5F5F6">README.md</text>
-  <text x="226.4" y="213.8" fill="#43E6B0">+1</text>
-  <path d="M 255.8000 204.0000 L 255.8000 223.6000" fill="none" stroke="#425266" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="213.8" fill="#161F2A">╱╱</text>
+  <text x="33.2" y="213.8" class="bold" fill="#FFD166">M</text>
+  <text x="50.0" y="213.8" fill="#F5F5F6">README.md</text>
+  <text x="218.0" y="213.8" fill="#43E6B0">+1</text>
+  <rect x="251.60" y="204.00" width="1.05" height="19.60" fill="#375472"/>
   <rect x="276.80" y="204.00" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="204.00" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="213.8" fill="#7AC7FF">●</text>
   <text x="318.8" y="213.8" fill="#7AC7FF">1</text>
   <text x="335.6" y="213.8" fill="#7AC7FF">open</text>
   <rect x="974.00" y="204.00" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="213.8" fill="#13212E">╱╱</text>
   <rect x="8.0" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1642,12 +1608,10 @@
   <rect x="974.0" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="223.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 223.6000 L 255.8000 243.2000" fill="none" stroke="#485A6E" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="233.4" fill="#161F2A">╱╱</text>
+  <rect x="251.60" y="223.60" width="1.05" height="19.60" fill="#375270"/>
   <rect x="276.80" y="223.60" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="223.60" width="6.30" height="19.60" fill="#0B111A"/>
   <rect x="974.00" y="223.60" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="233.4" fill="#13212E">╱╱</text>
   <rect x="8.0" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1765,8 +1729,7 @@
   <rect x="974.0" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="243.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 243.2000 L 255.8000 262.8000" fill="none" stroke="#4E6177" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="253.0" fill="#161F2A">╱╱</text>
+  <rect x="251.60" y="243.20" width="1.05" height="19.60" fill="#37516E"/>
   <rect x="276.80" y="243.20" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="243.20" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="253.0" fill="#50ADDD">[</text>
@@ -1786,7 +1749,6 @@
   <text x="755.6" y="253.0" fill="#8EA2BA">y</text>
   <text x="764.0" y="253.0" fill="#353D49">]</text>
   <rect x="974.00" y="243.20" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="253.0" fill="#13212E">╱╱</text>
   <rect x="8.0" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1904,9 +1866,7 @@
   <rect x="974.0" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="262.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 262.8000 L 255.8000 282.4000" fill="none" stroke="#54687F" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="272.6" fill="#161F2A">╱</text>
-  <text x="268.4" y="272.6" fill="#161F2B">╱</text>
+  <rect x="251.60" y="262.80" width="1.05" height="19.60" fill="#364F6C"/>
   <rect x="276.80" y="262.80" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="262.80" width="6.30" height="19.60" fill="#0B111A"/>
   <path d="M 302.0000 272.6000 L 310.4000 272.6000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
@@ -1988,7 +1948,6 @@
   <path d="M 940.4000 272.6000 L 948.8000 272.6000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 948.8000 272.6000 L 957.2000 272.6000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="974.00" y="262.80" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="272.6" fill="#13212E">╱╱</text>
   <rect x="8.0" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2106,14 +2065,11 @@
   <rect x="974.0" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="282.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 282.4000 L 255.8000 302.0000" fill="none" stroke="#5A6F88" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="292.2" fill="#161F2B">╱╱</text>
+  <rect x="251.60" y="282.40" width="1.05" height="19.60" fill="#364D6A"/>
   <rect x="276.80" y="282.40" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="282.40" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="292.2" class="bold" fill="#8EA2BA">Contents</text>
   <rect x="974.00" y="282.40" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="292.2" fill="#13212E">╱</text>
-  <text x="990.8" y="292.2" fill="#12212E">╱</text>
   <rect x="8.0" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2231,7 +2187,6 @@
   <rect x="974.0" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="302.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 8.0000 311.8000 L 16.4000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 16.4000 311.8000 L 24.8000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 24.8000 311.8000 L 33.2000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 33.2000 311.8000 L 41.6000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
@@ -2259,9 +2214,7 @@
   <path d="M 218.0000 311.8000 L 226.4000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 226.4000 311.8000 L 234.8000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 234.8000 311.8000 L 243.2000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 243.2000 311.8000 L 251.6000 311.8000" fill="none" stroke="#2E445C" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <path d="M 255.8000 302.0000 L 255.8000 321.6000" fill="none" stroke="#5A6F88" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="311.8" fill="#161F2B">╱╱</text>
+  <rect x="251.60" y="302.00" width="1.05" height="19.60" fill="#354B67"/>
   <rect x="276.80" y="302.00" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="302.00" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="311.8" fill="#5CC8FF">▸</text>
@@ -2274,7 +2227,6 @@
   <path d="M 940.4000 311.8000 L 948.8000 311.8000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 948.8000 311.8000 L 957.2000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <rect x="974.00" y="302.00" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="311.8" fill="#12212E">╱╱</text>
   <rect x="8.0" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2392,14 +2344,12 @@
   <rect x="974.0" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="321.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="16.4" y="331.4" fill="#8EA2BA">Comments</text>
-  <text x="92.0" y="331.4" fill="#8EA2BA">·</text>
-  <text x="108.8" y="331.4" fill="#8EA2BA">1</text>
-  <text x="192.8" y="331.4" fill="#7AC7FF">1</text>
-  <text x="209.6" y="331.4" fill="#7AC7FF">open</text>
-  <path d="M 255.8000 321.6000 L 255.8000 341.2000" fill="none" stroke="#54687F" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="331.4" fill="#161F2B">╱</text>
-  <text x="268.4" y="331.4" fill="#151F2B">╱</text>
+  <text x="24.8" y="331.4" fill="#8EA2BA">Comments</text>
+  <text x="100.4" y="331.4" fill="#8EA2BA">·</text>
+  <text x="117.2" y="331.4" fill="#8EA2BA">1</text>
+  <text x="184.4" y="331.4" fill="#7AC7FF">1</text>
+  <text x="201.2" y="331.4" fill="#7AC7FF">open</text>
+  <rect x="251.60" y="321.60" width="1.05" height="19.60" fill="#324863"/>
   <rect x="276.80" y="321.60" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="321.60" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="331.4" class="bold" fill="#FFD166">M</text>
@@ -2414,7 +2364,6 @@
   <path d="M 940.4000 331.4000 L 948.8000 331.4000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 948.8000 331.4000 L 957.2000 331.4000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <rect x="974.00" y="321.60" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="331.4" fill="#12212E">╱╱</text>
   <rect x="8.0" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2532,10 +2481,9 @@
   <rect x="974.0" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="341.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="16.4" y="351.0" class="bold" fill="#8EA2BA">internal/app/app.go</text>
-  <text x="234.8" y="351.0" fill="#8EA2BA">1</text>
-  <path d="M 255.8000 341.2000 L 255.8000 360.8000" fill="none" stroke="#4E6177" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="351.0" fill="#151F2B">╱╱</text>
+  <text x="24.8" y="351.0" class="bold" fill="#8EA2BA">internal/app/app.go</text>
+  <text x="226.4" y="351.0" fill="#8EA2BA">1</text>
+  <rect x="251.60" y="341.20" width="1.05" height="19.60" fill="#30455E"/>
   <rect x="276.80" y="341.20" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="341.20" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="351.0" class="bold" fill="#43E6B0">A</text>
@@ -2547,8 +2495,6 @@
   <path d="M 940.4000 351.0000 L 948.8000 351.0000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 948.8000 351.0000 L 957.2000 351.0000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <rect x="974.00" y="341.20" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="351.0" fill="#12212E">╱</text>
-  <text x="990.8" y="351.0" fill="#12212F">╱</text>
   <rect x="8.0" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2666,11 +2612,10 @@
   <rect x="974.0" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="24.8" y="370.6" fill="#F5F5F6">NEW</text>
-  <text x="58.4" y="370.6" fill="#F5F5F6">4–5</text>
-  <text x="209.6" y="370.6" fill="#7AC7FF">open</text>
-  <path d="M 255.8000 360.8000 L 255.8000 380.4000" fill="none" stroke="#485A6E" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="370.6" fill="#151F2B">╱╱</text>
+  <text x="33.2" y="370.6" fill="#F5F5F6">NEW</text>
+  <text x="66.8" y="370.6" fill="#F5F5F6">4–5</text>
+  <text x="201.2" y="370.6" fill="#7AC7FF">open</text>
+  <rect x="251.60" y="360.80" width="1.05" height="19.60" fill="#2D425A"/>
   <rect x="276.80" y="360.80" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="360.80" width="6.30" height="19.60" fill="#0B111A"/>
   <path d="M 302.0000 370.6000 L 310.4000 370.6000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
@@ -2752,7 +2697,6 @@
   <path d="M 940.4000 370.6000 L 948.8000 370.6000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 948.8000 370.6000 L 957.2000 370.6000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="974.00" y="360.80" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="370.6" fill="#12212F">╱╱</text>
   <rect x="8.0" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2870,13 +2814,12 @@
   <rect x="974.0" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="24.8" y="390.2" fill="#8EA2BA">Finding</text>
-  <text x="92.0" y="390.2" fill="#8EA2BA">·</text>
-  <text x="108.8" y="390.2" fill="#8EA2BA">Keep</text>
-  <text x="150.8" y="390.2" fill="#8EA2BA">review</text>
-  <text x="209.6" y="390.2" fill="#8EA2BA">wid…</text>
-  <path d="M 255.8000 380.4000 L 255.8000 400.0000" fill="none" stroke="#425266" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="390.2" fill="#151F2B">╱╱</text>
+  <text x="33.2" y="390.2" fill="#8EA2BA">Finding</text>
+  <text x="100.4" y="390.2" fill="#8EA2BA">·</text>
+  <text x="117.2" y="390.2" fill="#8EA2BA">Keep</text>
+  <text x="159.2" y="390.2" fill="#8EA2BA">review</text>
+  <text x="218.0" y="390.2" fill="#8EA2BA">w…</text>
+  <rect x="251.60" y="380.40" width="1.05" height="19.60" fill="#2B3F56"/>
   <rect x="276.80" y="380.40" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="380.40" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="390.2" class="bold" fill="#8EA2BA">Comments</text>
@@ -2884,7 +2827,6 @@
   <text x="402.8" y="390.2" class="bold" fill="#8EA2BA">this</text>
   <text x="444.8" y="390.2" class="bold" fill="#8EA2BA">directory</text>
   <rect x="974.00" y="380.40" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="390.2" fill="#12212F">╱╱</text>
   <rect x="8.0" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3002,8 +2944,7 @@
   <rect x="974.0" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 400.0000 L 255.8000 419.6000" fill="none" stroke="#3C4B5E" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="409.8" fill="#151F2B">╱╱</text>
+  <rect x="251.60" y="400.00" width="1.05" height="19.60" fill="#293C52"/>
   <rect x="276.80" y="400.00" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="400.00" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="409.8" fill="#7AC7FF">●</text>
@@ -3017,7 +2958,6 @@
   <text x="680.0" y="409.8" fill="#8EA2BA">DiffView.</text>
   <text x="923.6" y="409.8" fill="#7AC7FF">open</text>
   <rect x="974.00" y="400.00" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="409.8" fill="#12212F">╱╱</text>
   <rect x="8.0" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3135,8 +3075,7 @@
   <rect x="974.0" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="419.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 419.6000 L 255.8000 439.2000" fill="none" stroke="#364455" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="429.4" fill="#151F2B">╱╱</text>
+  <rect x="251.60" y="419.60" width="1.05" height="19.60" fill="#26394E"/>
   <rect x="276.80" y="419.60" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="419.60" width="6.30" height="19.60" fill="#0B111A"/>
   <path d="M 302.0000 429.4000 L 310.4000 429.4000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
@@ -3218,7 +3157,6 @@
   <path d="M 940.4000 429.4000 L 948.8000 429.4000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 948.8000 429.4000 L 957.2000 429.4000" fill="none" stroke="#324153" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <rect x="974.00" y="419.60" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="429.4" fill="#12212F">╱╱</text>
   <rect x="8.0" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3336,8 +3274,7 @@
   <rect x="974.0" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="439.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 439.2000 L 255.8000 458.8000" fill="none" stroke="#2F3D4D" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="449.0" fill="#151F2B">╱╱</text>
+  <rect x="251.60" y="439.20" width="1.05" height="19.60" fill="#243649"/>
   <rect x="276.80" y="439.20" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="439.20" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="449.0" class="bold" fill="#5CC8FF">Enter</text>
@@ -3349,7 +3286,6 @@
   <text x="722.0" y="449.0" fill="#8EA2BA">dir</text>
   <text x="755.6" y="449.0" fill="#8EA2BA">seen</text>
   <rect x="974.00" y="439.20" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="449.0" fill="#12212F">╱╱</text>
   <rect x="8.0" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3467,8 +3403,7 @@
   <rect x="974.0" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="458.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 458.8000 L 255.8000 478.4000" fill="none" stroke="#293544" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="468.6" fill="#151F2B">╱╱</text>
+  <rect x="251.60" y="458.80" width="1.05" height="19.60" fill="#213345"/>
   <rect x="276.80" y="458.80" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="458.80" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="468.6" class="bold" fill="#5CC8FF">u</text>
@@ -3480,7 +3415,6 @@
   <text x="705.2" y="468.6" fill="#8EA2BA">dir</text>
   <text x="738.8" y="468.6" fill="#8EA2BA">path</text>
   <rect x="974.00" y="458.80" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="468.6" fill="#12212F">╱╱</text>
   <rect x="8.0" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3598,12 +3532,10 @@
   <rect x="974.0" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="478.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 478.4000 L 255.8000 498.0000" fill="none" stroke="#232E3C" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="488.2" fill="#151F2B">╱╱</text>
+  <rect x="251.60" y="478.40" width="1.05" height="19.60" fill="#1F3141"/>
   <rect x="276.80" y="478.40" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="478.40" width="6.30" height="19.60" fill="#0B111A"/>
   <rect x="974.00" y="478.40" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="488.2" fill="#12212F">╱╱</text>
   <rect x="8.0" y="498.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="498.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="498.0" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3721,8 +3653,7 @@
   <rect x="974.0" y="498.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="498.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="498.0" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 498.0000 L 255.8000 517.6000" fill="none" stroke="#1D2733" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="507.8" fill="#151F2B">╱╱</text>
+  <rect x="251.60" y="498.00" width="1.05" height="19.60" fill="#1C2E3D"/>
   <rect x="276.80" y="498.00" width="8.40" height="19.60" fill="#3E7295"/>
   <rect x="276.80" y="498.00" width="6.30" height="19.60" fill="#0B111A"/>
   <rect x="285.20" y="515.15" width="8.40" height="2.45" fill="#3E7295"/>
@@ -3808,7 +3739,6 @@
   <rect x="957.20" y="515.15" width="8.40" height="2.45" fill="#3E7295"/>
   <rect x="965.60" y="515.15" width="8.40" height="2.45" fill="#3E7295"/>
   <rect x="974.00" y="498.00" width="2.10" height="19.60" fill="#3E7295"/>
-  <text x="982.4" y="507.8" fill="#12212F">╱╱</text>
   <rect x="8.0" y="517.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="517.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="517.6" width="8.4" height="19.6" fill="#0B111A"/>
@@ -3927,17 +3857,7 @@
   <rect x="974.0" y="517.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="517.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="517.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 517.6000 L 255.8000 537.2000" fill="none" stroke="#17202B" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="527.4" fill="#151F2B">╱╱╱╱╱</text>
-  <text x="302.0" y="527.4" fill="#15202B">╱╱╱╱╱</text>
-  <text x="344.0" y="527.4" fill="#15202C">╱╱╱╱╱╱╱╱╱</text>
-  <text x="419.6" y="527.4" fill="#14202C">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="537.2" y="527.4" fill="#14202D">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="654.8" y="527.4" fill="#13202D">╱╱╱╱╱╱╱╱╱</text>
-  <text x="730.4" y="527.4" fill="#13202E">╱╱╱╱╱</text>
-  <text x="772.4" y="527.4" fill="#13212E">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="890.0" y="527.4" fill="#12212E">╱╱╱</text>
-  <text x="915.2" y="527.4" fill="#12212F">╱╱╱╱╱╱╱╱╱╱</text>
+  <rect x="251.60" y="517.60" width="1.05" height="19.60" fill="#1A2B38"/>
   <rect x="8.0" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
@@ -4056,17 +3976,7 @@
   <rect x="974.0" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 537.2000 L 255.8000 556.8000" fill="none" stroke="#111822" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="547.0" fill="#151F2B">╱╱╱╱</text>
-  <text x="293.6" y="547.0" fill="#15202B">╱╱╱╱╱</text>
-  <text x="335.6" y="547.0" fill="#15202C">╱╱╱╱╱╱╱╱╱</text>
-  <text x="411.2" y="547.0" fill="#14202C">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="528.8" y="547.0" fill="#14202D">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="646.4" y="547.0" fill="#13202D">╱╱╱╱╱╱╱╱╱</text>
-  <text x="722.0" y="547.0" fill="#13202E">╱╱╱╱╱</text>
-  <text x="764.0" y="547.0" fill="#13212E">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="881.6" y="547.0" fill="#12212E">╱╱╱</text>
-  <text x="906.8" y="547.0" fill="#12212F">╱╱╱╱╱╱╱╱╱╱╱</text>
+  <rect x="251.60" y="537.20" width="1.05" height="19.60" fill="#172834"/>
   <rect x="8.0" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="24.8" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
@@ -4185,17 +4095,7 @@
   <rect x="974.0" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="982.4" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="990.8" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <path d="M 255.8000 556.8000 L 255.8000 576.4000" fill="none" stroke="#0B111A" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="260.0" y="566.6" fill="#151F2B">╱╱╱</text>
-  <text x="285.2" y="566.6" fill="#15202B">╱╱╱╱╱</text>
-  <text x="327.2" y="566.6" fill="#15202C">╱╱╱╱╱╱╱╱╱</text>
-  <text x="402.8" y="566.6" fill="#14202C">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="520.4" y="566.6" fill="#14202D">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="638.0" y="566.6" fill="#13202D">╱╱╱╱╱╱╱╱╱</text>
-  <text x="713.6" y="566.6" fill="#13202E">╱╱╱╱╱</text>
-  <text x="755.6" y="566.6" fill="#13212E">╱╱╱╱╱╱╱╱╱╱╱╱╱╱</text>
-  <text x="873.2" y="566.6" fill="#12212E">╱╱╱</text>
-  <text x="898.4" y="566.6" fill="#12212F">╱╱╱╱╱╱╱╱╱╱╱╱</text>
+  <rect x="251.60" y="556.80" width="1.05" height="19.60" fill="#152530"/>
   <rect x="8.0" y="576.4" width="8.4" height="19.6" fill="#27516A"/>
   <rect x="16.4" y="576.4" width="8.4" height="19.6" fill="#27516A"/>
   <rect x="24.8" y="576.4" width="8.4" height="19.6" fill="#27516A"/>

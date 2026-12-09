@@ -232,7 +232,12 @@ func (a *Aside) applyCursor() {
 			continue
 		}
 		a.selectCode(section.Code)
-		section.Code.SelectLines(max(lo, section.Start)-section.Start, min(hi, section.Start+n-1)-section.Start)
+		first, last := max(lo, section.Start)-section.Start, min(hi, section.Start+n-1)-section.Start
+		if a.lineCursor {
+			section.Code.SelectLines(first, last)
+		} else {
+			section.Code.SelectHunk(first, last)
+		}
 		return
 	}
 }

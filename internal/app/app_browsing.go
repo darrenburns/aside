@@ -98,6 +98,7 @@ func (a *Aside) toggleWrap() {
 // derive from that state, so they are refreshed here rather than in Build.
 func (a *Aside) bump() {
 	a.syncOverviewLists()
+	a.syncAwaitingShimmer()
 	a.version.Update(func(v int) int { return v + 1 })
 }
 func (a *Aside) toggleSidebar() {
@@ -122,6 +123,16 @@ func (a *Aside) escape() {
 	if a.cancelDiscard() {
 		return
 	}
+	// A prompt that was left open without the keyboard closes first.
+	if a.searching.Peek() {
+		a.closeDiffSearch()
+		return
+	}
+	if a.jumping.Peek() {
+		a.closeJumpToLine()
+		return
+	}
+	a.filtering.Set(false)
 	if a.filter.GetText() != "" {
 		a.clearFilter()
 		return

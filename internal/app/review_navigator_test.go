@@ -135,7 +135,6 @@ func TestReviewNavigatorRetainsIdentityAcrossIncomingUpdates(tt *testing.T) {
 	r, err = a.store.Publish(r.ID, "agent", []AnnotationInput{annotation(r, "incoming")}, true)
 	require.NoError(tt, err)
 	a.receiveReview(r)
-	a.selectReviewEntry(r.Threads[1])
 	require.Len(tt, a.reviewList.GetItems(), 2, "incoming changes wait until composition finishes")
 	require.Equal(tt, selected, a.activeThread)
 	require.Equal(tt, "Unsent reply", a.editor.GetText())

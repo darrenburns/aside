@@ -14,10 +14,13 @@ type asideStatusBar struct {
 	t.Text
 	app   *Aside
 	theme t.ThemeData
+	// composerBlurred is set while a composer is open but focus is elsewhere.
+	composerBlurred bool
 }
 
 func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 	s.theme = ctx.Theme()
+	s.composerBlurred = s.app.editing.Get() && !composerHasFocus(ctx)
 	s.Text = t.Text{Content: " ", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1), BackgroundColor: s.theme.Surface}}
 	return s
 }
@@ -86,6 +89,9 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 		// Validation messages matter most while the editor is open.
 		if context == "" {
 			context = anchorSummary(a.pending) + " · Ctrl+U/D scrolls diff"
+		}
+		if s.composerBlurred && a.status.Get() == "" {
+			context = "Comment still open · Esc returns to it · Ctrl+S saves it"
 		}
 	}
 	if !a.standby() && !reviewing && !a.editing.Get() && !a.searching.Get() && !a.jumping.Get() && a.showingOverview() {

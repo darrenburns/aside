@@ -105,7 +105,7 @@ func TestThemePalette_SyntaxOverrides_KanagawaPartialOverride(tt *testing.T) {
 		TokenRoleSyntaxIdentifier:   theme.Text,
 		TokenRoleSyntaxConstant:     t.Hex("#FFA066"),
 		TokenRoleSyntaxBuiltin:      theme.Info,
-		TokenRoleSyntaxPreprocessor: t.Hex("#E46876"),
+		TokenRoleSyntaxPreprocessor: t.Hex("#938AA9"),
 		TokenRoleSyntaxAttribute:    t.Hex("#FFA066"),
 		TokenRoleSyntaxParameter:    t.Hex("#B8B4D0"),
 		TokenRoleSyntaxString:       theme.Success,
@@ -133,26 +133,30 @@ func TestThemePalette_SyntaxOverrides_KanagawaPartialOverride(tt *testing.T) {
 	require.True(tt, commentStyle.Italic)
 }
 
-func TestThemePalette_SyntaxOverrides_LightThemesUseReadableProfile(tt *testing.T) {
+func TestThemePalette_LightThemesUseLegibleThemeColours(tt *testing.T) {
 	for _, themeName := range lightOverrideThemeNames() {
 		themeName := themeName
 		tt.Run(themeName, func(tt *testing.T) {
 			theme, ok := t.GetTheme(themeName)
 			require.True(tt, ok)
+			require.True(tt, theme.IsLight)
 
 			palette := NewThemePalette(theme)
-			expected := expectedLightReadableSyntaxForegrounds(theme)
-
-			for _, role := range syntaxOverrideRoles() {
-				style := mustRoleStyle(tt, palette, role)
-				require.Equal(tt, expected[role], style.Foreground)
+			backgrounds := paletteBackgrounds(theme)
+			// The main roles are the theme's own colours, darkened only as
+			// far as legibility on a pale background needs.
+			for role, want := range map[TokenRole]t.Color{
+				TokenRoleSyntaxPlain:      theme.Text,
+				TokenRoleSyntaxIdentifier: theme.Text,
+				TokenRoleSyntaxKeyword:    backgrounds.legible(theme.Accent),
+				TokenRoleSyntaxFunction:   backgrounds.legible(theme.Secondary),
+				TokenRoleSyntaxString:     backgrounds.legible(theme.Success),
+			} {
+				require.Equalf(tt, want, mustRoleStyle(tt, palette, role).Foreground, "role %d", role)
 			}
 
-			keywordStyle := mustRoleStyle(tt, palette, TokenRoleSyntaxKeyword)
-			require.True(tt, keywordStyle.Bold)
-
-			commentStyle := mustRoleStyle(tt, palette, TokenRoleSyntaxComment)
-			require.True(tt, commentStyle.Italic)
+			require.True(tt, mustRoleStyle(tt, palette, TokenRoleSyntaxKeyword).Bold)
+			require.True(tt, mustRoleStyle(tt, palette, TokenRoleSyntaxComment).Italic)
 		})
 	}
 }
@@ -162,11 +166,122 @@ func TestThemePalette_SyntaxOverrides_DarkThemeStructuralSyntaxUsesSharedProfile
 	require.True(tt, ok)
 
 	palette := NewThemePalette(theme)
-	expected := expectedDarkThemeSyntaxForegrounds(theme)
-	for _, role := range syntaxOverrideRoles() {
-		style := mustRoleStyle(tt, palette, role)
-		require.Equal(tt, expected[role], style.Foreground)
+	backgrounds := paletteBackgrounds(theme)
+	for role, want := range map[TokenRole]t.Color{
+		TokenRoleSyntaxPlain:       theme.Text,
+		TokenRoleSyntaxIdentifier:  theme.Text,
+		TokenRoleSyntaxKeyword:     backgrounds.legible(theme.Accent),
+		TokenRoleSyntaxFunction:    backgrounds.legible(theme.Secondary),
+		TokenRoleSyntaxString:      backgrounds.legible(theme.Success),
+		TokenRoleSyntaxComment:     theme.TextMuted,
+		TokenRoleSyntaxOperator:    expectedDarkThemeOperatorForeground(theme),
+		TokenRoleSyntaxPunctuation: expectedDarkThemePunctuationForeground(theme),
+	} {
+		require.Equalf(tt, want, mustRoleStyle(tt, palette, role).Foreground, "role %d", role)
 	}
+}
+
+func paletteBackgrounds(theme t.ThemeData) syntaxBackgrounds {
+	return syntaxBackgrounds{
+		plain:   theme.Background,
+		added:   theme.Background.Blend(theme.Success, 0.14),
+		removed: theme.Background.Blend(theme.Error, 0.14),
+	}
+}
+
+// The pairs of roles that sit side by side in code and must not look alike.
+var distinctSyntaxRolePairs = [][2]TokenRole{
+	{TokenRoleSyntaxType, TokenRoleSyntaxBuiltin},
+	{TokenRoleSyntaxFunction, TokenRoleSyntaxParameter},
+	{TokenRoleSyntaxKeyword, TokenRoleSyntaxNumber},
+	{TokenRoleSyntaxKeyword, TokenRoleSyntaxType},
+	{TokenRoleSyntaxKeyword, TokenRoleSyntaxFunction},
+	{TokenRoleSyntaxKeyword, TokenRoleSyntaxString},
+	{TokenRoleSyntaxKeyword, TokenRoleSyntaxTag},
+	{TokenRoleSyntaxType, TokenRoleSyntaxFunction},
+	{TokenRoleSyntaxType, TokenRoleSyntaxString},
+	{TokenRoleSyntaxFunction, TokenRoleSyntaxString},
+	{TokenRoleSyntaxString, TokenRoleSyntaxNumber},
+	{TokenRoleSyntaxString, TokenRoleSyntaxRegex},
+	{TokenRoleSyntaxString, TokenRoleSyntaxStringEscape},
+	{TokenRoleSyntaxString, TokenRoleSyntaxTag},
+	{TokenRoleSyntaxParameter, TokenRoleSyntaxIdentifier},
+	{TokenRoleSyntaxPreprocessor, TokenRoleSyntaxComment},
+}
+
+func TestThemePalette_AsideThemesKeepRolesDistinctAndLegible(tt *testing.T) {
+	for _, definition := range asideThemes {
+		tt.Run(definition.Name, func(tt *testing.T) {
+			theme, ok := t.GetTheme(definition.Name)
+			require.True(tt, ok)
+			palette := NewThemePalette(theme)
+			backgrounds := paletteBackgrounds(theme)
+
+			for _, pair := range distinctSyntaxRolePairs {
+				first := mustRoleStyle(tt, palette, pair[0]).Foreground
+				second := mustRoleStyle(tt, palette, pair[1]).Foreground
+				require.GreaterOrEqualf(tt, colorDeltaE(first, second), syntaxMinDistance,
+					"roles %d (%s) and %d (%s) look alike", pair[0], first.Hex(), pair[1], second.Hex())
+			}
+
+			for role := firstSyntaxRole; role <= lastSyntaxRole; role++ {
+				foreground := mustRoleStyle(tt, palette, role).Foreground
+				require.GreaterOrEqualf(tt, foreground.ContrastRatio(backgrounds.plain), syntaxMinContrast, "role %d on the background", role)
+				require.GreaterOrEqualf(tt, foreground.ContrastRatio(backgrounds.added), syntaxMinDiffContrast, "role %d on an added line", role)
+				require.GreaterOrEqualf(tt, foreground.ContrastRatio(backgrounds.removed), syntaxMinDiffContrast, "role %d on a removed line", role)
+			}
+
+			// Directives must not borrow the error colour.
+			preprocessor := mustRoleStyle(tt, palette, TokenRoleSyntaxPreprocessor).Foreground
+			require.Greater(tt, colorDeltaE(preprocessor, theme.Error), syntaxMinDistance)
+		})
+	}
+}
+
+func TestThemePalette_PreprocessorIsNotTheErrorColour(tt *testing.T) {
+	for _, name := range []string{t.ThemeNameTokyoNight, t.ThemeNameKanagawa, t.ThemeNameGalaxy, t.ThemeNameDracula, t.ThemeNameCatppuccinLatte, t.ThemeNameKanagawaLotus} {
+		theme, ok := t.GetTheme(name)
+		require.True(tt, ok)
+		preprocessor := mustRoleStyle(tt, NewThemePalette(theme), TokenRoleSyntaxPreprocessor).Foreground
+		require.Greaterf(tt, colorDeltaE(preprocessor, theme.Error), syntaxMinDistance, "theme %s", name)
+		require.Greaterf(tt, colorDeltaE(preprocessor, theme.ErrorText), syntaxMinDistance, "theme %s", name)
+	}
+}
+
+func TestThemePalette_LightThemesKeepKeyRolesDistinct(tt *testing.T) {
+	for _, themeName := range lightOverrideThemeNames() {
+		theme, ok := t.GetTheme(themeName)
+		require.True(tt, ok)
+		palette := NewThemePalette(theme)
+		for _, pair := range [][2]TokenRole{
+			{TokenRoleSyntaxType, TokenRoleSyntaxBuiltin},
+			{TokenRoleSyntaxFunction, TokenRoleSyntaxParameter},
+			{TokenRoleSyntaxKeyword, TokenRoleSyntaxNumber},
+		} {
+			first := mustRoleStyle(tt, palette, pair[0]).Foreground
+			second := mustRoleStyle(tt, palette, pair[1]).Foreground
+			require.NotEqualf(tt, first, second, "theme %s roles %d and %d", themeName, pair[0], pair[1])
+		}
+	}
+}
+
+func TestThemePalette_MarkupRolesCarryAttributes(tt *testing.T) {
+	theme, ok := t.GetTheme(themeLantern)
+	require.True(tt, ok)
+	palette := NewThemePalette(theme)
+
+	require.True(tt, mustRoleStyle(tt, palette, TokenRoleSyntaxHeading).Bold)
+	require.True(tt, mustRoleStyle(tt, palette, TokenRoleSyntaxSubheading).Bold)
+	require.True(tt, mustRoleStyle(tt, palette, TokenRoleSyntaxStrong).Bold)
+	require.True(tt, mustRoleStyle(tt, palette, TokenRoleSyntaxEmphasis).Italic)
+	require.Equal(tt, theme.SuccessText, mustRoleStyle(tt, palette, TokenRoleSyntaxInserted).Foreground)
+	require.Equal(tt, theme.ErrorText, mustRoleStyle(tt, palette, TokenRoleSyntaxDeleted).Foreground)
+
+	// The diff renderer draws a role's attributes, not only its colour.
+	style := DiffView{Palette: palette}.styleForRole(TokenRoleSyntaxStrong)
+	require.True(tt, style.Bold)
+	style = DiffView{Palette: palette}.styleForRole(TokenRoleSyntaxEmphasis)
+	require.True(tt, style.Italic)
 }
 
 func TestThemePalette_SyntaxOverrides_DoNotAffectNonSyntaxRoles(tt *testing.T) {
@@ -198,7 +313,13 @@ func TestThemePalette_SyntaxOverrides_LightThemeSyntaxReadabilityFloor(tt *testi
 			for _, role := range syntaxOverrideRoles() {
 				style := mustRoleStyle(tt, palette, role)
 				ratio := style.Foreground.ContrastRatio(theme.Background)
-				require.GreaterOrEqualf(tt, ratio, 3.0, "theme=%s role=%d", themeName, role)
+				// Roles drawn in the theme's own text colour are as legible
+				// as the theme makes them; derived colours meet the target.
+				floor := syntaxMinContrast
+				if style.Foreground == theme.Text {
+					floor = 3.0
+				}
+				require.GreaterOrEqualf(tt, ratio, floor, "theme=%s role=%d", themeName, role)
 			}
 		})
 	}
@@ -246,52 +367,7 @@ func lightOverrideThemeNames() []string {
 		t.ThemeNameRosePineDawn,
 		t.ThemeNameSolarizedLight,
 		t.ThemeNameTokyoNightDay,
-	}
-}
-
-func expectedLightReadableSyntaxForegrounds(theme t.ThemeData) map[TokenRole]t.Color {
-	return map[TokenRole]t.Color{
-		TokenRoleSyntaxPlain:        theme.Text,
-		TokenRoleSyntaxKeyword:      theme.AccentText,
-		TokenRoleSyntaxType:         theme.PrimaryText,
-		TokenRoleSyntaxFunction:     theme.SecondaryText,
-		TokenRoleSyntaxIdentifier:   theme.Text,
-		TokenRoleSyntaxConstant:     theme.WarningText,
-		TokenRoleSyntaxBuiltin:      theme.InfoText,
-		TokenRoleSyntaxPreprocessor: theme.ErrorText,
-		TokenRoleSyntaxAttribute:    theme.PrimaryText,
-		TokenRoleSyntaxParameter:    theme.SecondaryText,
-		TokenRoleSyntaxString:       theme.SuccessText,
-		TokenRoleSyntaxNumber:       theme.WarningText,
-		TokenRoleSyntaxRegex:        theme.WarningText,
-		TokenRoleSyntaxStringEscape: theme.WarningText,
-		TokenRoleSyntaxTag:          theme.AccentText,
-		TokenRoleSyntaxComment:      theme.TextMuted.Blend(theme.Text, 0.4),
-		TokenRoleSyntaxOperator:     theme.Text,
-		TokenRoleSyntaxPunctuation:  theme.Text,
-	}
-}
-
-func expectedDarkThemeSyntaxForegrounds(theme t.ThemeData) map[TokenRole]t.Color {
-	return map[TokenRole]t.Color{
-		TokenRoleSyntaxPlain:        theme.Text,
-		TokenRoleSyntaxKeyword:      theme.Accent,
-		TokenRoleSyntaxType:         theme.Primary,
-		TokenRoleSyntaxFunction:     theme.Secondary,
-		TokenRoleSyntaxIdentifier:   theme.Text,
-		TokenRoleSyntaxConstant:     theme.Warning,
-		TokenRoleSyntaxBuiltin:      theme.Primary,
-		TokenRoleSyntaxPreprocessor: theme.Error,
-		TokenRoleSyntaxAttribute:    theme.Info,
-		TokenRoleSyntaxParameter:    theme.Secondary,
-		TokenRoleSyntaxString:       theme.Success,
-		TokenRoleSyntaxNumber:       theme.Accent,
-		TokenRoleSyntaxRegex:        theme.Warning,
-		TokenRoleSyntaxStringEscape: theme.Warning,
-		TokenRoleSyntaxTag:          theme.Accent,
-		TokenRoleSyntaxComment:      theme.TextMuted,
-		TokenRoleSyntaxOperator:     expectedDarkThemeOperatorForeground(theme),
-		TokenRoleSyntaxPunctuation:  expectedDarkThemePunctuationForeground(theme),
+		t.ThemeNameKanagawaLotus,
 	}
 }
 
@@ -320,7 +396,6 @@ func expectedDarkThemePunctuationForeground(theme t.ThemeData) t.Color {
 func expectedDefaultNonSyntaxForegrounds(theme t.ThemeData) map[TokenRole]t.Color {
 	lineNumberFg := theme.TextMuted.Blend(theme.TextDisabled, 0.35)
 	hunkFg := theme.TextMuted.Blend(theme.InfoText, 0.35)
-	hatchFg := theme.Background.Blend(theme.TextDisabled, 0.13)
 	return map[TokenRole]t.Color{
 		TokenRoleOldLineNumber:     lineNumberFg,
 		TokenRoleNewLineNumber:     lineNumberFg,
@@ -332,7 +407,6 @@ func expectedDefaultNonSyntaxForegrounds(theme t.ThemeData) map[TokenRole]t.Colo
 		TokenRoleDiffFileHeader:    theme.PrimaryText,
 		TokenRoleDiffHunkHeader:    hunkFg,
 		TokenRoleDiffMeta:          theme.WarningText,
-		TokenRoleDiffHatch:         hatchFg,
 	}
 }
 

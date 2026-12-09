@@ -65,40 +65,23 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 	hunkFg := theme.TextMuted.Blend(theme.InfoText, 0.35)
 	headerBg := theme.Background.Blend(theme.Primary, 0.11)
 	lineNumberFg := theme.TextMuted.Blend(theme.TextDisabled, 0.35)
-	hatchFg := theme.Background.Blend(theme.TextDisabled, 0.13)
 	addIntralineBg := theme.Background.Blend(theme.Success, 0.28)
 	removeIntralineBg := theme.Background.Blend(theme.Error, 0.28)
 
 	roleStyles := map[TokenRole]t.SpanStyle{
-		TokenRoleOldLineNumber:      {Foreground: lineNumberFg},
-		TokenRoleNewLineNumber:      {Foreground: lineNumberFg},
-		TokenRoleLineNumberAdd:      {Foreground: theme.Success},
-		TokenRoleLineNumberRemove:   {Foreground: theme.Error},
-		TokenRoleDiffPrefixAdd:      {Foreground: theme.Success},
-		TokenRoleDiffPrefixRemove:   {Foreground: theme.Error},
-		TokenRoleDiffPrefixContext:  {Foreground: theme.TextMuted},
-		TokenRoleDiffFileHeader:     {Foreground: theme.PrimaryText, Bold: true},
-		TokenRoleDiffHunkHeader:     {Foreground: hunkFg},
-		TokenRoleDiffMeta:           {Foreground: theme.WarningText, Italic: true},
-		TokenRoleDiffHatch:          {Foreground: hatchFg},
-		TokenRoleSyntaxPlain:        {Foreground: theme.Text},
-		TokenRoleSyntaxKeyword:      {Foreground: theme.Accent, Bold: true},
-		TokenRoleSyntaxType:         {Foreground: theme.Primary},
-		TokenRoleSyntaxFunction:     {Foreground: theme.Secondary},
-		TokenRoleSyntaxIdentifier:   {Foreground: theme.Text},
-		TokenRoleSyntaxConstant:     {Foreground: theme.Warning},
-		TokenRoleSyntaxBuiltin:      {Foreground: theme.Primary},
-		TokenRoleSyntaxPreprocessor: {Foreground: theme.Error},
-		TokenRoleSyntaxAttribute:    {Foreground: theme.Info},
-		TokenRoleSyntaxParameter:    {Foreground: theme.Secondary},
-		TokenRoleSyntaxString:       {Foreground: theme.Success},
-		TokenRoleSyntaxNumber:       {Foreground: theme.Accent},
-		TokenRoleSyntaxRegex:        {Foreground: theme.Warning},
-		TokenRoleSyntaxStringEscape: {Foreground: theme.Warning},
-		TokenRoleSyntaxTag:          {Foreground: theme.Accent},
-		TokenRoleSyntaxComment:      {Foreground: theme.TextMuted, Italic: true},
-		TokenRoleSyntaxOperator:     {Foreground: theme.Text},
-		TokenRoleSyntaxPunctuation:  {Foreground: theme.Text},
+		TokenRoleOldLineNumber:     {Foreground: lineNumberFg},
+		TokenRoleNewLineNumber:     {Foreground: lineNumberFg},
+		TokenRoleLineNumberAdd:     {Foreground: theme.Success},
+		TokenRoleLineNumberRemove:  {Foreground: theme.Error},
+		TokenRoleDiffPrefixAdd:     {Foreground: theme.Success},
+		TokenRoleDiffPrefixRemove:  {Foreground: theme.Error},
+		TokenRoleDiffPrefixContext: {Foreground: theme.TextMuted},
+		TokenRoleDiffFileHeader:    {Foreground: theme.PrimaryText, Bold: true},
+		TokenRoleDiffHunkHeader:    {Foreground: hunkFg},
+		TokenRoleDiffMeta:          {Foreground: theme.WarningText, Italic: true},
+	}
+	for role, style := range defaultSyntaxRoleStyles(theme, addBg, removeBg) {
+		roleStyles[role] = style
 	}
 	applySyntaxThemeOverrides(theme, roleStyles)
 

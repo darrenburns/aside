@@ -27,7 +27,7 @@ func TestAsideThemesReadability(tt *testing.T) {
 			}
 			require.GreaterOrEqual(tt, theme.SelectionText.ContrastRatio(theme.ActiveCursor), 4.5, "focused navigator row")
 			palette := NewThemePalette(theme)
-			for role := TokenRoleSyntaxPlain; role <= TokenRoleSyntaxPunctuation; role++ {
+			for role := firstSyntaxRole; role <= lastSyntaxRole; role++ {
 				style, exists := palette.StyleForRole(role)
 				require.True(tt, exists)
 				for _, background := range []t.Color{theme.Background, theme.Background.Blend(theme.Success, .14), theme.Background.Blend(theme.Error, .14)} {

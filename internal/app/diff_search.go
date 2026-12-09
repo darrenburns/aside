@@ -67,11 +67,20 @@ func (a *Aside) closeDiffSearch() {
 	if !a.searching.Peek() {
 		return
 	}
+	a.endDiffSearch()
+	t.RequestFocus(viewerScrollID)
+}
+
+// endDiffSearch closes the search without moving focus, for when focus has
+// already gone somewhere else.
+func (a *Aside) endDiffSearch() {
+	if !a.searching.Peek() {
+		return
+	}
 	a.searching.Set(false)
 	a.searchMatches = nil
 	a.searchIndex = 0
 	a.bump()
-	t.RequestFocus(viewerScrollID)
 }
 
 func (a *Aside) openJumpToLine() {
@@ -95,9 +104,17 @@ func (a *Aside) closeJumpToLine() {
 	if !a.jumping.Peek() {
 		return
 	}
+	a.endJumpToLine()
+	t.RequestFocus(viewerScrollID)
+}
+
+// endJumpToLine closes the prompt without moving focus, as endDiffSearch does.
+func (a *Aside) endJumpToLine() {
+	if !a.jumping.Peek() {
+		return
+	}
 	a.jumping.Set(false)
 	a.bump()
-	t.RequestFocus(viewerScrollID)
 }
 
 func (a *Aside) updateSearchMatches(jumpToFirst bool) {
@@ -346,6 +363,7 @@ func (a *Aside) buildViewerPromptBar(theme t.ThemeData) t.Widget {
 				a.updateSearchMatches(true)
 				a.bump()
 			},
+			Blur: a.promptBlurred(a.endDiffSearch),
 			ExtraKeybinds: []t.Keybind{
 				{Key: "enter", Name: "Next match", Action: func() { a.stepSearchMatch(1) }},
 				{Key: "down", Hidden: true, Action: func() { a.stepSearchMatch(1) }},
@@ -376,6 +394,7 @@ func (a *Aside) buildViewerPromptBar(theme t.ThemeData) t.Widget {
 			State:       a.jumpInput,
 			Placeholder: "Line number (e.g. 42 or old:42)",
 			Style:       t.Style{Width: t.Flex(1), BackgroundColor: theme.Background, ForegroundColor: theme.Text},
+			Blur:        a.promptBlurred(a.endJumpToLine),
 			ExtraKeybinds: []t.Keybind{
 				{Key: "enter", Name: "Jump", Action: func() { a.executeJumpToLine(a.jumpInput.GetText()) }},
 				{Key: "escape", Name: "Cancel", Action: a.closeJumpToLine},

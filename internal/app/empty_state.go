@@ -42,7 +42,7 @@ func (a *Aside) showingOverview() bool {
 }
 
 // buildOverviewPane wraps the centered overview or directory card over Aside's
-// full-pane hatched backdrop. Short cards center vertically and horizontally;
+// full-pane background. Short cards center vertically and horizontally;
 // tall cards expand to fill and scroll cleanly inside viewerScrollViewID.
 func (a *Aside) overviewCardInnerWidth() int {
 	vpW := a.viewerWidth.Get()
@@ -85,27 +85,17 @@ func (a *Aside) buildOverviewPane(ctx t.BuildContext, theme t.ThemeData, thumb t
 		},
 		app: a,
 	}
-	return t.Stack{
-		Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
+	return t.Column{
+		MainAlign:  t.MainAxisCenter,
+		CrossAlign: t.CrossAxisCenter,
+		Style:      t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background},
 		Children: []t.Widget{
-			t.PositionedFill(viewerEmptySpaceHatch{
-				Style:      t.Style{BackgroundColor: theme.Background},
-				Foreground: hatchGradient(theme),
-				FullFill:   true,
-			}),
-			t.Column{
-				MainAlign:  t.MainAxisCenter,
-				CrossAlign: t.CrossAxisCenter,
-				Style:      t.Style{Width: t.Flex(1), Height: t.Flex(1)},
-				Children: []t.Widget{
-					t.Scrollable{
-						ID:                  viewerScrollViewID,
-						State:               a.scroll,
-						ScrollbarThumbColor: thumb,
-						Style:               t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)},
-						Child:               scrollChild,
-					},
-				},
+			t.Scrollable{
+				ID:                  viewerScrollViewID,
+				State:               a.scroll,
+				ScrollbarThumbColor: thumb,
+				Style:               t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)},
+				Child:               scrollChild,
 			},
 		},
 	}
@@ -198,6 +188,10 @@ func (a *Aside) emptyStateTag() string {
 	default:
 		return "Empty view"
 	}
+}
+
+func (a *Aside) showingCleanTree() bool {
+	return a.showingOverview() && a.activeDir == "" && len(a.paths) == 0 && a.emptyStateTag() == "Clean tree"
 }
 
 func (a *Aside) overviewHeaderTag() string {
@@ -979,7 +973,7 @@ func (a *Aside) dirSeenProgress(dirPath string) (seen, total int) {
 }
 
 func (a *Aside) selectDir(dirPath string) {
-	if a.editing.Peek() {
+	if !a.stashComposer() {
 		if p, ok := a.treePaths[a.active]; ok {
 			a.tree.CursorPath.Set(p)
 		} else if p, ok := a.dirTreePaths[a.activeDir]; ok {

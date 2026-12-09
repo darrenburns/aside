@@ -5,8 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
 	t "github.com/darrenburns/terma"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -110,7 +108,7 @@ func (r markdownRenderer) block(n ast.Node) t.Widget {
 	case *ast.CodeBlock:
 		return r.code(node, "")
 	case *ast.Blockquote:
-		// The bar is a backdrop sized by the quoted content, like hatchedFrame.
+		// The bar is a backdrop sized by the quoted content.
 		return t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{
 			t.PositionedFill(quoteBar{Color: r.theme.TextMuted}),
 			t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 2}}, Children: r.blocks(node, false)},
@@ -137,32 +135,41 @@ func (r markdownRenderer) lines(n ast.Node) string {
 	return b.String()
 }
 
-// code highlights a fenced block when its language is known.
+// code highlights a fenced block when its language is known. The block is
+// lexed as a whole, so strings and comments that span lines are recognised;
+// a block that cannot be tokenised is shown as plain text.
 func (r markdownRenderer) code(n ast.Node, language string) t.Widget {
 	source := strings.TrimRight(r.lines(n), "\n")
-	var lexer chroma.Lexer
-	if language != "" {
-		if found := lexers.Get(language); found != nil {
-			lexer = chroma.Coalesce(found)
-		}
+	lines := strings.Split(source, "\n")
+	for i, line := range lines {
+		lines[i] = strings.ReplaceAll(safeText(line), "\t", "    ")
 	}
+	lexed := lexMultiLines(lexerForLanguage(fenceLanguage(language)), lines)
 	var rows []t.Widget
-	for _, line := range strings.Split(source, "\n") {
-		line = strings.ReplaceAll(safeText(line), "\t", "    ")
-		spans := []t.Span{t.PlainSpan(line)}
-		if lexer != nil {
-			spans = spans[:0]
-			for _, segment := range lexLineSegments(lexer, line) {
-				style, _ := r.palette.StyleForRole(segment.Role)
-				spans = append(spans, t.StyledSpan(segment.Text, style))
-			}
+	for i, line := range lines {
+		spans := make([]t.Span, 0, len(lexed[i]))
+		for _, segment := range lexed[i] {
+			style, _ := r.palette.StyleForRole(segment.Role)
+			spans = append(spans, t.StyledSpan(segment.Text, style))
 		}
 		if line == "" {
 			spans = []t.Span{t.PlainSpan(" ")}
+		} else if len(spans) == 0 {
+			spans = []t.Span{t.PlainSpan(line)}
 		}
 		rows = append(rows, t.Text{Spans: spans, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: r.theme.Text}})
 	}
 	return t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: r.theme.Background}, Children: rows}
+}
+
+// fenceLanguage is the language named on a fence, without attributes such as
+// the title in "go title=main.go" or the braces in "{.python}".
+func fenceLanguage(info string) string {
+	fields := strings.FieldsFunc(info, func(r rune) bool { return r == ' ' || r == '\t' || r == ',' || r == '{' || r == '}' })
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.TrimPrefix(fields[0], ".")
 }
 
 func (r markdownRenderer) list(list *ast.List) t.Widget {
