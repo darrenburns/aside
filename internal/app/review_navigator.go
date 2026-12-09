@@ -193,8 +193,11 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			resolvedCount++
 		}
 	}
-	open := 0
+	open, unread := 0, 0
 	for _, thread := range items {
+		if a.isThreadUnread(thread) {
+			unread++
+		}
 		if thread.Submitted && thread.Status != "resolved" {
 			open++
 		}
@@ -232,12 +235,16 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				bg, fg, muted = theme.ActiveCursor, theme.SelectionText, theme.SelectionText
 			}
 		}
+		unreadThread := a.isThreadUnread(thread)
 		status, statusColor := reviewEntryStatus(thread, theme)
+		if unreadThread {
+			status, statusColor = "● new", theme.Accent
+		}
 		if cursor && focused {
 			statusColor = theme.SelectionText
 		}
 		statusText := t.Text{Content: status, Style: t.Style{ForegroundColor: statusColor}}
-		if awaitingAgent(thread) && !(cursor && focused) {
+		if !unreadThread && awaitingAgent(thread) && !(cursor && focused) {
 			statusText = a.awaitingText(status, statusColor, theme.Text)
 		}
 		label := fg
@@ -293,7 +300,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		}
 	}
 	header := t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
-		navigatorHeader{Text: t.Text{Content: "Comments", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1)}}, total: len(items), open: open, drafts: drafts, theme: theme},
+		navigatorHeader{Text: t.Text{Content: "Comments", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1)}}, total: len(items), unread: unread, open: open, drafts: drafts, theme: theme},
 	}}
 	navTop := []t.Widget{header}
 	if resolvedCount > 0 {
@@ -369,24 +376,29 @@ func spansWidth(spans []t.Span) int {
 // sheds detail rather than clipping words when the sidebar is narrow.
 type navigatorHeader struct {
 	t.Text
-	total, open, drafts int
-	theme               t.ThemeData
+	total, unread, open, drafts int
+	theme                       t.ThemeData
 }
 
 func (h navigatorHeader) Build(t.BuildContext) t.Widget { return h }
 func (h navigatorHeader) Render(ctx *t.RenderContext) {
 	// Drafts are not open yet: they reach the agent only when submitted.
 	var full, short []t.Span
-	if h.open > 0 || h.drafts == 0 {
-		full = append(full, t.ColorSpan(fmt.Sprintf("%d open", h.open), h.theme.Info))
-		short = append(short, t.ColorSpan(fmt.Sprint(h.open), h.theme.Info))
-	}
-	if h.drafts > 0 {
+	appendStat := func(f, s string, color t.Color) {
 		if len(full) > 0 {
 			full, short = append(full, t.PlainSpan(" ")), append(short, t.PlainSpan(" "))
 		}
-		full = append(full, t.ColorSpan(fmt.Sprintf("%d pending", h.drafts), h.theme.Warning))
-		short = append(short, t.ColorSpan(fmt.Sprint(h.drafts), h.theme.Warning))
+		full = append(full, t.ColorSpan(f, color))
+		short = append(short, t.ColorSpan(s, color))
+	}
+	if h.unread > 0 {
+		appendStat(fmt.Sprintf("%d new", h.unread), fmt.Sprintf("●%d", h.unread), h.theme.Accent)
+	}
+	if h.open > 0 || (h.drafts == 0 && h.unread == 0) {
+		appendStat(fmt.Sprintf("%d open", h.open), fmt.Sprint(h.open), h.theme.Info)
+	}
+	if h.drafts > 0 {
+		appendStat(fmt.Sprintf("%d pending", h.drafts), fmt.Sprint(h.drafts), h.theme.Warning)
 	}
 	variants := []struct {
 		left  string

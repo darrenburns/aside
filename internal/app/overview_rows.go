@@ -35,7 +35,7 @@ type overviewRow struct {
 	name     string
 	file     *DiffFile
 	dir      DiffTreeNodeData
-	comments [3]int // Open, draft, and resolved comments on a file or directory.
+	comments fileCommentCount // Open, draft, resolved, and unread comments on a file or directory.
 	maxChurn int    // Largest churn among sibling rows, for the proportional bar.
 	worktree worktreeEntry
 	label    string
@@ -149,7 +149,7 @@ func (a *Aside) notableFileRows() []overviewRow {
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
-		ci, cj := entries[i].row.comments[0]+entries[i].row.comments[1], entries[j].row.comments[0]+entries[j].row.comments[1]
+		ci, cj := entries[i].row.comments.open+entries[i].row.comments.draft, entries[j].row.comments.open+entries[j].row.comments.draft
 		if ci != cj {
 			return ci > cj
 		}
@@ -207,13 +207,14 @@ func (a *Aside) dirContentRows(dirPath string) []overviewRow {
 			rows = append(rows, overviewRow{kind: overviewFileRow, path: child.Path, name: child.Name, file: child.File, comments: commentCounts[child.Path], maxChurn: maxChurn})
 			continue
 		}
-		var cc [3]int
+		var cc fileCommentCount
 		prefix := child.Path + "/"
 		for path, counts := range commentCounts {
 			if strings.HasPrefix(path, prefix) {
-				cc[0] += counts[0]
-				cc[1] += counts[1]
-				cc[2] += counts[2]
+				cc.open += counts.open
+				cc.draft += counts.draft
+				cc.resolved += counts.resolved
+				cc.unread += counts.unread
 			}
 		}
 		rows = append(rows, overviewRow{kind: overviewDirRow, dir: child, comments: cc, maxChurn: maxChurn})
@@ -621,16 +622,19 @@ func (a *Aside) overviewFileSpans(row overviewRow, wide bool, theme t.ThemeData)
 
 // overviewChangeSpans is the trailing part of a file or directory row: its
 // comment badge, change counts, and a bar scaled against its siblings.
-func overviewChangeSpans(cc [3]int, add, del, maxChurn int, wide bool, theme t.ThemeData) []t.Span {
+func overviewChangeSpans(cc fileCommentCount, add, del, maxChurn int, wide bool, theme t.ThemeData) []t.Span {
 	var spans []t.Span
-	if active := cc[0] + cc[1]; active > 0 {
+	if active := cc.open + cc.draft; active > 0 {
 		badgeColor := theme.Info
-		if cc[0] == 0 {
+		switch {
+		case cc.unread > 0:
+			badgeColor = theme.Accent
+		case cc.open == 0:
 			badgeColor = theme.Warning
 		}
 		spans = append(spans, t.ColorSpan(fmt.Sprintf("●%d", active), badgeColor))
-	} else if cc[2] > 0 {
-		spans = append(spans, t.ColorSpan(fmt.Sprintf("○%d", cc[2]), theme.TextMuted))
+	} else if cc.resolved > 0 {
+		spans = append(spans, t.ColorSpan(fmt.Sprintf("○%d", cc.resolved), theme.TextMuted))
 	}
 	if add > 0 || del > 0 {
 		if len(spans) > 0 {

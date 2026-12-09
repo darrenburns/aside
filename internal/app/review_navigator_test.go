@@ -229,3 +229,97 @@ func TestSnapshotAsideReviewNavigatorNarrow(tt *testing.T) {
 	a.reviewSplit.SetPosition(.4)
 	t.AssertSnapshot(tt, a, 65, 26, "Narrow navigator wraps metadata, bounds summary height and keeps its active entry visible")
 }
+
+func TestUnreadThreadShownInNavigatorAndIntroCardConsistently(tt *testing.T) {
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{
+		{Key: "alpha", Snapshot: r.Current, Path: "alpha.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Alpha finding"},
+		{Key: "beta", Snapshot: r.Current, Path: "beta.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Beta finding"},
+	}, true)
+	require.NoError(tt, err)
+	a := NewAside(store, r, DefaultAsideInitialState())
+	// Mark only the first thread unread.
+	a.unreadThreads[r.Threads[0].ID] = r.Threads[0].Revision
+	a.bump()
+
+	screen := t.RenderToPlainString(a, 120, 32)
+	// Extract just the left sidebar (left of the divider '▏') so we assert on the Comments list directly.
+	var sidebarLines []string
+	for _, line := range strings.Split(screen, "\n") {
+		if left, _, ok := strings.Cut(line, "▏"); ok {
+			sidebarLines = append(sidebarLines, left)
+		}
+	}
+	sidebar := strings.Join(sidebarLines, "\n")
+	require.Contains(tt, screen, "● 1 new", "intro card summarizes unread thread")
+	require.Contains(tt, sidebar, "1 new", "comments list header must show unread count")
+	require.Contains(tt, sidebar, "● new", "comments list row must mark the unread thread as new")
+
+	// Focusing the unread thread clears it in both the intro card and the comments list.
+	a.focusComment(r.Threads[0].ID)
+	a.showOverview()
+	after := t.RenderToPlainString(a, 120, 32)
+	require.NotContains(tt, after, "1 new")
+	require.NotContains(tt, after, "● new")
+}
+
+func TestUnreadClearsOnUserReplySubmitReopenAndPrunesStaleState(tt *testing.T) {
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{
+		{Key: "alpha", Snapshot: r.Current, Path: "alpha.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Alpha finding"},
+		{Key: "beta", Snapshot: r.Current, Path: "beta.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Beta finding"},
+	}, true)
+	require.NoError(tt, err)
+
+	t0, t1 := r.Threads[0], r.Threads[1]
+	// Persist stale unread markers for both threads in review_state.json.
+	require.NoError(tt, store.UpdateReviewUIState(r.ID, func(st *reviewUIState) {
+		st.UnreadThreads = map[string]int{t0.ID: t0.Revision, t1.ID: t1.Revision}
+	}))
+
+	// Case A: User writes a local draft reply on t0 -> t0 must no longer appear unread.
+	r, err = store.DraftReply(r.ID, t0.ID, localUser, "Will fix")
+	require.NoError(tt, err)
+	a := NewAside(store, r, DefaultAsideInitialState())
+	require.False(tt, a.isThreadUnread(a.review.Threads[0]), "thread with a local draft reply must not be unread")
+	require.True(tt, a.isThreadUnread(a.review.Threads[1]))
+
+	// Case B: User submits feedback (t0 UpdatedBy becomes "you" with higher Revision) -> still must not be unread.
+	r, err = store.Submit(r.ID)
+	require.NoError(tt, err)
+	a.apply(r)
+	require.False(tt, a.isThreadUnread(a.review.Threads[0]), "thread last updated by local user must not be unread")
+	// Even reloading a fresh workspace with a stale unread marker must ignore it and prune review_state.json.
+	require.NoError(tt, store.UpdateReviewUIState(r.ID, func(st *reviewUIState) {
+		st.UnreadThreads = map[string]int{t0.ID: t0.Revision - 1}
+	}))
+	reopened := NewAside(store, r, DefaultAsideInitialState())
+	require.False(tt, reopened.isThreadUnread(reopened.review.Threads[0]))
+	require.Empty(tt, store.LoadReviewUIState(r.ID).UnreadThreads, "stale local-user unread marker should be pruned from review_state.json")
+
+	// Case C: Locally reopening a resolved agent thread (DraftReopen) must not resurrect unread state.
+	r, err = store.SetStatus(r.ID, t1.ID, "resolved", "agent")
+	require.NoError(tt, err)
+	r, err = store.DraftReopen(r.ID, t1.ID)
+	require.NoError(tt, err)
+	_, ok := unreadAt(r, r.Threads[1], 0)
+	require.False(tt, ok, "locally pending reopen must not count as unread agent activity")
+	reopened.unreadThreads[t1.ID] = 1
+	reopened.apply(r)
+	require.False(tt, reopened.isThreadUnread(reopened.review.Threads[1]), "pending reopen must not appear unread")
+
+	// Case D: Clicking Reply on an unread thread marks it read even if cancelled.
+	r, err = store.Reply(r.ID, t0.ID, "agent", "Updated")
+	require.NoError(tt, err)
+	reopened.receiveReview(r)
+	require.True(tt, reopened.isThreadUnread(reopened.review.Threads[0]))
+	reopened.selectFile("alpha.go")
+	reopened.activeThread = t0.ID
+	reopened.beginReply()
+	reopened.cancelComment()
+	require.False(tt, reopened.isThreadUnread(reopened.review.Threads[0]), "opening reply composer on an unread thread marks it read")
+}

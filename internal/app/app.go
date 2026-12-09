@@ -283,6 +283,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 		for tid, rev := range st.UnreadThreads {
 			w.unreadThreads[tid] = rev
 		}
+		pruneWorkspaceUnreadThreads(a.store, w)
 	}
 	w.expandedResolved = map[string]bool{}
 	w.shownOutdated = map[string]bool{}
@@ -502,9 +503,12 @@ func (a *Aside) handleControlRequest(req controlRequest) controlResponse {
 		if a.review != nil && a.review.ID == r.ID {
 			a.removeIncoming(r.ID)
 			if r.Revision > a.review.Revision && !a.isComposingOrCharSelecting() {
+				prevSnapshot := a.review.Current
+				prevRev := a.review.Revision
 				if r.IsPR() {
 					a.captured = r.Snapshots[r.Current].Head
 				}
+				a.recordIncomingUpdate(r, prevSnapshot, prevRev)
 				a.apply(r)
 			}
 			a.bump()
@@ -591,6 +595,7 @@ func (a *Aside) apply(r *Review) {
 	}
 	a.review = r
 	a.watchedRev.Store(int64(r.Revision))
+	pruneWorkspaceUnreadThreads(a.store, a.workspace)
 	a.markRead()
 	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
 		a.discarding = ""
@@ -1449,6 +1454,9 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 		a.status.Set("Use [ or ] to select a comment first")
 		return
 	}
+	if mode == composeReply {
+		a.markThreadRead(thread.ID)
+	}
 	a.pending = thread.Anchor
 	a.compose = mode
 	a.discarding = ""
@@ -1646,12 +1654,50 @@ func (a *Aside) finishRefreshPR(reviewID, previous string, background bool, r *R
 	}
 }
 
-func (a *Aside) isThreadUnread(thread ReviewThread) bool {
-	if a.unreadThreads == nil || !thread.Submitted || thread.Status == "resolved" {
+func threadIsUnread(thread ReviewThread, unread map[string]int) bool {
+	if unread == nil || !thread.Submitted || thread.Status == "resolved" || thread.PendingReopen {
 		return false
 	}
-	rev, ok := a.unreadThreads[thread.ID]
+	if len(thread.Messages) == 0 || thread.lastActor() == localUser || threadHasDraftReply(thread) {
+		return false
+	}
+	rev, ok := unread[thread.ID]
 	return ok && rev > 0 && thread.Revision >= rev
+}
+
+func pruneWorkspaceUnreadThreads(store ReviewStore, w *workspace) {
+	if w == nil || len(w.unreadThreads) == 0 || w.review == nil {
+		return
+	}
+	byID := make(map[string]ReviewThread, len(w.review.Threads))
+	for _, thread := range w.review.Threads {
+		byID[thread.ID] = thread
+	}
+	pruned := false
+	for tid := range w.unreadThreads {
+		thread, ok := byID[tid]
+		if !ok || !threadIsUnread(thread, w.unreadThreads) {
+			delete(w.unreadThreads, tid)
+			pruned = true
+		}
+	}
+	if !pruned || w.review.ID == "" {
+		return
+	}
+	var copied map[string]int
+	if len(w.unreadThreads) > 0 {
+		copied = make(map[string]int, len(w.unreadThreads))
+		for k, v := range w.unreadThreads {
+			copied[k] = v
+		}
+	}
+	_ = store.UpdateReviewUIState(w.review.ID, func(st *reviewUIState) {
+		st.UnreadThreads = copied
+	})
+}
+
+func (a *Aside) isThreadUnread(thread ReviewThread) bool {
+	return threadIsUnread(thread, a.unreadThreads)
 }
 
 func (a *Aside) markThreadRead(threadID string) {

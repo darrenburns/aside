@@ -22,18 +22,27 @@ func (r asideRoot) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	}
 }
 
-func (a *Aside) fileCommentCounts() map[string][3]int {
-	// [0]=open submitted, [1]=draft, [2]=resolved
-	counts := map[string][3]int{}
+type fileCommentCount struct {
+	open     int
+	draft    int
+	resolved int
+	unread   int
+}
+
+func (a *Aside) fileCommentCounts() map[string]fileCommentCount {
+	counts := map[string]fileCommentCount{}
 	for _, thread := range a.review.Threads {
 		c := counts[thread.Anchor.Path]
 		switch {
 		case !thread.Submitted:
-			c[1]++
+			c.draft++
 		case thread.Status == "resolved":
-			c[2]++
+			c.resolved++
 		default:
-			c[0]++
+			c.open++
+		}
+		if a.isThreadUnread(thread) {
+			c.unread++
 		}
 		counts[thread.Anchor.Path] = c
 	}
@@ -385,22 +394,25 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		var trailing []t.Span
 		if !n.IsDir {
 			cc := commentCounts[n.Path]
-			activeComments := cc[0] + cc[1]
+			activeComments := cc.open + cc.draft
 			if activeComments > 0 {
 				badgeColor := theme.Info
-				if cc[0] == 0 && cc[1] > 0 {
+				switch {
+				case cc.unread > 0:
+					badgeColor = theme.Accent
+				case cc.open == 0 && cc.draft > 0:
 					badgeColor = theme.Warning
 				}
 				if c.Active && focused {
 					badgeColor = theme.SelectionText
 				}
 				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
-			} else if cc[2] > 0 {
+			} else if cc.resolved > 0 {
 				badgeColor := theme.TextMuted
 				if c.Active && focused {
 					badgeColor = theme.SelectionText
 				}
-				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc[2]), badgeColor))
+				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc.resolved), badgeColor))
 			}
 		}
 		stats := changeStatSpans(n.Additions, n.Deletions, theme)

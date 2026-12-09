@@ -534,14 +534,22 @@ func unreadThreads(r *Review, seen int) (n int, latest time.Time) {
 	return n, latest
 }
 
+func threadHasDraftReply(thread ReviewThread) bool {
+	for _, m := range thread.Messages {
+		if m.Draft {
+			return true
+		}
+	}
+	return false
+}
+
 // unreadAt reports whether an agent changed thread after the seen revision,
 // and when.
 func unreadAt(r *Review, thread ReviewThread, seen int) (time.Time, bool) {
-	by := thread.UpdatedBy
-	if by == "" {
-		by = thread.Messages[len(thread.Messages)-1].Author
+	if !thread.Submitted || thread.Revision <= seen || thread.Status == "resolved" || thread.PendingReopen || len(thread.Messages) == 0 || threadHasDraftReply(thread) {
+		return time.Time{}, false
 	}
-	if !thread.Submitted || thread.Revision <= seen || by == localUser || thread.Status == "resolved" {
+	if thread.lastActor() == localUser {
 		return time.Time{}, false
 	}
 	if thread.Updated.IsZero() {
