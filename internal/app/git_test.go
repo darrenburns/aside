@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -201,5 +203,188 @@ func TestCaptureRenameAndSymlink(t *testing.T) {
 	doc, err := snapshotDocument(snap)
 	require.NoError(t, err)
 	require.Equal(t, "new name.go", doc.Files[0].DisplayPath)
-	require.Contains(t, snap.Files, "link")
+	require.Empty(t, snap.Files)
+	files, err := listSnapshotFiles(repo, snap)
+	require.NoError(t, err)
+	require.Contains(t, files, "link")
+	require.Contains(t, files, "new name.go")
+}
+
+func TestCaptureWorkingTreeUsesPerStepTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX git shim")
+	}
+	repo := fixtureRepo(t)
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	shimDir := t.TempDir()
+	// Both status and diff sleep 200ms (total 400ms > 300ms per-step timeout),
+	// proving each expensive step gets its own budget instead of starving later steps.
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+  *status*--porcelain=v1*|*diff*--find-renames*)
+    sleep 0.2
+    ;;
+esac
+exec %q "$@"
+`, realGit)
+	require.NoError(t, os.WriteFile(filepath.Join(shimDir, "git"), []byte(script), 0700))
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	prev := gitCaptureTimeout
+	gitCaptureTimeout = 350 * time.Millisecond
+	t.Cleanup(func() { gitCaptureTimeout = prev })
+
+	snap, fp, err := captureWorkingTreeWithFingerprint(repo)
+	require.NoError(t, err)
+	require.Contains(t, snap.Diff, "Hello, 世界")
+	require.NotEmpty(t, fp)
+}
+
+func TestListSnapshotFilesSparseAndRange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sparse index trace")
+	}
+	repo := t.TempDir()
+	repo, _ = filepath.EvalSymlinks(repo)
+	testGit(t, repo, "init", "-q")
+	testGit(t, repo, "config", "user.name", "Aside tests")
+	testGit(t, repo, "config", "user.email", "aside@example.test")
+	testGit(t, repo, "config", "commit.gpgsign", "false")
+	testGit(t, repo, "config", "core.hooksPath", "/dev/null")
+	for _, dir := range []string{"included", "excluded"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, dir), 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, dir, "file.txt"), []byte(dir+"\n"), 0600))
+	}
+	testGit(t, repo, "add", ".")
+	testGit(t, repo, "commit", "-qm", "init")
+	base := testGit(t, repo, "rev-parse", "HEAD")
+
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "included", "file.txt"), []byte("changed\n"), 0600))
+	testGit(t, repo, "add", ".")
+	testGit(t, repo, "commit", "-qm", "second")
+	head := testGit(t, repo, "rev-parse", "HEAD")
+
+	// Range snapshots list files lazily from the head commit tree.
+	store := ReviewStore{Dir: t.TempDir()}
+	rangeRev, err := openReview(store, repo, base, head, "")
+	require.NoError(t, err)
+	a := NewAside(store, rangeRev, DefaultAsideInitialState())
+	require.Equal(t, []string{"included/file.txt"}, a.paths)
+	a.toggleAllFiles()
+	require.Equal(t, []string{"excluded/file.txt", "included/file.txt"}, a.paths)
+
+	// Sparse working-tree file listing must stay sparse and omit sparse directory markers.
+	if _, err := runGit(context.Background(), repo, "sparse-checkout", "init", "--cone", "--sparse-index"); err != nil {
+		t.Skipf("git sparse-index unavailable: %v", err)
+	}
+	testGit(t, repo, "sparse-checkout", "set", "included")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "included", "new.txt"), []byte("new\n"), 0600))
+
+	tracePath := filepath.Join(t.TempDir(), "trace.perf")
+	t.Setenv("GIT_TRACE2_PERF", tracePath)
+
+	snap, err := captureWorkingTree(repo)
+	require.NoError(t, err)
+	files, err := listSnapshotFiles(repo, snap)
+	require.NoError(t, err)
+	require.Equal(t, []string{"included/file.txt", "included/new.txt"}, files)
+
+	trace, err := os.ReadFile(tracePath)
+	require.NoError(t, err)
+	require.NotContains(t, string(trace), "ensure_full_index", "lazy all-files listing must not expand a sparse index")
+}
+
+func TestCaptureWorkingTreeAvoidsFullRepoLsFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX git shim")
+	}
+	repo := fixtureRepo(t)
+	testGit(t, repo, "config", "status.showUntrackedFiles", "no")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "top-new.txt"), []byte("top\n"), 0600))
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "dir[1]", "nested"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "dir[1]", "nested", "a.txt"), []byte("nested\n"), 0600))
+
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	shimDir := t.TempDir()
+	logPath := filepath.Join(shimDir, "git.log")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nexec %q \"$@\"\n", logPath, realGit)
+	require.NoError(t, os.WriteFile(filepath.Join(shimDir, "git"), []byte(script), 0700))
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	snap, err := captureWorkingTree(repo)
+	require.NoError(t, err)
+	doc, err := snapshotDocument(snap)
+	require.NoError(t, err)
+	var paths []string
+	for _, f := range doc.Files {
+		paths = append(paths, f.DisplayPath)
+	}
+	require.Contains(t, paths, "main.go")
+	require.Contains(t, paths, "top-new.txt")
+	require.Contains(t, paths, "dir[1]/nested/a.txt")
+	require.Empty(t, snap.Files, "working-tree capture should not eagerly list every tracked file in the repository")
+
+	logged, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	for _, line := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+		if strings.Contains(line, "ls-files") {
+			require.NotContains(t, line, "--cached", "working-tree capture must not run git ls-files --cached")
+			require.Contains(t, line, " -- ", "untracked ls-files calls must be scoped to specific untracked directories")
+		}
+	}
+}
+
+func TestCaptureWorkingTreeDoesNotExpandSparseIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sparse index trace")
+	}
+	repo := t.TempDir()
+	repo, _ = filepath.EvalSymlinks(repo)
+	testGit(t, repo, "init", "-q")
+	testGit(t, repo, "config", "user.name", "Aside tests")
+	testGit(t, repo, "config", "user.email", "aside@example.test")
+	testGit(t, repo, "config", "commit.gpgsign", "false")
+	testGit(t, repo, "config", "core.hooksPath", "/dev/null")
+	for _, dir := range []string{"included", "excluded"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(repo, dir), 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, dir, "file.txt"), []byte(dir+"\n"), 0600))
+	}
+	testGit(t, repo, "add", ".")
+	testGit(t, repo, "commit", "-qm", "init")
+	if _, err := runGit(context.Background(), repo, "sparse-checkout", "init", "--cone", "--sparse-index"); err != nil {
+		t.Skipf("git sparse-index unavailable: %v", err)
+	}
+	testGit(t, repo, "sparse-checkout", "set", "included")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "included", "file.txt"), []byte("updated\n"), 0600))
+
+	tracePath := filepath.Join(t.TempDir(), "trace.perf")
+	t.Setenv("GIT_TRACE2_PERF", tracePath)
+
+	snap, err := captureWorkingTree(repo)
+	require.NoError(t, err)
+	require.Contains(t, snap.Diff, "+updated")
+
+	trace, err := os.ReadFile(tracePath)
+	require.NoError(t, err)
+	require.NotContains(t, string(trace), "ensure_full_index", "working-tree capture must not expand a sparse index")
+}
+
+func TestRunGitTimeoutReportsDeadlineExceeded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX git shim")
+	}
+	shimDir := t.TempDir()
+	script := "#!/bin/sh\nsleep 5\n"
+	require.NoError(t, os.WriteFile(filepath.Join(shimDir, "git"), []byte(script), 0700))
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := runGit(ctx, shimDir, "status")
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Contains(t, err.Error(), "timed out")
+	require.NotContains(t, err.Error(), ": :")
 }

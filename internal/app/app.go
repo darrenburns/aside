@@ -203,6 +203,8 @@ type workspace struct {
 	parsedSnapshotID    string
 	parsedDiffLen       int
 	parsedDoc           *DiffDocument
+	allFilesSnapshotID  string
+	allFilesCache       []string
 
 	reviewList          *t.ListState[ReviewThread]
 	reviewListScroll    *t.ScrollState
@@ -676,8 +678,10 @@ func (a *Aside) rebuildFiles() {
 		a.files[file.DisplayPath] = file
 	}
 	if a.allFiles.Peek() {
-		files, err := a.store.snapshotFiles(snapshot)
-		if err == nil {
+		files, err := a.loadSnapshotFiles(snapshot)
+		if err != nil {
+			a.status.Set(err.Error())
+		} else {
 			for _, path := range files {
 				if a.files[path] == nil {
 					a.files[path] = &DiffFile{DisplayPath: path}
@@ -693,6 +697,28 @@ func (a *Aside) rebuildFiles() {
 		}
 	}
 	a.filterFiles(true)
+}
+
+func (a *Aside) loadSnapshotFiles(snapshot ReviewSnapshot) ([]string, error) {
+	if len(snapshot.Files) > 0 || snapshot.FilesBlob != "" {
+		return a.store.snapshotFiles(snapshot)
+	}
+	if a.allFilesSnapshotID == snapshot.ID && a.allFilesCache != nil {
+		return a.allFilesCache, nil
+	}
+	if a.review == nil || a.review.Repo == "" {
+		return nil, nil
+	}
+	files, err := listSnapshotFiles(a.review.Repo, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if files == nil {
+		files = []string{}
+	}
+	a.allFilesSnapshotID = snapshot.ID
+	a.allFilesCache = files
+	return files, nil
 }
 
 func (a *Aside) onFilterChange() {
@@ -1522,8 +1548,7 @@ func (a *Aside) refresh() {
 			r, err := a.store.Read(reviewID)
 			return "", r, err
 		}
-		fingerprint := liveFingerprint(repo, source)
-		r, err := openLiveReview(a.store, repo, source)
+		r, fingerprint, err := openLiveReviewWithFingerprint(a.store, repo, source)
 		return fingerprint, r, err
 	}
 

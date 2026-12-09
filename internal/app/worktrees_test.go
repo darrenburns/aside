@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -575,4 +578,73 @@ func TestExplicitRepoOutsideGitStillErrors(tt *testing.T) {
 	err := run([]string{"--repo", notRepo, "--no-config"}, strings.NewReader(""), &out, &errOut)
 	require.Error(tt, err)
 	require.Contains(tt, err.Error(), "not a git repository")
+}
+
+func TestWorktreeActivityNoticesEditsInsideUntrackedDirs(tt *testing.T) {
+	_, linked := worktreeFixture(tt)
+	nested := filepath.Join(linked, "newdir", "note.txt")
+	require.NoError(tt, os.MkdirAll(filepath.Dir(nested), 0700))
+	require.NoError(tt, os.WriteFile(nested, []byte("v1\n"), 0600))
+
+	before, _, err := worktreeActivity(linked)
+	require.NoError(tt, err)
+
+	require.NoError(tt, os.WriteFile(nested, []byte("v2 updated\n"), 0600))
+	require.NoError(tt, os.Chtimes(nested, time.Now().Add(time.Minute), time.Now().Add(time.Minute)))
+	after, latest, err := worktreeActivity(linked)
+	require.NoError(tt, err)
+	require.NotEqual(tt, before, after)
+	require.WithinDuration(tt, time.Now().Add(time.Minute), latest, 2*time.Second)
+
+	// Capture and polling must agree on the fingerprint for the same checkout state.
+	_, captureFP, err := captureWorkingTreeWithFingerprint(linked)
+	require.NoError(tt, err)
+	require.Equal(tt, after, captureFP)
+}
+
+func TestWorktreeScannerBacksOffAfterActivityFailure(tt *testing.T) {
+	if runtime.GOOS == "windows" {
+		tt.Skip("POSIX git shim")
+	}
+	project, _ := worktreeFixture(tt)
+	realGit, err := exec.LookPath("git")
+	require.NoError(tt, err)
+	shimDir := tt.TempDir()
+	statusCountPath := filepath.Join(shimDir, "status.count")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+  *status*--porcelain=v1*)
+    echo 1 >> %q
+    exit 1
+    ;;
+esac
+exec %q "$@"
+`, statusCountPath, realGit)
+	require.NoError(tt, os.WriteFile(filepath.Join(shimDir, "git"), []byte(script), 0700))
+	tt.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	scanner := newWorktreeScanner(ReviewStore{Dir: tt.TempDir()}, []string{project})
+	clock := time.Now()
+	scanner.now = func() time.Time { return clock }
+	current := liveReviewID(project, "worktree")
+
+	scanner.scan(current)
+	raw, err := os.ReadFile(statusCountPath)
+	require.NoError(tt, err)
+	firstCount := len(strings.Fields(string(raw)))
+	require.GreaterOrEqual(tt, firstCount, 1)
+
+	// Even after the normal 5s active-worktree interval, a failed status backs off for 60s.
+	clock = clock.Add(10 * time.Second)
+	scanner.scan(current)
+	raw, err = os.ReadFile(statusCountPath)
+	require.NoError(tt, err)
+	require.Equal(tt, firstCount, len(strings.Fields(string(raw))), "failed worktreeActivity must back off instead of retrying every tick")
+
+	// After 60s backoff, it retries.
+	clock = clock.Add(55 * time.Second)
+	scanner.scan(current)
+	raw, err = os.ReadFile(statusCountPath)
+	require.NoError(tt, err)
+	require.Greater(tt, len(strings.Fields(string(raw))), firstCount)
 }

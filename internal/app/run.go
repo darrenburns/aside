@@ -149,10 +149,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 				// the Reviews switcher once known repos/PRs are scanned.
 				review = standbyReview()
 				standbyStart = true
+			} else if rootErr == nil && *base == "" && *pr == "" && (*head == "" || *head == "HEAD") {
+				review, fingerprint, err = openLiveReviewWithFingerprint(store, root, defaultLiveSource(root))
 			} else {
-				if rootErr == nil && *base == "" && *pr == "" {
-					fingerprint, _, _ = worktreeActivity(root)
-				}
 				review, err = openReview(store, *repo, *base, *head, *pr)
 				if err == nil && review.IsPR() {
 					fingerprint = review.Snapshots[review.Current].Head

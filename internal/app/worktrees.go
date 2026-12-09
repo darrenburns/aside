@@ -118,6 +118,7 @@ type polledWorktree struct {
 	at          time.Time
 	fingerprint string
 	latest      time.Time
+	failed      bool
 }
 type ownBranch struct {
 	branchTip
@@ -335,6 +336,8 @@ func scanFamily(in familyScanInput, current string, now time.Time) familyScanRes
 			poll := in.polled[w.Path]
 			interval := 30 * time.Second
 			switch {
+			case poll.failed:
+				interval = 60 * time.Second
 			case e.ReviewID == current:
 				interval = 5 * time.Second
 			case now.Sub(poll.latest) < 10*time.Minute:
@@ -343,8 +346,11 @@ func scanFamily(in familyScanInput, current string, now time.Time) familyScanRes
 			if now.Sub(poll.at) >= interval {
 				if fingerprint, latest, err := worktreeActivity(w.Path); err == nil {
 					poll = polledWorktree{at: now, fingerprint: fingerprint, latest: latest}
-					res.polled[w.Path] = poll
+				} else {
+					poll.at = now
+					poll.failed = true
 				}
+				res.polled[w.Path] = poll
 			}
 			e.Fingerprint = poll.fingerprint
 			e.Activity = poll.latest
@@ -591,8 +597,7 @@ func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string)
 		}
 		return r, r.Snapshots[r.Current].Head, fmt.Sprintf("Opened %s: %d new", prDisplayTitle(r), unread)
 	}
-	fingerprint = liveFingerprint(repo, source)
-	r, err := openLiveReview(store, repo, source)
+	r, fingerprint, err := openLiveReviewWithFingerprint(store, repo, source)
 	if err != nil {
 		return nil, "", ""
 	}
@@ -802,8 +807,7 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 	a.status.Set("Capturing " + e.Project + " / " + e.Name() + "…")
 	store := a.store
 	go func() {
-		fingerprint := liveFingerprint(e.Path, e.Source)
-		r, err := openLiveReview(store, e.Path, e.Source)
+		r, fingerprint, err := openLiveReviewWithFingerprint(store, e.Path, e.Source)
 		t.Dispatch(func() { a.finishSwitch(e, fingerprint, r, err) })
 	}()
 }

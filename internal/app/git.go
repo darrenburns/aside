@@ -14,6 +14,12 @@ import (
 	"time"
 )
 
+var (
+	gitQuickTimeout    = 5 * time.Second
+	gitActivityTimeout = 15 * time.Second
+	gitCaptureTimeout  = 60 * time.Second
+)
+
 // Repository access is read-only. Review writes go exclusively to ReviewStore.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -23,12 +29,22 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 	data, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(stderr.String()), err)
+		msg := strings.TrimSpace(stderr.String())
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if msg != "" {
+				return "", fmt.Errorf("git %s timed out: %s: %w", strings.Join(args, " "), msg, context.DeadlineExceeded)
+			}
+			return "", fmt.Errorf("git %s timed out: %w", strings.Join(args, " "), context.DeadlineExceeded)
+		}
+		if msg != "" {
+			return "", fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), msg, err)
+		}
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return string(data), nil
 }
 func repoRoot(dir string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), gitQuickTimeout)
 	defer cancel()
 	value, err := runGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -37,53 +53,82 @@ func repoRoot(dir string) (string, error) {
 	return filepath.EvalSymlinks(strings.TrimSpace(value))
 }
 func captureWorkingTree(repo string) (ReviewSnapshot, error) {
-	return captureWorkingTreeSince(repo, "")
+	snap, _, err := captureWorkingTreeSinceWithFingerprint(repo, "")
+	return snap, err
+}
+
+func captureWorkingTreeWithFingerprint(repo string) (ReviewSnapshot, string, error) {
+	return captureWorkingTreeSinceWithFingerprint(repo, "")
 }
 
 // captureBranchWork captures everything a worktree's branch changed since it
 // forked from baseRef: commits, staged, unstaged, and untracked files.
 func captureBranchWork(repo, baseRef string) (ReviewSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	snap, _, err := captureBranchWorkWithFingerprint(repo, baseRef)
+	return snap, err
+}
+
+func captureBranchWorkWithFingerprint(repo, baseRef string) (ReviewSnapshot, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitActivityTimeout)
 	defer cancel()
 	base, err := runGit(ctx, repo, "merge-base", "--end-of-options", baseRef, "HEAD")
 	if err != nil {
-		return ReviewSnapshot{}, err
+		return ReviewSnapshot{}, "", err
 	}
-	return captureWorkingTreeSince(repo, strings.TrimSpace(base))
+	return captureWorkingTreeSinceWithFingerprint(repo, strings.TrimSpace(base))
 }
 
 // captureWorkingTreeSince compares the working tree with base, or HEAD when
 // base is empty.
 func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	snap, _, err := captureWorkingTreeSinceWithFingerprint(repo, base)
+	return snap, err
+}
+
+func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, string, error) {
 	head, err := base, error(nil)
 	if head == "" {
-		head, err = runGit(ctx, repo, "rev-parse", "--verify", "HEAD")
+		headCtx, headCancel := context.WithTimeout(context.Background(), gitQuickTimeout)
+		head, err = runGit(headCtx, repo, "rev-parse", "--verify", "HEAD")
+		headCancel()
 	}
 	if err != nil {
 		// Empty repositories have no HEAD; compare against Git's empty tree.
 		head = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 	}
 	head = strings.TrimSpace(head)
-	diff, err := runGit(ctx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", head, "--")
+
+	// Run status before diff so the returned fingerprint conservatively reflects
+	// the working tree before diff capture, and reuse the same scan for both
+	// untracked discovery and activity fingerprinting (using Git's untracked cache
+	// and fsmonitor instead of full-tree `git ls-files --others`).
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+	statusRes, err := readWorktreeStatus(statusCtx, repo, gitCaptureTimeout)
+	statusCancel()
 	if err != nil {
-		return ReviewSnapshot{}, err
+		return ReviewSnapshot{}, "", err
 	}
-	untracked, err := runGit(ctx, repo, "ls-files", "--others", "--exclude-standard", "-z")
+
+	diffCtx, diffCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+	diff, err := runGit(diffCtx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", head, "--")
+	diffCancel()
 	if err != nil {
-		return ReviewSnapshot{}, err
+		return ReviewSnapshot{}, "", err
 	}
+
 	var diffBuf strings.Builder
 	diffBuf.WriteString(diff)
-	for _, path := range strings.Split(untracked, "\x00") {
+	for _, path := range statusRes.untracked {
 		if path == "" {
 			continue
 		}
 		full := filepath.Join(repo, path)
 		info, err := os.Lstat(full)
 		if err != nil {
-			return ReviewSnapshot{}, err
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return ReviewSnapshot{}, "", err
 		}
 		if info.IsDir() {
 			continue
@@ -97,26 +142,88 @@ func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
 		}
 		data, err := os.ReadFile(full)
 		if err != nil {
-			return ReviewSnapshot{}, err
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return ReviewSnapshot{}, "", err
 		}
 		appendUntrackedFileDiff(&diffBuf, path, data)
 	}
 	diff = diffBuf.String()
-	files, err := runGit(ctx, repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+
+	contentsCtx, contentsCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+	defer contentsCancel()
+	snapshot := ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree"}
+	snapshot, err = withContents(contentsCtx, repo, snapshot, contentSource{rev: head}, contentSource{worktree: true})
 	if err != nil {
-		return ReviewSnapshot{}, err
+		return ReviewSnapshot{}, "", err
+	}
+	return snapshot, statusRes.fingerprint, nil
+}
+
+// listSnapshotFiles resolves the full repository file list on demand when the
+// user toggles all-files browsing, avoiding an eager index dump and sparse-index
+// expansion on every capture.
+func listSnapshotFiles(repo string, snap ReviewSnapshot) ([]string, error) {
+	if repo == "" {
+		return nil, nil
 	}
 	unique := map[string]bool{}
 	var paths []string
-	for _, path := range strings.Split(files, "\x00") {
-		if path != "" && !unique[path] {
-			paths = append(paths, path)
-			unique[path] = true
+	add := func(p string) {
+		if p != "" && !unique[p] {
+			unique[p] = true
+			paths = append(paths, p)
 		}
 	}
+	if snap.Head == "working-tree" {
+		ctx, cancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+		cached, err := runGit(ctx, repo, "ls-files", "--cached", "--sparse", "-z")
+		if err != nil && ctx.Err() == nil && strings.Contains(strings.ToLower(err.Error()), "sparse") {
+			// Git < 2.38 does not accept --sparse on ls-files.
+			cached, err = runGit(ctx, repo, "ls-files", "--cached", "-z")
+		}
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range strings.Split(cached, "\x00") {
+			// Skip sparse directory markers so only checked-out files appear.
+			if p == "" || strings.HasSuffix(p, "/") {
+				continue
+			}
+			add(p)
+		}
+		statusCtx, statusCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+		statusRes, err := readWorktreeStatus(statusCtx, repo, gitCaptureTimeout)
+		statusCancel()
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range statusRes.untracked {
+			if p == "" || strings.HasSuffix(p, "/") {
+				continue
+			}
+			add(p)
+		}
+		sort.Strings(paths)
+		return paths, nil
+	}
+	rev := snapshotTree(snap)
+	if rev == "" {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+	defer cancel()
+	out, err := runGit(ctx, repo, "ls-tree", "-r", "--name-only", "-z", "--end-of-options", rev)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range strings.Split(out, "\x00") {
+		add(p)
+	}
 	sort.Strings(paths)
-	snapshot := ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree", Files: paths}
-	return withContents(ctx, repo, snapshot, contentSource{rev: head}, contentSource{worktree: true})
+	return paths, nil
 }
 
 // appendUntrackedFileDiff formats a new-file unified diff in-process without
@@ -168,9 +275,9 @@ func withContents(ctx context.Context, repo string, snapshot ReviewSnapshot, old
 	return snapshot, nil
 }
 func captureRange(repo, base, head string) (ReviewSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	resolve := func(ref string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), gitActivityTimeout)
+		defer cancel()
 		v, e := runGit(ctx, repo, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 		return strings.TrimSpace(v), e
 	}
@@ -182,16 +289,22 @@ func captureRange(repo, base, head string) (ReviewSnapshot, error) {
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
-	b, err = runGit(ctx, repo, "merge-base", b, h)
+	mbCtx, mbCancel := context.WithTimeout(context.Background(), gitActivityTimeout)
+	b, err = runGit(mbCtx, repo, "merge-base", b, h)
+	mbCancel()
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
 	b = strings.TrimSpace(b)
-	diff, err := runGit(ctx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", b, h, "--")
+	diffCtx, diffCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+	diff, err := runGit(diffCtx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", b, h, "--")
+	diffCancel()
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
-	return withContents(ctx, repo, ReviewSnapshot{Diff: diff, Base: b, Head: h}, contentSource{rev: b}, contentSource{rev: h})
+	contentsCtx, contentsCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
+	defer contentsCancel()
+	return withContents(contentsCtx, repo, ReviewSnapshot{Diff: diff, Base: b, Head: h}, contentSource{rev: b}, contentSource{rev: h})
 }
 func openReview(store ReviewStore, dir, base, head, pr string) (*Review, error) {
 	if pr != "" && base != "" {
@@ -259,29 +372,38 @@ func parseRefSource(source string) (branch, base string, ok bool) {
 	return strings.Cut(rest, ":")
 }
 func openLiveReview(store ReviewStore, repo, source string) (*Review, error) {
+	r, _, err := openLiveReviewWithFingerprint(store, repo, source)
+	return r, err
+}
+
+func openLiveReviewWithFingerprint(store ReviewStore, repo, source string) (*Review, string, error) {
 	if branch, base, ok := parseRefSource(source); ok {
+		fingerprint := liveFingerprint(repo, source)
 		snapshot, err := captureRange(repo, base, "refs/heads/"+branch)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return store.Open(repo, filepath.Base(repo)+" · "+branch+" since "+base, source, snapshot)
+		r, err := store.Open(repo, filepath.Base(repo)+" · "+branch+" since "+base, source, snapshot)
+		return r, fingerprint, err
 	}
 	if base, ok := strings.CutPrefix(source, "branch:"); ok {
-		snapshot, err := captureBranchWork(repo, base)
+		snapshot, fingerprint, err := captureBranchWorkWithFingerprint(repo, base)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		title := filepath.Base(repo) + " · Changes since " + base
 		if branch := currentBranch(repo); branch != "" {
 			title = filepath.Base(repo) + " · " + branch + " since " + base
 		}
-		return store.Open(repo, title, source, snapshot)
+		r, err := store.Open(repo, title, source, snapshot)
+		return r, fingerprint, err
 	}
-	snapshot, err := captureWorkingTree(repo)
+	snapshot, fingerprint, err := captureWorkingTreeWithFingerprint(repo)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return store.Open(repo, filepath.Base(repo)+" · Working changes", "worktree", snapshot)
+	r, err := store.Open(repo, filepath.Base(repo)+" · Working changes", "worktree", snapshot)
+	return r, fingerprint, err
 }
 func liveReviewID(repo, source string) string { return digest(repo + "\x00" + source) }
 
@@ -295,7 +417,7 @@ type Worktree struct {
 }
 
 func gitQuick(repo string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), gitQuickTimeout)
 	defer cancel()
 	out, err := runGit(ctx, repo, args...)
 	return strings.TrimSpace(out), err
@@ -492,17 +614,88 @@ func branchOrigin(repo, baseOID string, b branchTip, email string) (created time
 	return created, true
 }
 
-// worktreeActivity fingerprints a checkout's state cheaply and reports its most
-// recent change: the HEAD commit time or the newest modified file.
-func worktreeActivity(repo string) (fingerprint string, latest time.Time, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	// Porcelain lines start with a space for unstaged changes; never trim them.
-	status, err := runGit(ctx, repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-	if err != nil {
-		return "", time.Time{}, err
+type worktreeStatusResult struct {
+	untracked   []string
+	fingerprint string
+	latest      time.Time
+}
+
+// expandUntrackedDirs expands only the untracked directories reported by
+// `git status --untracked-files=normal`, avoiding a full-repository walk.
+func expandUntrackedDirs(repo string, dirs []string, timeout time.Duration) ([]string, error) {
+	const maxChunkDirs = 256
+	const maxChunkBytes = 32 * 1024
+	var out []string
+	for start := 0; start < len(dirs); {
+		end, size := start, 0
+		for end < len(dirs) && end-start < maxChunkDirs {
+			if end > start && size+len(dirs[end])+1 > maxChunkBytes {
+				break
+			}
+			size += len(dirs[end]) + 1
+			end++
+		}
+		chunkCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		args := make([]string, 0, 6+(end-start))
+		args = append(args, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--")
+		args = append(args, dirs[start:end]...)
+		raw, err := runGit(chunkCtx, repo, args...)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range strings.Split(raw, "\x00") {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		start = end
 	}
+	return out, nil
+}
+
+// readWorktreeStatus inspects the checkout with `git status --untracked-files=normal`
+// so Git can reuse its untracked cache, fsmonitor daemon, and sparse index.
+func readWorktreeStatus(ctx context.Context, repo string, expandTimeout time.Duration) (worktreeStatusResult, error) {
+	// Porcelain lines start with a space for unstaged changes; never trim them.
+	status, err := runGit(ctx, repo, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames", "--ignore-submodules=dirty")
+	if err != nil {
+		return worktreeStatusResult{}, err
+	}
+	var trackedPaths []string
+	var untrackedFiles []string
+	var untrackedDirs []string
+	entries := strings.Split(status, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
+			continue
+		}
+		x, y, path := entry[0], entry[1], entry[3:]
+		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			i++ // Renames and copies are followed by their source path.
+		}
+		if x == '?' && y == '?' {
+			if strings.HasSuffix(path, "/") {
+				untrackedDirs = append(untrackedDirs, path)
+			} else {
+				untrackedFiles = append(untrackedFiles, path)
+			}
+			continue
+		}
+		trackedPaths = append(trackedPaths, path)
+	}
+	if len(untrackedDirs) > 0 {
+		expanded, err := expandUntrackedDirs(repo, untrackedDirs, expandTimeout)
+		if err != nil {
+			return worktreeStatusResult{}, err
+		}
+		untrackedFiles = append(untrackedFiles, expanded...)
+	}
+	sort.Strings(untrackedFiles)
+
 	var b strings.Builder
+	var latest time.Time
 	b.WriteString(status)
 	if out, err := gitQuick(repo, "log", "-1", "--format=%H %ct"); err == nil {
 		hash, seconds, _ := strings.Cut(out, " ")
@@ -511,23 +704,39 @@ func worktreeActivity(repo string) (fingerprint string, latest time.Time, err er
 			latest = time.Unix(n, 0)
 		}
 	}
-	entries := strings.Split(status, "\x00")
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
-		if len(entry) < 4 {
-			continue
-		}
-		if entry[0] == 'R' || entry[0] == 'C' {
-			i++ // Renames and copies are followed by their source path.
-		}
-		info, err := os.Lstat(filepath.Join(repo, entry[3:]))
+	statPath := func(path string) {
+		info, err := os.Lstat(filepath.Join(repo, path))
 		if err != nil {
-			continue
+			return
 		}
 		fmt.Fprintf(&b, "\x00%d:%d", info.ModTime().UnixNano(), info.Size())
 		if info.ModTime().After(latest) {
 			latest = info.ModTime()
 		}
 	}
-	return digest(b.String()), latest, nil
+	for _, path := range trackedPaths {
+		statPath(path)
+	}
+	for _, path := range untrackedFiles {
+		b.WriteByte('\x00')
+		b.WriteString(path)
+		statPath(path)
+	}
+	return worktreeStatusResult{
+		untracked:   untrackedFiles,
+		fingerprint: digest(b.String()),
+		latest:      latest,
+	}, nil
+}
+
+// worktreeActivity fingerprints a checkout's state cheaply and reports its most
+// recent change: the HEAD commit time or the newest modified file.
+func worktreeActivity(repo string) (fingerprint string, latest time.Time, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitActivityTimeout)
+	defer cancel()
+	res, err := readWorktreeStatus(ctx, repo, gitActivityTimeout)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return res.fingerprint, res.latest, nil
 }
