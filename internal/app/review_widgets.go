@@ -284,14 +284,19 @@ func (a *Aside) toggleThreadExpanded(id string) {
 	if a.editing.Peek() {
 		return
 	}
+	a.cursor = nil
 	a.activeThread = id
 	if a.expandedResolved[id] {
 		delete(a.expandedResolved, id)
-	} else {
-		a.expandedResolved[id] = true
+		a.scrollToThread(id)
+		a.bump()
+		t.RequestFocus("collapsed-" + id)
+		return
 	}
+	a.expandedResolved[id] = true
 	a.scrollToThread(id)
 	a.bump()
+	t.RequestFocus(viewerScrollID)
 }
 
 // dedentText strips common leading indentation from outdated code quotes after
@@ -407,6 +412,20 @@ func messageAuthorColor(theme t.ThemeData, author string) t.Color {
 	return theme.Secondary
 }
 
+type reviewCardBody struct {
+	t.Column
+	collapsible bool
+}
+
+func (b reviewCardBody) Build(t.BuildContext) t.Widget { return b }
+func (b reviewCardBody) ChildWidgets() []t.Widget      { return b.Children }
+func (b reviewCardBody) PointerShapeAt(_, localY int) t.PointerShape {
+	if b.collapsible && localY == 0 {
+		return t.PointerPointer
+	}
+	return t.PointerInherit
+}
+
 type reviewCard struct {
 	app       *Aside
 	thread    ReviewThread
@@ -444,7 +463,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		return c.buildCollapsed(theme, border, focused)
 	}
 	outdated := a.Snapshot != c.app.review.Current
-	focusClick := func(t.MouseEvent) { c.app.focusComment(thread.ID) }
+	collapsible := thread.Submitted && thread.Status == "resolved" && !c.app.editing.Get()
+	cardClick := func(event t.MouseEvent) {
+		if collapsible && event.LocalY == 0 {
+			c.app.toggleThreadExpanded(thread.ID)
+			return
+		}
+		c.app.focusComment(thread.ID)
+	}
 
 	// Left-aligned border header: kind + compact line anchor.
 	leftPrefix := ""
@@ -526,6 +552,10 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", OnPress: reply, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
 		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, OnPress: resolve, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 	}
+	if thread.Submitted && thread.Status == "resolved" {
+		collapse := func() { c.app.toggleThreadExpanded(thread.ID) }
+		actions = append(actions, t.Button{ID: "collapse-" + thread.ID, Label: "Collapse", OnPress: collapse, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}})
+	}
 	if !thread.Submitted {
 		edit := func() {
 			if c.app.editing.Peek() {
@@ -577,11 +607,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		}
 	}
 	cardBorder := t.TallBorder(border, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
-	card := t.Column{
-		ID:       "anchor-" + thread.ID,
-		Click:    focusClick,
-		Style:    t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, Border: cardBorder, BackgroundColor: theme.Surface},
-		Children: children,
+	card := reviewCardBody{
+		Column: t.Column{
+			ID:       "anchor-" + thread.ID,
+			Click:    cardClick,
+			Style:    t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, Border: cardBorder, BackgroundColor: theme.Surface},
+			Children: children,
+		},
+		collapsible: collapsible,
 	}
 	if c.stacked {
 		return cardFrame(theme, card, t.Spacer{Height: t.Cells(0)})
@@ -619,7 +652,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 	bar := collapsedResolvedBar{
 		Row: t.Row{
 			Click: expand,
-			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: barBg},
+			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: barBg, Pointer: t.PointerPointer},
 			Children: []t.Widget{
 				t.Text{Content: "▎", Click: expand, Style: t.Style{ForegroundColor: border, BackgroundColor: barBg}},
 				t.Spacer{Width: t.Cells(1)},

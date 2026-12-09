@@ -149,3 +149,63 @@ func TestThreadShortcutsFollowFocusedCard(tt *testing.T) {
 	require.Equal(tt, "open", a.review.Threads[0].Status)
 	require.Equal(tt, "resolved", a.review.Threads[1].Status)
 }
+
+func TestExpandedResolvedCardCollapsesByHeaderButtonAndKeyboard(tt *testing.T) {
+	a := appFixture(tt)
+	r, err := a.store.Publish(a.review.ID, "agent", []AnnotationInput{annotation(a.review, "resolved-toggle")}, true)
+	require.NoError(tt, err)
+	a.apply(r)
+	id := r.Threads[0].ID
+
+	p := t.NewPilot(tt, a, 120, 40)
+
+	// An open comment's header is not collapsible and keeps the default pointer.
+	openBounds, ok := p.Bounds("anchor-" + id)
+	require.True(tt, ok)
+	p.MouseMove(openBounds.X+4, openBounds.Y)
+	require.Equal(tt, t.PointerDefault, p.PointerShape())
+	p.ClickAt(openBounds.X+4, openBounds.Y)
+	require.False(tt, a.isThreadCollapsed(a.review.Threads[0]))
+
+	// Resolve -> collapses to the one-line bar with a hand pointer.
+	p.Click("resolve-" + id)
+	require.Equal(tt, "resolved", a.review.Threads[0].Status)
+	require.True(tt, a.isThreadCollapsed(a.review.Threads[0]))
+
+	p.Hover("anchor-" + id)
+	require.Equal(tt, t.PointerPointer, p.PointerShape())
+
+	// Click the one-line bar -> expands.
+	p.Click("anchor-" + id)
+	require.False(tt, a.isThreadCollapsed(a.review.Threads[0]))
+
+	// Hovering the top border header shows the hand pointer; hovering inside does not.
+	cardBounds, ok := p.Bounds("anchor-" + id)
+	require.True(tt, ok)
+	require.Greater(tt, cardBounds.Height, 4)
+	p.MouseMove(cardBounds.X+4, cardBounds.Y)
+	require.Equal(tt, t.PointerPointer, p.PointerShape())
+	p.MouseMove(cardBounds.X+4, cardBounds.Y+1)
+	require.Equal(tt, t.PointerDefault, p.PointerShape())
+
+	// Clicking inside the card body keeps it expanded.
+	p.ClickAt(cardBounds.X+4, cardBounds.Y+1)
+	require.False(tt, a.isThreadCollapsed(a.review.Threads[0]))
+
+	// Clicking the top border header (▾ ...) collapses it back to one line.
+	p.ClickAt(cardBounds.X+4, cardBounds.Y)
+	require.True(tt, a.isThreadCollapsed(a.review.Threads[0]))
+
+	// Expand again, then collapse via the Collapse button.
+	p.Click("anchor-" + id)
+	require.False(tt, a.isThreadCollapsed(a.review.Threads[0]))
+	p.Click("collapse-" + id)
+	require.True(tt, a.isThreadCollapsed(a.review.Threads[0]))
+	require.Equal(tt, "collapsed-"+id, p.FocusedID())
+
+	// Pressing Enter toggles expand -> collapse cleanly from keyboard focus.
+	p.Press("enter")
+	require.False(tt, a.isThreadCollapsed(a.review.Threads[0]))
+	p.Press("enter")
+	require.True(tt, a.isThreadCollapsed(a.review.Threads[0]))
+}
