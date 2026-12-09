@@ -154,7 +154,7 @@ func TestSplitDiffDividerHoverTintsItAndShowsTheResizePointer(tt *testing.T) {
 	require.Equal(tt, resting, cellForeground(p, x, 4))
 }
 
-func TestPointerOverCodeOffersCommentInTheRunningApp(tt *testing.T) {
+func TestPointerOverGutterOffersCommentInTheRunningApp(tt *testing.T) {
 	a := navigatorFixture(tt, 2)
 	a.renderActive(false)
 	p := t.NewPilot(tt, a, 120, 36)
@@ -166,15 +166,26 @@ func TestPointerOverCodeOffersCommentInTheRunningApp(tt *testing.T) {
 		}
 		return b.String()
 	}
+	cellBg := func(col, y int) string {
+		return fmt.Sprint(p.Buffer().CellAt(col, y).Style.Bg)
+	}
 	hit := -1
 	for y := 2; y < 30; y++ {
-		p.MouseMove(sidebar+30, y)
+		p.MouseMove(sidebar+2, y)
 		if strings.Contains(rowText(y), commentAffordance) {
 			hit = y
 			break
 		}
 	}
-	require.GreaterOrEqual(tt, hit, 0, "some code row offers [+] under the pointer")
+	require.GreaterOrEqual(tt, hit, 0, "some code row offers [+] when its gutter is hovered")
+	hoveredCodeBg := cellBg(sidebar+30, hit)
+
+	p.MouseMove(sidebar+30, hit)
+	require.NotContains(tt, rowText(hit), commentAffordance, "hovering the code itself hides [+]")
+	require.NotEqual(tt, hoveredCodeBg, cellBg(sidebar+30, hit), "hovering the gutter subtly highlighted behind the code")
+
+	p.MouseMove(sidebar+2, hit)
+	require.Contains(tt, rowText(hit), commentAffordance)
 	p.MouseMove(sidebar-3, hit)
-	require.NotContains(tt, rowText(hit), commentAffordance, "it goes when the pointer leaves the code")
+	require.NotContains(tt, rowText(hit), commentAffordance, "it goes when the pointer leaves the diff")
 }

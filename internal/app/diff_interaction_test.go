@@ -180,35 +180,86 @@ func renderRow(view DiffView, width, height, row int) (string, *uv.Buffer) {
 	return s.String(), b
 }
 
-// The hovered commentable line shows [+] in its gutter, in the pane under the
-// pointer, without moving anything else on the row.
-func TestHoveredLineShowsCommentAffordance(tt *testing.T) {
+// Hovering a commentable line's gutter shows [+] there (without moving the
+// code) and lays a subtle highlight across the entire line, more faded than
+// line selection. Hovering the code itself does neither.
+func TestHoveredGutterShowsCommentAffordanceAndSubtleHighlight(tt *testing.T) {
 	const width, height = 100, 30
 	tt.Run("unified", func(tt *testing.T) {
 		a := appFixture(tt)
 		a.renderActive(false)
 		view := hoverView(a, DiffLayoutUnified)
 		row := rowWhere(a, func(_, new int) bool { return new == 4 })
-		before, _ := renderRow(view, width, height, row)
+		gutter := renderedGutterWidth(a.view.Rendered.Peek(), false)
+		before, beforeBuf := renderRow(view, width, height, row)
 		require.NotContains(tt, before, commentAffordance)
 
+		// Hovering over the code does not show [+] or highlight the row.
 		view.OnPointerMove(t.MouseEvent{LocalX: 30, LocalY: row})
-		after, _ := renderRow(view, width, height, row)
+		overCode, overCodeBuf := renderRow(view, width, height, row)
+		require.Equal(tt, before, overCode)
+		require.Equal(tt, beforeBuf.CellAt(gutter+2, row).Style.Bg, overCodeBuf.CellAt(gutter+2, row).Style.Bg)
+		require.Equal(tt, beforeBuf.CellAt(width-1, row).Style.Bg, overCodeBuf.CellAt(width-1, row).Style.Bg)
+
+		// The exact boundary: first code column stays quiet.
+		view.OnPointerMove(t.MouseEvent{LocalX: gutter, LocalY: row})
+		atBoundary, atBoundaryBuf := renderRow(view, width, height, row)
+		require.Equal(tt, before, atBoundary)
+		require.Equal(tt, beforeBuf.CellAt(width-1, row).Style.Bg, atBoundaryBuf.CellAt(width-1, row).Style.Bg)
+
+		// Hovering inside the gutter shows [+] and subtly highlights the entire line.
+		view.OnPointerMove(t.MouseEvent{LocalX: gutter - 1, LocalY: row})
+		after, afterBuf := renderRow(view, width, height, row)
 		require.Contains(tt, after, commentAffordance)
-		gutter := renderedGutterWidth(a.view.Rendered.Peek(), false)
 		require.Less(tt, strings.Index(after, commentAffordance), gutter, "drawn inside the gutter")
 		require.Equal(tt, []rune(before)[gutter:], []rune(after)[gutter:], "the code does not move")
-		other, _ := renderRow(view, width, height, row+1)
+		require.NotEqual(tt, beforeBuf.CellAt(0, row).Style.Bg, afterBuf.CellAt(0, row).Style.Bg, "gutter is subtly highlighted")
+		require.NotEqual(tt, beforeBuf.CellAt(gutter+2, row).Style.Bg, afterBuf.CellAt(gutter+2, row).Style.Bg, "code background is subtly highlighted")
+		require.NotEqual(tt, beforeBuf.CellAt(width-1, row).Style.Bg, afterBuf.CellAt(width-1, row).Style.Bg, "highlight spans the full row width")
+
+		other, otherBuf := renderRow(view, width, height, row+1)
 		require.NotContains(tt, other, commentAffordance)
+		require.Equal(tt, beforeBuf.CellAt(width-1, row+1).Style.Bg, otherBuf.CellAt(width-1, row+1).Style.Bg)
 
+		// The gutter hover highlight is more faded than both line selection and hunk focus.
+		require.Less(tt, gutterHoverTint, hunkFocusTint)
+		require.Less(tt, hunkFocusTint, lineSelectionTint)
+		a.view.SelectLines(row, row)
+		_, selectedBuf := renderRow(view, width, height, row)
+		require.NotEqual(tt, afterBuf.CellAt(width-1, row).Style.Bg, selectedBuf.CellAt(width-1, row).Style.Bg)
+		a.view.ClearSelection()
+
+		// Moving from the gutter onto the code clears both [+] and the highlight.
+		view.OnPointerMove(t.MouseEvent{LocalX: gutter + 5, LocalY: row})
+		backOnCode, backOnCodeBuf := renderRow(view, width, height, row)
+		require.Equal(tt, before, backOnCode)
+		require.Equal(tt, beforeBuf.CellAt(width-1, row).Style.Bg, backOnCodeBuf.CellAt(width-1, row).Style.Bg)
+
+		// HoverLeave clears both too.
+		view.OnPointerMove(t.MouseEvent{LocalX: 1, LocalY: row})
 		view.OnHover(t.HoverEvent{Type: t.HoverLeave})
-		gone, _ := renderRow(view, width, height, row)
+		gone, goneBuf := renderRow(view, width, height, row)
 		require.Equal(tt, before, gone)
+		require.Equal(tt, beforeBuf.CellAt(width-1, row).Style.Bg, goneBuf.CellAt(width-1, row).Style.Bg)
 
-		view.OnPointerMove(t.MouseEvent{LocalX: 30, LocalY: row})
+		// CommentAffordance=false suppresses [+] and the gutter hover highlight.
+		view.OnPointerMove(t.MouseEvent{LocalX: 1, LocalY: row})
 		view.CommentAffordance = false
-		off, _ := renderRow(view, width, height, row)
+		off, offBuf := renderRow(view, width, height, row)
 		require.Equal(tt, before, off, "no affordance while a comment is being written")
+		require.Equal(tt, beforeBuf.CellAt(width-1, row).Style.Bg, offBuf.CellAt(width-1, row).Style.Bg)
+
+		// Hiding change signs narrows the gutter boundary accordingly.
+		view.CommentAffordance = true
+		view.HideChangeSigns = true
+		narrowGutter := renderedGutterWidth(a.view.Rendered.Peek(), true)
+		require.Less(tt, narrowGutter, gutter)
+		view.OnPointerMove(t.MouseEvent{LocalX: narrowGutter, LocalY: row})
+		narrowCode, _ := renderRow(view, width, height, row)
+		require.NotContains(tt, narrowCode, commentAffordance)
+		view.OnPointerMove(t.MouseEvent{LocalX: narrowGutter - 1, LocalY: row})
+		narrowHit, _ := renderRow(view, width, height, row)
+		require.Contains(tt, narrowHit, commentAffordance)
 	})
 	tt.Run("split", func(tt *testing.T) {
 		a := appFixture(tt)
@@ -218,24 +269,63 @@ func TestHoveredLineShowsCommentAffordance(tt *testing.T) {
 		split := a.view.SideBySide.Peek()
 		panes := sideBySidePaneLayout(width, split, false, .5)
 		row := -1
+		addedOnly := -1
 		for i, r := range split.Rows {
-			if r.Left != nil && r.Right != nil && r.Left.LineNumber > 0 && r.Right.LineNumber > 0 {
+			if row < 0 && r.Left != nil && r.Right != nil && r.Left.LineNumber > 0 && r.Right.LineNumber > 0 {
 				row = i
-				break
+			}
+			if addedOnly < 0 && r.Left == nil && r.Right != nil && r.Right.LineNumber > 0 {
+				addedOnly = i
 			}
 		}
 		require.GreaterOrEqual(tt, row, 0)
-		before, _ := renderRow(view, width, height, row)
+		require.GreaterOrEqual(tt, addedOnly, 0)
+
+		before, beforeBuf := renderRow(view, width, height, row)
 		require.NotContains(tt, before, commentAffordance)
-		view.OnPointerMove(t.MouseEvent{LocalX: panes.RightPaneX + 20, LocalY: row})
-		right, _ := renderRow(view, width, height, row)
+
+		// Hovering code in either pane shows neither [+] nor a row highlight.
+		view.OnPointerMove(t.MouseEvent{LocalX: panes.RightPaneX + panes.RightGutterWidth, LocalY: row})
+		rightCode, rightCodeBuf := renderRow(view, width, height, row)
+		require.Equal(tt, before, rightCode)
+		require.Equal(tt, beforeBuf.CellAt(panes.RightPaneX+20, row).Style.Bg, rightCodeBuf.CellAt(panes.RightPaneX+20, row).Style.Bg)
+
+		view.OnPointerMove(t.MouseEvent{LocalX: panes.LeftPaneX + panes.LeftGutterWidth, LocalY: row})
+		leftCode, leftCodeBuf := renderRow(view, width, height, row)
+		require.Equal(tt, before, leftCode)
+		require.Equal(tt, beforeBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg, leftCodeBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg)
+
+		// Hovering the right gutter shows [+] there and highlights across both panes.
+		view.OnPointerMove(t.MouseEvent{LocalX: panes.RightPaneX + 1, LocalY: row})
+		right, rightBuf := renderRow(view, width, height, row)
 		require.Equal(tt, 1, strings.Count(right, commentAffordance))
 		require.GreaterOrEqual(tt, len([]rune(right[:strings.Index(right, commentAffordance)])), panes.RightPaneX, "in the new pane's gutter")
+		require.NotEqual(tt, beforeBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg, rightBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg, "left code is highlighted")
+		require.NotEqual(tt, beforeBuf.CellAt(panes.DividerX, row).Style.Bg, rightBuf.CellAt(panes.DividerX, row).Style.Bg, "divider keeps continuous highlight")
+		require.NotEqual(tt, beforeBuf.CellAt(panes.RightPaneX+20, row).Style.Bg, rightBuf.CellAt(panes.RightPaneX+20, row).Style.Bg, "right code is highlighted")
 
-		view.OnPointerMove(t.MouseEvent{LocalX: panes.LeftPaneX + 20, LocalY: row})
-		left, _ := renderRow(view, width, height, row)
+		// Hovering the left gutter shows [+] there and highlights across both panes.
+		view.OnPointerMove(t.MouseEvent{LocalX: panes.LeftPaneX + 1, LocalY: row})
+		left, leftBuf := renderRow(view, width, height, row)
 		require.Equal(tt, 1, strings.Count(left, commentAffordance))
 		require.Less(tt, len([]rune(left[:strings.Index(left, commentAffordance)])), panes.RightPaneX, "in the old pane's gutter")
+		require.NotEqual(tt, beforeBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg, leftBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg)
+		require.NotEqual(tt, beforeBuf.CellAt(panes.RightPaneX+20, row).Style.Bg, leftBuf.CellAt(panes.RightPaneX+20, row).Style.Bg)
+
+		// On an added-only row, hovering the blank left side does not teleport [+]
+		// to the right pane or highlight the row; hovering the right gutter does both.
+		addedBefore, addedBeforeBuf := renderRow(view, width, height, addedOnly)
+		view.OnPointerMove(t.MouseEvent{LocalX: panes.LeftPaneX + 1, LocalY: addedOnly})
+		addedBlank, addedBlankBuf := renderRow(view, width, height, addedOnly)
+		require.Equal(tt, addedBefore, addedBlank)
+		require.Equal(tt, addedBeforeBuf.CellAt(panes.RightPaneX+20, addedOnly).Style.Bg, addedBlankBuf.CellAt(panes.RightPaneX+20, addedOnly).Style.Bg)
+
+		view.OnPointerMove(t.MouseEvent{LocalX: panes.RightPaneX + 1, LocalY: addedOnly})
+		addedHit, addedHitBuf := renderRow(view, width, height, addedOnly)
+		require.Equal(tt, 1, strings.Count(addedHit, commentAffordance))
+		require.GreaterOrEqual(tt, len([]rune(addedHit[:strings.Index(addedHit, commentAffordance)])), panes.RightPaneX)
+		require.NotEqual(tt, addedBeforeBuf.CellAt(panes.LeftPaneX+10, addedOnly).Style.Bg, addedHitBuf.CellAt(panes.LeftPaneX+10, addedOnly).Style.Bg, "empty left half is subtly highlighted too")
+		require.NotEqual(tt, addedBeforeBuf.CellAt(panes.RightPaneX+20, addedOnly).Style.Bg, addedHitBuf.CellAt(panes.RightPaneX+20, addedOnly).Style.Bg)
 	})
 }
 

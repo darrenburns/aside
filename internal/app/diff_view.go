@@ -24,7 +24,7 @@ type DiffView struct {
 	// OnGutterSelect fires when a press that began in a line-number gutter is
 	// released, with that line (a click) or the dragged range selected.
 	OnGutterSelect func()
-	// CommentAffordance shows [+] in the gutter of the line under the pointer.
+	// CommentAffordance shows [+] when the pointer hovers a line-number gutter.
 	CommentAffordance bool
 	// OnExpandGap receives the hidden unchanged run whose header was clicked.
 	OnExpandGap func(gap int)
@@ -167,8 +167,9 @@ func (d DiffView) OnMouseUp(event t.MouseEvent) {
 }
 
 // OnPointerMove follows the pointer across the code while no button is held,
-// so the row beneath it can offer [+] or a hover tint. Hover enter and leave
-// alone cannot do this: one DiffView draws many rows.
+// so a hovered gutter can offer [+] and a "Show N lines" row can take a hover
+// tint. Hover enter and leave alone cannot do this: one DiffView draws many
+// rows.
 func (d DiffView) OnPointerMove(event t.MouseEvent) {
 	if d.State == nil {
 		return
@@ -189,15 +190,8 @@ func (d DiffView) OnPointerMove(event t.MouseEvent) {
 		d.State.ClearHover()
 		return
 	}
-	lane := DiffSelectionLaneNone
-	if d.LayoutMode == DiffLayoutSideBySide {
-		lane = DiffSelectionLaneLeft
-		panes := sideBySidePaneLayout(d.State.ViewportWidth(), d.currentSideBySide(), d.HideChangeSigns, d.sideBySideSplitRatio())
-		if event.LocalX >= panes.RightPaneX {
-			lane = DiffSelectionLaneRight
-		}
-	}
-	d.State.SetHover(row, lane)
+	lane, inGutter := d.gutterLaneAt(event.LocalX)
+	d.State.SetHover(row, lane, inGutter)
 }
 
 // OnHover clears the hovered row when the pointer leaves this code.
@@ -438,24 +432,63 @@ func (d DiffView) sideBySideSelectionDragPoint(event t.MouseEvent) (DiffSelectio
 	}
 }
 
+// gutterLaneAt reports whether localX lies in a line-number gutter and, in the
+// split layout, which pane's gutter it is in.
+func (d DiffView) gutterLaneAt(localX int) (DiffSelectionLane, bool) {
+	if d.State == nil || localX < 0 || localX >= d.State.ViewportWidth() {
+		return DiffSelectionLaneNone, false
+	}
+	if d.LayoutMode == DiffLayoutSideBySide {
+		sideBySide := d.currentSideBySide()
+		if sideBySide == nil {
+			return DiffSelectionLaneNone, false
+		}
+		panes := sideBySidePaneLayout(d.State.ViewportWidth(), sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
+		if localX >= panes.LeftPaneX && localX < panes.LeftPaneX+min(panes.LeftGutterWidth, panes.LeftPaneWidth) {
+			return DiffSelectionLaneLeft, true
+		}
+		if localX >= panes.RightPaneX && localX < panes.RightPaneX+min(panes.RightGutterWidth, panes.RightPaneWidth) {
+			return DiffSelectionLaneRight, true
+		}
+		return DiffSelectionLaneNone, false
+	}
+	rendered := d.currentRendered()
+	if rendered == nil || localX >= renderedGutterWidth(rendered, d.HideChangeSigns) {
+		return DiffSelectionLaneNone, false
+	}
+	return DiffSelectionLaneNone, true
+}
+
 // gutterRowAt returns the row under a press in a line-number gutter, where a
 // drag selects whole lines instead of text.
 func (d DiffView) gutterRowAt(event t.MouseEvent) (int, bool) {
+	lane, ok := d.gutterLaneAt(event.LocalX)
+	if !ok {
+		return 0, false
+	}
 	if d.LayoutMode == DiffLayoutSideBySide {
 		sideBySide := d.currentSideBySide()
 		if sideBySide == nil {
 			return 0, false
 		}
 		panes := sideBySidePaneLayout(d.State.ViewportWidth(), sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
-		inLeft := event.LocalX >= panes.LeftPaneX && event.LocalX < panes.LeftPaneX+panes.LeftGutterWidth
-		inRight := event.LocalX >= panes.RightPaneX && event.LocalX < panes.RightPaneX+panes.RightGutterWidth
-		if !inLeft && !inRight {
+		rowIdx, row, _, ok := d.sideBySideRowAtMouseRow(event.LocalY, panes)
+		if !ok || row.Shared != nil {
 			return 0, false
 		}
-	} else if rendered := d.currentRendered(); rendered == nil || event.LocalX >= renderedGutterWidth(rendered, d.HideChangeSigns) {
+		if lane == DiffSelectionLaneLeft && (row.Left == nil || row.Left.LineNumber <= 0) {
+			return 0, false
+		}
+		if lane == DiffSelectionLaneRight && (row.Right == nil || row.Right.LineNumber <= 0) {
+			return 0, false
+		}
+		return rowIdx, true
+	}
+	rowIdx, line, _, ok := d.unifiedLineAtMouseRow(event.LocalY)
+	if !ok || (line.OldLine <= 0 && line.NewLine <= 0) {
 		return 0, false
 	}
-	return d.rowAtMouse(event.LocalY, false)
+	return rowIdx, true
 }
 
 // rowAtMouse maps a pointer row to a diff row index; clamp keeps a line drag
@@ -956,12 +989,15 @@ const emptyLineSelectionRune = "▌"
 // faint: the bar down the gutter's left edge is what marks the selection.
 // hunkFocusTint is fainter still, so a hunk the keyboard merely rests on reads
 // as less committed than lines picked with the line cursor or the mouse.
+// gutterHoverTint is the faintest, subtly lighting a whole row when the
+// pointer rests on its gutter.
 const (
 	lineSelectionTint = .2
 	hunkFocusTint     = .1
+	gutterHoverTint   = .06
 )
 
-// commentAffordance is drawn in the gutter of the line under the pointer.
+// commentAffordance is drawn in a line's gutter when the pointer hovers it.
 const commentAffordance = "[+]"
 
 func (d DiffView) layoutSideBySide(constraints t.Constraints, widthDim t.Dimension, heightDim t.Dimension, sideBySide *SideBySideRenderedFile) t.Size {
@@ -1463,6 +1499,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		}
 
 		selected := d.State.LineSelected(lineIdx)
+		gutterHovered := d.commentHovered(hover, lineIdx, DiffSelectionLaneNone) && (line.OldLine > 0 || line.NewLine > 0)
 		var rowBg t.Color
 		hasRowBg := false
 		if selected {
@@ -1482,6 +1519,10 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 					hasRowBg = true
 				}
 			}
+			if gutterHovered {
+				rowBg = d.gutterHoverBackground(rowBg, hasRowBg)
+				hasRowBg = true
+			}
 		}
 		if d.gapHovered(hover, lineIdx, line) {
 			rowBg = d.hoverBackground(rowBg, hasRowBg)
@@ -1489,12 +1530,17 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		}
 
 		// A selection tints the code only. Its gutter keeps the diff's own
-		// colours and gains a bar down the left edge.
+		// colours and gains a bar down the left edge. Hovering the gutter
+		// subtly highlights both gutter and code across the row.
 		var gutterBg t.Color
 		hasGutterBg := false
 		if gutterCols > 0 {
 			if gutterStyle, ok := d.Palette.GutterStyleForKind(line.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 				gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterWidth, 1, 0, 0)
+				hasGutterBg = true
+			}
+			if gutterHovered {
+				gutterBg = d.gutterHoverBackground(gutterBg, hasGutterBg)
 				hasGutterBg = true
 			}
 		}
@@ -1537,10 +1583,10 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		if selected && gutterCols > 0 {
 			d.drawSelectionBar(ctx, 0, row, gutterBg, hasGutterBg)
 		}
-		if !continuation && d.commentHovered(hover, lineIdx, DiffSelectionLaneNone) && (line.OldLine > 0 || line.NewLine > 0) {
+		if !continuation && gutterHovered {
 			d.drawCommentAffordance(ctx, row, 0, rendered.OldNumWidth+1+rendered.NewNumWidth, gutterCols, gutterBg, hasGutterBg)
 		}
-		d.renderContentLine(ctx, row, lineIdx, gutterWidth, line, contentScrollX)
+		d.renderContentLine(ctx, row, lineIdx, gutterWidth, line, contentScrollX, d.rowSelectionTint(selected, gutterHovered))
 	}
 }
 
@@ -1739,21 +1785,14 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 		contentScrollX = horizontalScrollXForLine(line.Kind, contentScrollX)
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, DiffSelectionLaneShared)
-	d.renderSegmentsWithSearch(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, selected, d.searchSpansFor(rowIdx, "shared"))
+	d.renderSegmentsWithSearch(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, false), d.searchSpansFor(rowIdx, "shared"))
 }
 
 func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int, blankLine string) {
-	// [+] goes in the pane under the pointer, or the other one when that side
-	// of the row is empty: a comment here covers the whole row either way.
-	affordanceLane := DiffSelectionLaneNone
-	if hover := d.currentHover(); d.commentHovered(hover, rowIdx, hover.Lane) {
-		affordanceLane = hover.Lane
-		if affordanceLane == DiffSelectionLaneLeft && line.Left == nil {
-			affordanceLane = DiffSelectionLaneRight
-		} else if affordanceLane == DiffSelectionLaneRight && line.Right == nil {
-			affordanceLane = DiffSelectionLaneLeft
-		}
-	}
+	hover := d.currentHover()
+	leftAffordance := d.commentHovered(hover, rowIdx, DiffSelectionLaneLeft) && line.Left != nil && line.Left.LineNumber > 0
+	rightAffordance := d.commentHovered(hover, rowIdx, DiffSelectionLaneRight) && line.Right != nil && line.Right.LineNumber > 0
+	rowHovered := leftAffordance || rightAffordance
 	d.renderSideCell(
 		ctx,
 		row,
@@ -1764,7 +1803,8 @@ func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int,
 		max(1, sideNumWidthForPane(true, sideBySide)),
 		line.Left,
 		true,
-		affordanceLane == DiffSelectionLaneLeft,
+		leftAffordance,
+		rowHovered,
 		wrapRow,
 		scrollX,
 		blankLine,
@@ -1779,15 +1819,16 @@ func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int,
 		max(1, sideNumWidthForPane(false, sideBySide)),
 		line.Right,
 		false,
-		affordanceLane == DiffSelectionLaneRight,
+		rightAffordance,
+		rowHovered,
 		wrapRow,
 		scrollX,
 		blankLine,
 	)
-	d.renderSideDivider(ctx, row, panes, line)
+	d.renderSideDivider(ctx, row, panes, line, rowHovered)
 }
 
-func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePaneLayout, line SideBySideRenderedRow) {
+func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePaneLayout, line SideBySideRenderedRow, rowHovered bool) {
 	if !shouldRenderSideDivider(line) {
 		return
 	}
@@ -1803,6 +1844,15 @@ func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePan
 	if !ok {
 		ctx.DrawText(x, row, sideDividerRune)
 		return
+	}
+	if rowHovered {
+		var bg t.Color
+		hasBg := false
+		if style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
+			bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
+			hasBg = true
+		}
+		style.BackgroundColor = d.gutterHoverBackground(bg, hasBg)
 	}
 	ctx.DrawStyledText(x, row, sideDividerRune, style)
 }
@@ -1853,7 +1903,7 @@ func sideDividerLineNumberRole(line SideBySideRenderedRow) (TokenRole, RenderedL
 	return TokenRoleOldLineNumber, RenderedLineContext, false
 }
 
-func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, paneX int, paneWidth int, gutterWidth int, numWidth int, cell *RenderedSideCell, isLeft bool, affordance bool, wrapRow int, scrollX int, blankLine string) {
+func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, paneX int, paneWidth int, gutterWidth int, numWidth int, cell *RenderedSideCell, isLeft bool, affordance bool, rowHovered bool, wrapRow int, scrollX int, blankLine string) {
 	if paneWidth <= 0 {
 		return
 	}
@@ -1862,6 +1912,8 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	if cell == nil {
 		if selected {
 			ctx.FillRect(paneX, row, paneWidth, 1, d.lineSelectionBackground(RenderedLineContext))
+		} else if rowHovered {
+			ctx.FillRect(paneX, row, paneWidth, 1, d.gutterHoverBackground(d.commentTheme.Background, false))
 		}
 		return
 	}
@@ -1885,12 +1937,21 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 				hasCellBg = true
 			}
 		}
+		if rowHovered {
+			cellBg = d.gutterHoverBackground(cellBg, hasCellBg)
+			hasCellBg = true
+		}
 	}
 	// As in the unified layout, a selection leaves the gutter's own colours
-	// alone and marks it with a bar instead.
+	// alone and marks it with a bar instead. Hovering the gutter subtly
+	// highlights both gutter and code across the row.
 	if gutterCols > 0 {
 		if gutterStyle, ok := d.Palette.GutterStyleForKind(cell.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 			gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterCols, 1, 0, 0)
+			hasGutterBg = true
+		}
+		if rowHovered {
+			gutterBg = d.gutterHoverBackground(gutterBg, hasGutterBg)
 			hasGutterBg = true
 		}
 	}
@@ -1966,7 +2027,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	if selected && gutterCols > 0 {
 		d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
 	}
-	if !continuation && affordance {
+	if !continuation && affordance && cell.LineNumber > 0 {
 		d.drawCommentAffordance(ctx, row, paneX, numWidth, gutterCols, gutterBg, hasGutterBg)
 	}
 	contentScrollX := scrollX
@@ -1974,7 +2035,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		contentScrollX = wrapRow * visibleWidth
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, laneForSideCell(isLeft))
-	d.renderSegmentsWithSearch(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(rowIdx), d.searchSpansFor(rowIdx, sideName(isLeft)))
+	d.renderSegmentsWithSearch(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, rowHovered), d.searchSpansFor(rowIdx, sideName(isLeft)))
 }
 
 // lineSelectionBackground tints the code of a whole selected row, keeping its
@@ -1992,6 +2053,25 @@ func (d DiffView) selectionTint() float64 {
 		return hunkFocusTint
 	}
 	return lineSelectionTint
+}
+
+func (d DiffView) rowSelectionTint(selected, gutterHovered bool) float64 {
+	if selected {
+		return d.selectionTint()
+	}
+	if gutterHovered {
+		return gutterHoverTint
+	}
+	return 0
+}
+
+// gutterHoverBackground lays a faint selection tint over a line whose gutter
+// is hovered, more faded than a whole-line selection or focused hunk.
+func (d DiffView) gutterHoverBackground(bg t.Color, hasBg bool) t.Color {
+	if !hasBg {
+		bg = d.commentTheme.Background
+	}
+	return bg.Blend(d.Palette.SelectionBackground().WithAlpha(1), gutterHoverTint)
 }
 
 // drawSelectionBar marks a selected row at the gutter's left edge with the
@@ -2026,9 +2106,9 @@ func (d DiffView) hoverBackground(bg t.Color, hasBg bool) t.Color {
 	return d.commentTheme.Hover.BlendOver(bg)
 }
 
-// commentHovered reports whether a row should offer [+] in the given pane.
+// commentHovered reports whether a row's gutter in the given pane should offer [+].
 func (d DiffView) commentHovered(hover diffHover, rowIdx int, lane DiffSelectionLane) bool {
-	return d.CommentAffordance && hover.Active && hover.Row == rowIdx && hover.Lane == lane
+	return d.CommentAffordance && hover.Active && hover.Gutter && hover.Row == rowIdx && hover.Lane == lane
 }
 
 // drawCommentAffordance draws [+] over the end of a line's number, where a
@@ -2147,7 +2227,7 @@ func displayLinePrefix(line RenderedDiffLine, hideChangeSigns bool) string {
 	return prefix
 }
 
-func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, gutterWidth int, line RenderedDiffLine, scrollX int) {
+func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, gutterWidth int, line RenderedDiffLine, scrollX int, rowTint float64) {
 	if gutterWidth >= ctx.Width {
 		return
 	}
@@ -2158,7 +2238,7 @@ func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, 
 	}
 
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForUnifiedLine(lineIdx)
-	d.renderSegmentsWithSearch(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection, d.State.LineSelected(lineIdx), d.searchSpansFor(lineIdx, "unified"))
+	d.renderSegmentsWithSearch(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection, rowTint, d.searchSpansFor(lineIdx, "unified"))
 }
 
 func (d DiffView) searchSpansFor(rowIdx int, side string) []DiffSearchSpan {
@@ -2180,13 +2260,14 @@ func searchHighlightAt(spans []DiffSearchSpan, graphemeIdx int) (matched bool, c
 	return matched, false
 }
 
-// lineSelected tints segments that paint their own background (intraline
-// highlights) the same way as the whole-line selection tints the row.
+// rowTint tints segments that paint their own background (intraline
+// highlights) the same way as a whole-line selection or gutter hover tints
+// the row.
 func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, lineSelected bool) {
-	d.renderSegmentsWithSearch(ctx, row, startX, visibleWidth, segments, scrollX, selectionStart, selectionEnd, hasSelection, lineSelected, nil)
+	d.renderSegmentsWithSearch(ctx, row, startX, visibleWidth, segments, scrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(lineSelected, false), nil)
 }
 
-func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, lineSelected bool, searchSpans []DiffSearchSpan) {
+func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, rowTint float64, searchSpans []DiffSearchSpan) {
 	if row < 0 || row >= ctx.Height || visibleWidth <= 0 {
 		return
 	}
@@ -2201,8 +2282,13 @@ func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX
 			continue
 		}
 		style := d.styleForSegment(segment)
-		if lineSelected && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
-			style.BackgroundColor = style.BackgroundColor.ColorAt(1, 1, 0, 0).Blend(d.Palette.SelectionBackground(), d.selectionTint())
+		if rowTint > 0 && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
+			bg := style.BackgroundColor.ColorAt(1, 1, 0, 0)
+			if rowTint == gutterHoverTint {
+				style.BackgroundColor = d.gutterHoverBackground(bg, true)
+			} else {
+				style.BackgroundColor = bg.Blend(d.Palette.SelectionBackground(), rowTint)
+			}
 		}
 
 		// Fast path for printable ASCII segments (every byte is 1 grapheme, width 1).

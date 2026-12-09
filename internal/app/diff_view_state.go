@@ -44,11 +44,13 @@ type DiffSelectionPoint struct {
 	Lane     DiffSelectionLane
 }
 
-// diffHover is the row the pointer rests on. Lane is the split pane it is
-// over, and DiffSelectionLaneNone in the unified layout.
+// diffHover is the row the pointer rests on. Gutter records whether the
+// pointer is inside a line-number gutter; Lane names which split pane's
+// gutter that is, and DiffSelectionLaneNone otherwise.
 type diffHover struct {
 	Row    int
 	Lane   DiffSelectionLane
+	Gutter bool
 	Active bool
 }
 
@@ -516,12 +518,13 @@ func (s *DiffViewState) SelectHunk(start, end int) {
 	s.hunkFocus = true
 }
 
-// SetHover records the row under a resting pointer.
-func (s *DiffViewState) SetHover(row int, lane DiffSelectionLane) {
+// SetHover records the row under a resting pointer, and whether it lies in a
+// line-number gutter (and which split pane's gutter).
+func (s *DiffViewState) SetHover(row int, lane DiffSelectionLane, gutter bool) {
 	if s == nil || !s.hover.IsValid() {
 		return
 	}
-	s.hover.Set(diffHover{Row: row, Lane: lane, Active: true})
+	s.hover.Set(diffHover{Row: row, Lane: lane, Gutter: gutter, Active: true})
 }
 
 // ClearHover forgets the hovered row, when the pointer leaves the code.
