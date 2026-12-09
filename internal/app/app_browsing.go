@@ -105,7 +105,11 @@ func (a *Aside) toggleSidebar() {
 	a.sidebarAutoHidden = false
 	a.sidebarVisible.Update(func(v bool) bool { return !v })
 	if !a.sidebarVisible.Peek() {
-		t.RequestFocus(viewerScrollID)
+		if a.editing.Peek() {
+			t.RequestFocus(editorID)
+		} else {
+			t.RequestFocus(viewerScrollID)
+		}
 	}
 }
 func (a *Aside) openFilter() {

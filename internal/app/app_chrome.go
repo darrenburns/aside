@@ -132,8 +132,14 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 		}
 		alerts = append(alerts, t.Text{ID: "aside-worktrees", Content: label, Click: func(t.MouseEvent) { a.openSwitcher() }, Style: t.Style{ForegroundColor: theme.Accent}})
 	}
+	brand := t.Label("Aside", t.LabelPrimary, theme)
+	brand.ID = "aside-brand"
+	if !a.standby() {
+		brand.Click = func(t.MouseEvent) { a.toggleSidebar() }
+		brand.Style.Pointer = t.PointerPointer
+	}
 	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: theme.Surface}, Spacing: 1, Children: []t.Widget{
-		t.Label("Aside", t.LabelPrimary, theme), a.headerLocation(theme), t.Row{Spacing: 2, Children: alerts},
+		brand, a.headerLocation(theme), t.Row{Spacing: 2, Children: alerts},
 	}}
 }
 

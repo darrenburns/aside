@@ -329,6 +329,30 @@ func TestHoveredGutterShowsCommentAffordanceAndSubtleHighlight(tt *testing.T) {
 	})
 }
 
+// Clicking "Aside" in the header toggles the sidebar and shows the hand pointer.
+func TestHeaderAsideLabelTogglesSidebar(tt *testing.T) {
+	a := appFixture(tt)
+	p := t.NewPilot(tt, a, 120, 30)
+	require.True(tt, a.sidebarVisible.Peek())
+
+	p.Hover("aside-brand")
+	require.Equal(tt, t.PointerPointer, p.PointerShape())
+
+	p.Click("aside-brand")
+	require.False(tt, a.sidebarVisible.Peek(), "first click hides the sidebar")
+
+	p.Click("aside-brand")
+	require.True(tt, a.sidebarVisible.Peek(), "second click shows the sidebar again")
+
+	// Toggling the sidebar off while composing keeps focus in the editor.
+	selectNewLine(a)
+	a.beginComment()
+	require.True(tt, a.editing.Peek())
+	p.Click("aside-brand")
+	require.False(tt, a.sidebarVisible.Peek())
+	require.Equal(tt, editorID, p.FocusedID())
+}
+
 // "Show N lines" rows take the hover tint that buttons and list rows use.
 func TestHoveredGapRowTakesHoverTint(tt *testing.T) {
 	const width, height = 100, 30
