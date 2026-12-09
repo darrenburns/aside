@@ -70,11 +70,29 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		} else {
 			content := a.buildReviewContent()
 			viewportChildren = []t.Widget{
-				t.Scrollable{ID: viewerScrollViewID, State: a.scroll, ScrollbarThumbColor: thumb, Style: t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)}, Child: content},
+				t.Scrollable{
+					ID:                  viewerScrollViewID,
+					State:               a.scroll,
+					ScrollbarThumbColor: thumb,
+					MouseWheel:          a.handleViewerScrollableWheel,
+					MouseDown:           func(t.MouseEvent) { a.clearOverscroll() },
+					Style:               t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)},
+					Child:               content,
+				},
 				t.Spacer{},
 			}
 		}
-		right := t.Dock{Top: viewerTop, Body: reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: viewportChildren}, app: a}}
+		viewport := reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: viewportChildren}, app: a}
+		viewerBody := t.Stack{
+			Style:      t.Style{Width: t.Flex(1), Height: t.Flex(1)},
+			MouseWheel: a.handleViewerOverscrollWheel,
+			Children: []t.Widget{
+				viewport,
+				t.Positioned{Top: t.IntPtr(0), Left: t.IntPtr(0), Right: t.IntPtr(0), Child: overscrollSlot{app: a, edge: overscrollTop}},
+				t.Positioned{Bottom: t.IntPtr(0), Left: t.IntPtr(0), Right: t.IntPtr(0), Child: overscrollSlot{app: a, edge: overscrollBottom}},
+			},
+		}
+		right := t.Dock{Top: viewerTop, Body: viewerBody}
 		body = right
 		if a.sidebarVisible.Get() {
 			// The divider is the sidebar's border, as in Posting: a stroke

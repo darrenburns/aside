@@ -33,6 +33,8 @@ const (
 )
 
 func (a *Aside) toggleLayout() {
+	a.clearOverscroll()
+	a.pendingScrollToBottom = false
 	a.rememberPosition()
 	y := a.scroll.Offset.Peek()
 	anchor, hasAnchor := a.topVisibleSourceLine()
@@ -78,6 +80,8 @@ func (a *Aside) toggleLayout() {
 	a.bump()
 }
 func (a *Aside) toggleWrap() {
+	a.clearOverscroll()
+	a.pendingScrollToBottom = false
 	a.rememberPosition()
 	y := a.scroll.Offset.Peek()
 	anchor, hasAnchor := a.topVisibleSourceLine()

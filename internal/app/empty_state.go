@@ -984,6 +984,8 @@ func (a *Aside) selectDir(dirPath string) {
 	if a.active == "" && a.activeDir == dirPath {
 		return
 	}
+	a.resetOverscroll()
+	a.pendingScrollToBottom = false
 	a.rememberPosition()
 	a.active = ""
 	a.activeDir = dirPath
@@ -1001,6 +1003,8 @@ func (a *Aside) showOverview() {
 	if a.editing.Peek() {
 		return
 	}
+	a.resetOverscroll()
+	a.pendingScrollToBottom = false
 	a.rememberPosition()
 	a.active = ""
 	a.activeDir = ""

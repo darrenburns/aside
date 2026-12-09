@@ -133,7 +133,8 @@ type Aside struct {
 	lastSavedPrefs       uiPrefs
 	reviewViewportWidth  int
 	// awaitingShimmer animates "awaiting agent" labels; see syncAwaitingShimmer.
-	awaitingShimmer *t.ShimmerState
+	awaitingShimmer      *t.ShimmerState
+	overscroll           *fileOverscroll
 	reviewViewportHeight int
 }
 
@@ -215,9 +216,10 @@ type workspace struct {
 	searching           t.Signal[bool]
 	searchMatches       []diffSearchMatch
 	searchIndex         int
-	jumpInput           *t.TextInputState
-	jumping             t.Signal[bool]
-	pendingAnchorScroll *sourceScrollTarget
+	jumpInput             *t.TextInputState
+	jumping               t.Signal[bool]
+	pendingAnchorScroll   *sourceScrollTarget
+	pendingScrollToBottom bool
 }
 
 // standbyReview is the placeholder workspace used when plain `aside` is
@@ -250,6 +252,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
 	a.overview = newOverviewLists()
 	a.awaitingShimmer = t.NewShimmerState(2 * time.Second)
+	a.overscroll = newFileOverscroll()
 	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
 	a.hardWrap = t.NewSignal(!initial.NoWrap)
@@ -283,6 +286,18 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.shownOutdated = map[string]bool{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	w.lineMaps, w.shownLarge = map[string]lineMap{}, map[string]bool{}
+	w.scroll.OnScrollUp = func(int) bool {
+		if w.scroll.GetOffset() > 0 {
+			a.clearOverscroll()
+		}
+		return false
+	}
+	w.scroll.OnScrollDown = func(int) bool {
+		if !w.scroll.IsAtBottom() {
+			a.clearOverscroll()
+		}
+		return false
+	}
 	w.scroll.OnScrollLeft = func(n int) bool { return a.scrollHorizontal(-n) }
 	w.scroll.OnScrollRight = a.scrollHorizontal
 	a.workspaces[r.ID] = w
@@ -300,6 +315,7 @@ func (a *Aside) displayMode() DiffLayoutMode {
 
 // activate makes w the embedded workspace and points store polling at it.
 func (a *Aside) activate(w *workspace) {
+	a.resetOverscroll()
 	a.workspace = w
 	id := w.review.ID
 	a.watchedRev.Store(int64(w.review.Revision))
@@ -702,6 +718,7 @@ func (a *Aside) filterFiles(forceRender bool) {
 	a.treePaths = paths
 	a.dirTreePaths = collectDirTreePaths(roots)
 	a.paths = ordered
+	a.clearOverscroll()
 	if a.active != "" {
 		if _, ok := paths[a.active]; !ok {
 			a.active = ""
@@ -789,6 +806,8 @@ func (a *Aside) selectFile(path string) {
 		}
 		return
 	}
+	a.resetOverscroll()
+	a.pendingScrollToBottom = false
 	a.rememberPosition()
 	a.active = path
 	a.activeDir = ""
@@ -1031,6 +1050,7 @@ func (a *Aside) beginComment() {
 		a.status.Set(err.Error())
 		return
 	}
+	a.resetOverscroll()
 	a.pending = anchor
 	a.compose = composeNew
 	a.discarding = ""

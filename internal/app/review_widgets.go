@@ -147,6 +147,10 @@ func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	a.threadBounds = map[string]t.Rect{}
 	a.codeBounds = map[*DiffViewState]t.Rect{}
 	a.reviewContentHeight = metrics.Box().ContentHeight()
+	if a.pendingScrollToBottom {
+		a.pendingScrollToBottom = false
+		a.scroll.ScrollToBottom()
+	}
 	for i, section := range a.sections {
 		bounds, ok := metrics.ChildBounds(i)
 		if !ok {
@@ -236,6 +240,7 @@ func (p largeDiffPlaceholder) Build(ctx t.BuildContext) t.Widget {
 // While a comment is being written the press must not take the keyboard from
 // its editor: nothing in the diff has keys to give back while composing.
 func (a *Aside) diffPressed(state *DiffViewState) {
+	a.clearOverscroll()
 	a.cursor = nil
 	a.selectCode(state)
 	if a.editing.Peek() {
