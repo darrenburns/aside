@@ -576,7 +576,7 @@
   <path d="M 20.6000 125.6000 L 20.6000 145.2000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 37.4000 135.4000 L 41.6000 135.4000 M 37.4000 125.6000 L 37.4000 135.4000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 41.6000 135.4000 L 50.0000 135.4000" fill="none" stroke="#2D3744" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="66.8" y="135.4" class="bold" fill="#FFD166">M</text>
+  <text x="66.8" y="135.4" class="bold" fill="#FFD166">M…</text>
   <text x="92.0" y="135.4" fill="#43E6B0">+1</text>
   <text x="117.2" y="135.4" fill="#FF647C">−1</text>
   <rect x="150.80" y="125.60" width="1.05" height="19.60" fill="#385A79"/>

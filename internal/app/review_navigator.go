@@ -209,21 +209,26 @@ func (a *Aside) resizeReviewNavigator() {
 	t.RequestFocus(reviewSplitID)
 }
 
-func reviewEntrySummary(thread ReviewThread) string {
-	if len(thread.Messages) > 0 {
-		if line := strings.Join(strings.Fields(safeText(markdownSummary(thread.Messages[0].Body))), " "); line != "" {
+func reviewMessageSummary(body string) string {
+	if line := strings.Join(strings.Fields(safeText(markdownSummary(body))), " "); line != "" {
+		return ansi.Truncate(line, 160, "…")
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if line = strings.Join(strings.Fields(safeText(line)), " "); line != "" {
 			return ansi.Truncate(line, 160, "…")
 		}
-		for _, line := range strings.Split(thread.Messages[0].Body, "\n") {
-			if line = strings.Join(strings.Fields(safeText(line)), " "); line != "" {
-				return ansi.Truncate(line, 160, "…")
-			}
+	}
+	return ""
+}
+
+func reviewEntrySummary(thread ReviewThread) string {
+	if len(thread.Messages) > 0 {
+		if summary := reviewMessageSummary(thread.Messages[0].Body); summary != "" {
+			return summary
 		}
 	}
 	return "No comment text"
 }
-
-func reviewEntryRange(anchor ReviewAnchor) string { return anchor.Label() }
 
 func reviewEntryKind(thread ReviewThread) string {
 	switch thread.Kind {
@@ -238,7 +243,7 @@ func reviewEntryKind(thread ReviewThread) string {
 // reviewEntryStatus matches the status badge colours on comment cards.
 func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color) {
 	switch {
-	case !thread.Submitted:
+	case !thread.Submitted || threadHasDraftReply(thread):
 		return "pending", theme.Warning
 	case thread.PendingReopen:
 		return "reopen", theme.Warning
@@ -465,68 +470,121 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			}
 			perFile[thread.Anchor.Path]++
 		}
-		// Entries follow the file list above: dense rows, the same cursor colours,
-		// and a coloured status where the file list shows its change counts.
+		// Entries lead with the comment summary and status dot, with the latest
+		// reply (or quiet line/kind metadata for single-message threads) beneath.
 		list.RenderItem = func(thread ReviewThread, cursor, _ bool) t.Widget {
 			active := thread.ID == a.activeThread
+			selected := cursor && focused
 			bg, fg, muted := t.Color{}, theme.Text, theme.TextMuted
-			if active || cursor && focused {
+			if active || selected {
 				bg = theme.ActiveCursor.WithAlpha(.25)
-				if cursor && focused {
+				if selected {
 					bg, fg, muted = theme.ActiveCursor, theme.SelectionText, theme.SelectionText
 				}
 			}
 			unreadThread := a.isThreadUnread(thread)
 			status, statusColor := reviewEntryStatus(thread, theme)
 			if unreadThread {
-				status, statusColor = "● new", theme.Accent
+				status, statusColor = "new", theme.Accent
 			}
-			if cursor && focused {
-				statusColor = theme.SelectionText
+			resolved := status == "resolved"
+			dot, dotColor := "● ", statusColor
+			if resolved {
+				dot, dotColor = "○ ", muted
 			}
-			statusText := t.Text{Content: status, Style: t.Style{ForegroundColor: statusColor}}
-			if !unreadThread && awaitingAgent(thread) && !(cursor && focused) {
-				statusText = a.awaitingText(status, statusColor, theme.Text)
+			titleColor := fg
+			if resolved && !selected {
+				titleColor = muted
 			}
-			label := fg
-			if thread.Status == "resolved" && !(cursor && focused) {
-				label = muted
+			if selected {
+				dotColor, statusColor = theme.SelectionText, theme.SelectionText
 			}
-			rangeSpans := []t.Span{}
-			if stepIdx, _, _, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok {
-				stepColor := theme.Primary
-				if cursor && focused {
-					stepColor = theme.SelectionText
-				}
-				rangeSpans = append(rangeSpans, t.ColorSpan(fmt.Sprintf("#%d ", stepIdx+1), stepColor))
-			}
-			rangeSpans = append(rangeSpans, t.ColorSpan(reviewEntryRange(thread.Anchor), label))
-			detail := []t.Span{t.ColorSpan(reviewEntryKind(thread)+" · "+reviewEntrySummary(thread), muted)}
-			if thread.Anchor.Snapshot != a.review.Current {
-				outdated := theme.Warning
-				if cursor && focused {
-					outdated = theme.SelectionText
-				}
-				detail = append([]t.Span{t.ColorSpan("Outdated · ", outdated)}, detail...)
-			}
+
 			selectEntry := func(t.MouseEvent) {
 				a.selectReviewEntry(thread)
 				if !a.editing.Peek() {
 					t.RequestFocus(reviewListID)
 				}
 			}
-			statusText.Click = selectEntry
+
+			titleSpans := []t.Span{t.ColorSpan(dot, dotColor)}
+			if stepIdx, _, _, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok {
+				stepColor := theme.Primary
+				if selected {
+					stepColor = theme.SelectionText
+				}
+				titleSpans = append(titleSpans, t.ColorSpan(fmt.Sprintf("#%d ", stepIdx+1), stepColor))
+			}
+			titleSpans = append(titleSpans, t.ColorSpan(reviewEntrySummary(thread), titleColor))
+
+			topChildren := []t.Widget{
+				ellipsisText{Text: t.Text{Spans: titleSpans, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+			}
+			sidebarW := a.sidebarInnerWidth()
+			if status != "" && status != "open" && sidebarW-6-ansi.StringWidth(status) >= 5 {
+				statusText := t.Text{Content: status, Click: selectEntry, Style: t.Style{ForegroundColor: statusColor}}
+				if status == "awaiting" && !selected {
+					statusText = a.awaitingText(status, statusColor, theme.Text)
+					statusText.Click = selectEntry
+				}
+				topChildren = append(topChildren, t.Spacer{Width: t.Cells(1)}, statusText)
+			}
+
+			outdated := thread.Anchor.Snapshot != a.review.Current
+			outdatedColor := theme.Warning
+			if selected {
+				outdatedColor = theme.SelectionText
+			}
+
+			var subChildren []t.Widget
+			var lastMsg ReviewMessage
+			replySummary := ""
+			if len(thread.Messages) > 1 {
+				lastMsg = thread.Messages[len(thread.Messages)-1]
+				replySummary = reviewMessageSummary(lastMsg.Body)
+			}
+			if replySummary != "" {
+				replySpans := []t.Span{t.ColorSpan("↳ ", muted)}
+				if author := singleLine(safeText(lastMsg.Author)); author != "" {
+					author = ansi.Truncate(author, 14, "…")
+					authorColor := messageAuthorColor(theme, lastMsg.Author)
+					if resolved {
+						authorColor = muted
+					}
+					if selected {
+						authorColor = theme.SelectionText
+					}
+					replySpans = append(replySpans, t.ColorSpan(author+": ", authorColor))
+				}
+				replySpans = append(replySpans, t.ColorSpan(replySummary, muted))
+				pinOutdated := outdated && sidebarW >= 22
+				if outdated && !pinOutdated {
+					replySpans = append(replySpans, t.ColorSpan(" · ", muted), t.ColorSpan("outdated", outdatedColor))
+				}
+				subChildren = append(subChildren, ellipsisText{Text: t.Text{Spans: replySpans, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}})
+				if pinOutdated {
+					subChildren = append(subChildren,
+						t.Spacer{Width: t.Cells(1)},
+						t.Text{Content: "outdated", Click: selectEntry, Style: t.Style{ForegroundColor: outdatedColor}},
+					)
+				}
+			} else {
+				metaSpans := []t.Span{t.ColorSpan(shortStepAnchorLabel(thread.Anchor), muted)}
+				if outdated {
+					metaSpans = append(metaSpans, t.ColorSpan(" · ", muted), t.ColorSpan("outdated", outdatedColor))
+				} else if thread.Kind == "finding" || thread.Kind == "explanation" {
+					metaSpans = append(metaSpans, t.ColorSpan(" · "+thread.Kind, muted))
+				}
+				subChildren = append(subChildren, ellipsisText{Text: t.Text{Spans: metaSpans, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}})
+			}
+
 			entry := reviewEntryItem{
 				Column: t.Column{
 					ID: "review-entry-" + thread.ID, Click: selectEntry,
 					Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
 					Children: []t.Widget{
-						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
-							ellipsisText{Text: t.Text{Spans: rangeSpans, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
-							t.Spacer{Width: t.Cells(1)},
-							statusText,
-						}},
-						ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: topChildren},
+						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2}}, Children: subChildren},
 					},
 				},
 				app:    a,
@@ -813,19 +871,54 @@ func (e ellipsisText) Render(ctx *t.RenderContext) {
 }
 
 func truncateSpans(spans []t.Span, width int) []t.Span {
+	if width <= 0 {
+		return nil
+	}
+	if spansWidth(spans) <= width {
+		return spans
+	}
+	if width == 1 {
+		if len(spans) == 0 {
+			return nil
+		}
+		s := spans[0]
+		s.Text = "…"
+		return []t.Span{s}
+	}
+	budget := width - 1
 	var out []t.Span
 	used := 0
 	for _, span := range spans {
 		w := ansi.StringWidth(span.Text)
-		if used+w <= width {
+		if used+w <= budget {
 			out = append(out, span)
 			used += w
 			continue
 		}
-		span.Text = ansi.Truncate(span.Text, max(0, width-used), "…")
-		return append(out, span)
+		if rem := budget - used; rem > 0 {
+			span.Text = ansi.Truncate(span.Text, rem, "")
+			out = append(out, span)
+		}
+		break
 	}
-	return out
+	for len(out) > 0 {
+		trimmed := strings.TrimRight(out[len(out)-1].Text, " ·")
+		if trimmed != "" {
+			out[len(out)-1].Text = trimmed
+			break
+		}
+		out = out[:len(out)-1]
+	}
+	if len(out) > 0 {
+		out[len(out)-1].Text += "…"
+		return out
+	}
+	if len(spans) == 0 {
+		return nil
+	}
+	s := spans[0]
+	s.Text = "…"
+	return []t.Span{s}
 }
 
 func spansWidth(spans []t.Span) int {

@@ -3343,9 +3343,9 @@
   <rect x="906.8" y="537.2" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="915.2" y="537.2" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="923.6" y="537.2" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="547.0" fill="#F5F5F6">NEW</text>
-  <text x="66.8" y="547.0" fill="#F5F5F6">5</text>
-  <text x="184.4" y="547.0" fill="#7AC7FF">open</text>
+  <text x="33.2" y="547.0" fill="#7AC7FF">●</text>
+  <text x="50.0" y="547.0" fill="#F5F5F6">Whitespace-only</text>
+  <text x="184.4" y="547.0" fill="#F5F5F6">nam…</text>
   <rect x="234.80" y="537.20" width="1.05" height="19.60" fill="#2F445D"/>
   <rect x="243.20" y="537.20" width="8.40" height="19.60" fill="#5CC8FF"/>
   <rect x="243.20" y="537.20" width="6.30" height="19.60" fill="#0B111A"/>
@@ -3540,9 +3540,9 @@
   <rect x="906.8" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="915.2" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="923.6" y="556.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="566.6" fill="#8EA2BA">Finding</text>
-  <text x="100.4" y="566.6" fill="#8EA2BA">·</text>
-  <text x="117.2" y="566.6" fill="#8EA2BA">Whitespace-…</text>
+  <text x="50.0" y="566.6" fill="#8EA2BA">L5</text>
+  <text x="75.2" y="566.6" fill="#8EA2BA">·</text>
+  <text x="92.0" y="566.6" fill="#8EA2BA">finding</text>
   <rect x="234.80" y="556.80" width="1.05" height="19.60" fill="#2E425A"/>
   <text x="251.6" y="566.6" fill="#7D92AA">5</text>
   <text x="268.4" y="566.6" fill="#7D92AA">6</text>

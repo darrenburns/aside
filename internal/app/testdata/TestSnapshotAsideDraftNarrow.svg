@@ -215,7 +215,7 @@
   <rect x="528.8" y="47.2" width="8.4" height="19.6" fill="#162331"/>
   <rect x="537.2" y="47.2" width="8.4" height="19.6" fill="#162331"/>
   <rect x="545.6" y="47.2" width="8.4" height="19.6" fill="#162331"/>
-  <text x="33.2" y="57.0" class="bold" fill="#FFD166">M</text>
+  <text x="33.2" y="57.0" class="bold" fill="#FFD166">M…</text>
   <text x="58.4" y="57.0" fill="#FFD166">●1</text>
   <text x="83.6" y="57.0" fill="#43E6B0">+2</text>
   <text x="108.8" y="57.0" fill="#FF647C">−1</text>
@@ -1434,8 +1434,8 @@
   <rect x="528.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="537.2" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="545.6" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="370.6" fill="#F5F5F6">NE…</text>
-  <text x="66.8" y="370.6" fill="#FFD166">pending</text>
+  <text x="33.2" y="370.6" fill="#FFD166">●</text>
+  <text x="50.0" y="370.6" fill="#F5F5F6">Preserve…</text>
   <rect x="142.40" y="360.80" width="1.05" height="19.60" fill="#2D425A"/>
   <rect x="8.0" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="380.4" width="8.4" height="19.6" fill="#1F3F53"/>
@@ -1502,8 +1502,7 @@
   <rect x="528.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="537.2" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="545.6" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="390.2" fill="#8EA2BA">Feedback</text>
-  <text x="108.8" y="390.2" fill="#8EA2BA">·…</text>
+  <text x="50.0" y="390.2" fill="#8EA2BA">L5</text>
   <rect x="142.40" y="380.40" width="1.05" height="19.60" fill="#2B3F56"/>
   <rect x="8.0" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>

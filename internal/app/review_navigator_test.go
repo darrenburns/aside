@@ -255,7 +255,14 @@ func TestUnreadThreadShownInNavigatorAndIntroCardConsistently(tt *testing.T) {
 	sidebar := strings.Join(sidebarLines, "\n")
 	require.Contains(tt, screen, "● 1 new", "intro card summarizes unread thread")
 	require.Contains(tt, sidebar, "1 new", "comments list header must show unread count")
-	require.Contains(tt, sidebar, "● new", "comments list row must mark the unread thread as new")
+	foundUnreadRow := false
+	for _, line := range sidebarLines {
+		if strings.Contains(line, "● Alpha finding") && strings.Contains(line, "new") {
+			foundUnreadRow = true
+			break
+		}
+	}
+	require.True(tt, foundUnreadRow, "comments list row must mark the unread thread with dot and new badge:\n%s", sidebar)
 
 	// Focusing the unread thread clears it in both the intro card and the comments list.
 	a.focusComment(r.Threads[0].ID)
@@ -263,6 +270,11 @@ func TestUnreadThreadShownInNavigatorAndIntroCardConsistently(tt *testing.T) {
 	after := t.RenderToPlainString(a, 120, 32)
 	require.NotContains(tt, after, "1 new")
 	require.NotContains(tt, after, "● new")
+	for _, line := range strings.Split(after, "\n") {
+		if left, _, ok := strings.Cut(line, "▏"); ok && strings.Contains(left, "● Alpha finding") {
+			require.NotContains(tt, left, "new", "read thread row must clear new badge")
+		}
+	}
 }
 
 func TestUnreadClearsOnUserReplySubmitReopenAndPrunesStaleState(tt *testing.T) {
@@ -322,4 +334,116 @@ func TestUnreadClearsOnUserReplySubmitReopenAndPrunesStaleState(tt *testing.T) {
 	reopened.beginReply()
 	reopened.cancelComment()
 	require.False(tt, reopened.isThreadUnread(reopened.review.Threads[0]), "opening reply composer on an unread thread marks it read")
+}
+
+func TestReviewNavigatorConversationRows(tt *testing.T) {
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	snap1 := r.Current
+
+	// Single-message finding, single-message old-side feedback, and multi-message thread.
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{
+		{Key: "alpha-finding", Snapshot: snap1, Path: "alpha.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Spell out package name"},
+		{Key: "beta-reply", Snapshot: snap1, Path: "beta.go", Side: "new", Start: 2, End: 2, Kind: "finding", Body: "Check fallback behavior"},
+	}, true)
+	require.NoError(tt, err)
+	r, err = store.Publish(r.ID, localUser, []AnnotationInput{
+		{Key: "alpha-old", Snapshot: snap1, Path: "alpha.go", Side: "old", Start: 2, End: 2, Kind: "feedback", Body: "Why drop the short const?"},
+	}, true)
+	require.NoError(tt, err)
+
+	// Add a submitted reply from agent, then a draft reply from you on beta-reply.
+	var betaID string
+	for _, th := range r.Threads {
+		if th.Anchor.Path == "beta.go" {
+			betaID = th.ID
+		}
+	}
+	r, err = store.Reply(r.ID, betaID, "agent", "**Done:** kept the fallback.")
+	require.NoError(tt, err)
+
+	// Capture a second snapshot so earlier threads become outdated.
+	r, err = store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base2", Head: "working-tree"})
+	require.NoError(tt, err)
+	// Add a current-snapshot resolved explanation on beta.go.
+	r, err = store.Publish(r.ID, "agent", []AnnotationInput{
+		{Key: "beta-exp", Snapshot: r.Current, Path: "beta.go", Side: "new", Start: 4, End: 4, Kind: "explanation", Body: "Keeps size aligned"},
+	}, true)
+	require.NoError(tt, err)
+	var expID string
+	for _, th := range r.Threads {
+		if th.Kind == "explanation" {
+			expID = th.ID
+		}
+	}
+	r, err = store.SetStatus(r.ID, expID, "resolved", localUser)
+	require.NoError(tt, err)
+
+	a := NewAside(store, r, DefaultAsideInitialState())
+	a.selectFile("alpha.go")
+
+	sidebarOf := func(width, height int) string {
+		screen := t.RenderToPlainString(a, width, height)
+		var lines []string
+		for _, line := range strings.Split(screen, "\n") {
+			if left, _, ok := strings.Cut(line, "▏"); ok {
+				lines = append(lines, left)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	sidebar := sidebarOf(130, 36)
+	require.NotContains(tt, sidebar, "NEW ", "sidebar rows must not shout NEW")
+	require.NotContains(tt, sidebar, "OLD ", "sidebar rows must not shout OLD")
+	require.NotContains(tt, sidebar, "Feedback ·", "default Feedback kind should not clutter rows")
+	require.Contains(tt, sidebar, "● Spell out package name")
+	require.Contains(tt, sidebar, "L2 · outdated")
+	require.Contains(tt, sidebar, "● Why drop the sh")
+	require.Contains(tt, sidebar, "awaiting")
+	require.Contains(tt, sidebar, "old L2 · outdated")
+	require.Contains(tt, sidebar, "● Check fallback behavior")
+	require.Contains(tt, sidebar, "↳ agent: Done:")
+	require.Contains(tt, sidebar, "outdated")
+	require.Contains(tt, sidebar, "○ Keeps size alig")
+	require.Contains(tt, sidebar, "resolved")
+	require.Contains(tt, sidebar, "L4 · explanation")
+
+	// Adding a local draft reply switches status to pending and previews the draft reply.
+	r, err = store.DraftReply(r.ID, betaID, localUser, "Please add a unit test too.")
+	require.NoError(tt, err)
+	a.apply(r)
+	sidebarDraft := sidebarOf(130, 36)
+	require.Contains(tt, sidebarDraft, "pending")
+	require.Contains(tt, sidebarDraft, "↳ you: Please")
+
+	// Every cell of a multi-message outdated row must remain clickable.
+	b := uv.NewBuffer(130, 36)
+	renderer := t.NewRenderer(b, 130, 36, t.NewFocusManager(), t.NewAnySignal[t.Focusable](nil), t.NewAnySignal[t.Widget](nil))
+	renderer.Render(a)
+	row := renderer.WidgetByID("review-entry-" + betaID)
+	require.NotNil(tt, row)
+	for y := row.Bounds.Y; y < row.Bounds.Y+row.Bounds.Height; y++ {
+		for x := row.Bounds.X; x < row.Bounds.X+row.Bounds.Width; x++ {
+			a.focusComment(expID)
+			renderer.Render(a)
+			hit := renderer.WidgetAt(x, y)
+			require.NotNil(tt, hit)
+			clickable, ok := hit.EventWidget.(t.Clickable)
+			require.True(tt, ok, "reply row cell (%d, %d) must be clickable", x, y)
+			clickable.OnClick(t.MouseEvent{Button: uv.MouseLeft, X: x, Y: y})
+			require.Equal(tt, betaID, a.activeThread)
+		}
+	}
+
+	// Narrow width sheds right-pinned status/outdated words before crushing summaries or replies,
+	// and never leaves a dangling middle-dot separator before the ellipsis.
+	a.termWidth.Set(72)
+	narrowSidebar := sidebarOf(72, 26)
+	require.NotContains(tt, narrowSidebar, "old L2 · ")
+	require.Contains(tt, narrowSidebar, "old L2…")
+	require.Contains(tt, narrowSidebar, "↳ you:")
+	require.Contains(tt, narrowSidebar, "● Why dro")
+	require.Contains(tt, narrowSidebar, "○ Keeps s")
 }

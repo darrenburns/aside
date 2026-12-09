@@ -1393,9 +1393,9 @@
   <rect x="528.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="537.2" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="545.6" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="370.6" fill="#F5F5F6">NEW</text>
-  <text x="66.8" y="370.6" fill="#F5F5F6">4…</text>
-  <text x="92.0" y="370.6" fill="#7AC7FF">open</text>
+  <text x="33.2" y="370.6" fill="#7AC7FF">●</text>
+  <text x="50.0" y="370.6" fill="#F5F5F6">Handle</text>
+  <text x="108.8" y="370.6" fill="#F5F5F6">a…</text>
   <rect x="142.40" y="360.80" width="1.05" height="19.60" fill="#2D425A"/>
   <rect x="8.0" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -1462,8 +1462,9 @@
   <rect x="528.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="537.2" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="545.6" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="390.2" fill="#FFD166">Outdated</text>
-  <text x="108.8" y="390.2" fill="#FFD166">·</text>
+  <text x="50.0" y="390.2" fill="#8EA2BA">L4–5</text>
+  <text x="92.0" y="390.2" fill="#8EA2BA">·</text>
+  <text x="108.8" y="390.2" fill="#FFD166">o…</text>
   <rect x="142.40" y="380.40" width="1.05" height="19.60" fill="#2B3F56"/>
   <rect x="8.0" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>

@@ -2588,9 +2588,11 @@
   <rect x="990.8" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="999.2" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="1007.6" y="360.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="370.6" fill="#F5F5F6">NEW</text>
-  <text x="66.8" y="370.6" fill="#F5F5F6">4–5</text>
-  <text x="201.2" y="370.6" fill="#7AC7FF">open</text>
+  <text x="33.2" y="370.6" fill="#7AC7FF">●</text>
+  <text x="50.0" y="370.6" fill="#F5F5F6">Handle</text>
+  <text x="108.8" y="370.6" fill="#F5F5F6">an</text>
+  <text x="134.0" y="370.6" fill="#F5F5F6">empty</text>
+  <text x="184.4" y="370.6" fill="#F5F5F6">name…</text>
   <rect x="251.60" y="360.80" width="1.05" height="19.60" fill="#2D425A"/>
   <rect x="8.0" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
@@ -2712,11 +2714,9 @@
   <rect x="990.8" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="999.2" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="1007.6" y="380.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <text x="33.2" y="390.2" fill="#8EA2BA">Finding</text>
-  <text x="100.4" y="390.2" fill="#8EA2BA">·</text>
-  <text x="117.2" y="390.2" fill="#8EA2BA">Handle</text>
-  <text x="176.0" y="390.2" fill="#8EA2BA">an</text>
-  <text x="201.2" y="390.2" fill="#8EA2BA">emp…</text>
+  <text x="50.0" y="390.2" fill="#8EA2BA">L4–5</text>
+  <text x="92.0" y="390.2" fill="#8EA2BA">·</text>
+  <text x="108.8" y="390.2" fill="#8EA2BA">finding</text>
   <rect x="251.60" y="380.40" width="1.05" height="19.60" fill="#2B3F56"/>
   <rect x="8.0" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="16.4" y="400.0" width="8.4" height="19.6" fill="#0B111A"/>
