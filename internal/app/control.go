@@ -507,31 +507,58 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 			}
 		}
 
-		// 2. Persisted 1:1 pane pairing in ui/bindings.json (fast path, <1ms).
+		// 2 & 3. Same-tab reuse when the caller has a terminal host identity.
 		if hasSelf {
+			siblings, sibErr := host.Siblings(ctx, self)
+			var siblingSet map[string]bool
+			if sibErr == nil {
+				siblingSet = make(map[string]bool, len(siblings))
+				for _, s := range siblings {
+					siblingSet[s] = true
+				}
+			}
+			// Only reuse a persisted binding when the target is confirmed to be
+			// in the caller's current tab (terminal IDs can be recycled across
+			// hc restarts, and panes can move between tabs). Hosts that do not
+			// support sibling discovery keep the direct binding match.
+			sameTab := func(inst discoveredInstance) bool {
+				if inst.info.Host != host.Name() || inst.info.Endpoint == "" {
+					return false
+				}
+				if siblingSet != nil {
+					return siblingSet[inst.info.Endpoint]
+				}
+				return errors.Is(sibErr, errSiblingsUnsupported)
+			}
+
+			// 2. Persisted 1:1 pane pairing in ui/bindings.json, verified to
+			// remain in the caller's current tab.
 			bindings := store.LoadBindings()
 			key := (HostEndpoint{Host: host.Name(), Endpoint: self}).Key()
 			if pb, ok := bindings.Panes[key]; ok {
+				matchedOtherTab := false
 				for _, inst := range instances {
 					matchInst := pb.AsideInstanceID != "" && inst.info.InstanceID == pb.AsideInstanceID
 					matchEnd := pb.AsideEndpoint != "" && inst.info.Host == host.Name() && inst.info.Endpoint == pb.AsideEndpoint
 					if !matchInst && !matchEnd {
 						continue
 					}
+					if !sameTab(inst) {
+						matchedOtherTab = true
+						continue
+					}
 					if out, ok := tryInstance(inst, true); ok {
 						return out
 					}
 				}
-				_ = store.DeletePaneBinding(host.Name(), self)
+				if matchedOtherTab || siblingSet != nil || errors.Is(sibErr, errSiblingsUnsupported) {
+					_ = store.DeletePaneBinding(host.Name(), self)
+				}
 			}
 
 			// 3. Same-tab sibling discovery via Host.Siblings(self) for manually opened panes
 			// and automatic handover when the previous left-pane session exited.
-			if siblings, err := host.Siblings(ctx, self); err == nil && len(siblings) > 0 {
-				siblingSet := make(map[string]bool, len(siblings))
-				for _, s := range siblings {
-					siblingSet[s] = true
-				}
+			if len(siblingSet) > 0 {
 				for _, inst := range instances {
 					if inst.info.Host != host.Name() || !siblingSet[inst.info.Endpoint] {
 						continue
@@ -547,21 +574,34 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 			}
 		}
 
-		// 4. Plain-terminal fallback (no host endpoint) or explicit global reuse-scope.
+		// 3b. Caller has no HC_TERMINAL_ID, but is running under hc (or only hc
+		// instances exist while herdr-app is active): scope to the currently
+		// visible Herdr tab rather than hijacking an Aside in a hidden tab.
 		globalReuse := normalizeCLIValue(opts.HostConfig.ReuseScope) == "global"
+		if !hasSelf && !globalReuse {
+			if out, ok := tryActiveHCTab(ctx, store, r, host, instances, targetInstance, opts); ok {
+				return out
+			}
+		}
+
+		// 4. Plain-terminal fallback (no host endpoint) or explicit global reuse-scope.
 		if !hasSelf || globalReuse {
 			reviewFamily := ""
 			if r.Repo != "" {
 				reviewFamily, _ = gitCommonDir(r.Repo)
 			}
 			rank := func(inst instanceInfo) int {
+				base := 0
+				if !globalReuse && !hasSelf && host.Name() == "none" && inst.Host != "" && inst.Host != "none" {
+					base = 10
+				}
 				switch {
 				case inst.ActiveReviewID == r.ID:
-					return 0
+					return base
 				case r.Repo != "" && (inst.Repo == r.Repo || (reviewFamily != "" && inst.GitCommonDir == reviewFamily)):
-					return 1
+					return base + 1
 				default:
-					return 2
+					return base + 2
 				}
 			}
 			candidates := append([]discoveredInstance(nil), instances...)
@@ -603,4 +643,127 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 	result.InstanceID = targetInstance
 	result.Focused = opts.Focus
 	return result
+}
+
+// activeTabHost is optionally implemented by hosts that can identify the
+// currently visible tab and focused pane when the caller lacks a terminal ID.
+type activeTabHost interface {
+	ActiveTabContext(ctx context.Context) (paneID string, anchorEndpoint string, siblings []string, ok bool)
+	SpawnRightPane(ctx context.Context, paneID string, argv []string, focus bool) (string, error)
+}
+
+func tryActiveHCTab(
+	ctx context.Context,
+	store ReviewStore,
+	r *Review,
+	host TerminalHost,
+	instances []discoveredInstance,
+	targetInstance string,
+	opts ShowOptions,
+) (ShowResult, bool) {
+	var tabHost activeTabHost
+	var focusHost TerminalHost = host
+	if h, ok := host.(activeTabHost); ok {
+		tabHost = h
+	} else if host.Name() == "none" && opts.Host == nil {
+		// If an agent inside Herdr called Aside without HC_TERMINAL_ID (for
+		// example via an MCP server or daemon that stripped env vars), only
+		// probe herdr-app when the live registry only contains hc instances.
+		hasPlain, hasHC := false, false
+		for _, inst := range instances {
+			if inst.info.Host == "hc" {
+				hasHC = true
+			} else {
+				hasPlain = true
+			}
+		}
+		if hasHC && !hasPlain {
+			hc := hcHost{}
+			tabHost = hc
+			focusHost = hc
+		}
+	}
+	if tabHost == nil {
+		return ShowResult{}, false
+	}
+	paneID, anchorEndpoint, siblings, ok := tabHost.ActiveTabContext(ctx)
+	if !ok {
+		return ShowResult{}, false
+	}
+	siblingSet := make(map[string]bool, len(siblings))
+	for _, s := range siblings {
+		siblingSet[s] = true
+	}
+	for _, inst := range instances {
+		if inst.info.Host != "hc" || !siblingSet[inst.info.Endpoint] {
+			continue
+		}
+		ownerAliveInTab := inst.info.OwnerEndpoint != "" && siblingSet[inst.info.OwnerEndpoint]
+		claim := anchorEndpoint != "" && (opts.Takeover || inst.info.OwnerEndpoint == "" || inst.info.OwnerEndpoint == anchorEndpoint || !ownerAliveInTab)
+		req := controlRequest{
+			Op:             "show",
+			ReviewID:       r.ID,
+			CallerHost:     "hc",
+			CallerEndpoint: anchorEndpoint,
+			Force:          opts.Force || opts.Takeover,
+			Takeover:       claim,
+		}
+		resp, err := sendControlRequest(ctx, inst.info.Socket, req)
+		if err != nil {
+			removeStaleInstance(inst)
+			continue
+		}
+		if !resp.OK {
+			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: resp.Error}, true
+		}
+		if anchorEndpoint != "" {
+			_ = store.SaveReviewOwner(r.ID, "hc", anchorEndpoint)
+			if claim {
+				_ = store.SavePaneBinding("hc", anchorEndpoint, resp.InstanceID, resp.Endpoint)
+			}
+		}
+		out := ShowResult{
+			ReviewID:   r.ID,
+			Action:     resp.Action,
+			InstanceID: resp.InstanceID,
+			Host:       resp.Host,
+			Endpoint:   resp.Endpoint,
+		}
+		if opts.Focus && out.Endpoint != "" && focusHost != nil {
+			if err := focusHost.Focus(ctx, out.Endpoint); err == nil {
+				out.Focused = true
+			}
+		}
+		return out, true
+	}
+	if paneID == "" {
+		return ShowResult{}, false
+	}
+	argv := []string{asideExecutable(opts.AsideBin), "--review", r.ID}
+	if targetInstance != "" {
+		argv = append(argv, "--instance", targetInstance)
+	}
+	if anchorEndpoint != "" {
+		_ = store.SaveReviewOwner(r.ID, "hc", anchorEndpoint)
+		argv = append(argv, "--owner", anchorEndpoint, "--owner-host", "hc")
+	}
+	endpoint, err := tabHost.SpawnRightPane(ctx, paneID, argv, opts.Focus)
+	if err != nil {
+		return ShowResult{
+			ReviewID: r.ID,
+			Action:   "unavailable",
+			Error:    fmt.Sprintf("%v; run: aside --review %s", err, r.ID),
+		}, true
+	}
+	if anchorEndpoint != "" && endpoint != "" {
+		_ = store.SavePaneBinding("hc", anchorEndpoint, targetInstance, endpoint)
+	}
+	return ShowResult{
+		ReviewID:   r.ID,
+		Action:     "spawned",
+		Host:       "hc",
+		Endpoint:   endpoint,
+		InstanceID: targetInstance,
+		Focused:    opts.Focus,
+	}, true
 }

@@ -323,15 +323,16 @@ func TestControlRoutingTabIsolationPairingHandoverAndQueueing(t *testing.T) {
 		t.Fatalf("expected review owner for PR #77 to be hc:t3, got %+v (%v)", owner, ok)
 	}
 
-	// 2. Tab 1 agent (hc:t1) calls show for PR #77 -> hits persisted binding (0 Siblings calls!),
-	// and because Aside is currently reading open PR #42, PR #77 queues instead of hijacking!
+	// 2. Tab 1 agent (hc:t1) calls show for PR #77 -> verifies persisted binding
+	// is still in Tab 1 via Siblings, and because Aside is reading open PR #42,
+	// PR #77 queues instead of hijacking!
 	tab1Host := &fakeTerminalHost{name: "hc", self: "t1", siblings: []string{"t1", "t2"}}
 	res = showReviewInUI(ctx, store, pr77, ShowOptions{Host: tab1Host})
 	if res.Action != "queued" {
 		t.Fatalf("expected queued while reading open PR #42, got %+v", res)
 	}
-	if tab1Host.siblingsCalls != 0 {
-		t.Fatalf("expected persisted pairing fast-path without Siblings call, got %d calls", tab1Host.siblingsCalls)
+	if tab1Host.siblingsCalls != 1 {
+		t.Fatalf("expected Siblings verification for persisted pairing, got %d calls", tab1Host.siblingsCalls)
 	}
 	if a.review.ID != pr42.ID {
 		t.Fatalf("Aside should still be on PR #42, got %s", a.review.ID)
@@ -394,6 +395,8 @@ func TestShowCLILongSocketPathAndConfigPreservation(t *testing.T) {
 	// Exercise `aside show --id <id> --force` via CLI against the running instance.
 	t.Setenv("ASIDE_DATA_DIR", longDir)
 	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("HC_SESSION", "")
+	t.Setenv("HC_SOCKET", "")
 	var out, errOut bytes.Buffer
 	if err := run([]string{"show", "--id", pr77.ID, "--force", "--no-config"}, strings.NewReader(""), &out, &errOut); err != nil {
 		t.Fatalf("aside show failed: %v (stderr: %s)", err, errOut.String())
@@ -423,5 +426,134 @@ func TestShowCLILongSocketPathAndConfigPreservation(t *testing.T) {
 	}
 	if reloaded.Launcher == nil || *reloaded.Launcher != "custom" || reloaded.ReuseScope == nil || *reloaded.ReuseScope != "global" || reloaded.AutoApplyUpdates == nil || *reloaded.AutoApplyUpdates {
 		t.Fatalf("saveStartupConfig dropped host keys: %+v", reloaded)
+	}
+}
+
+func TestCrossTabBindingNeverHijacksOtherTabAndMissingHCTerminalIDUsesVisibleTab(t *testing.T) {
+	store := ReviewStore{Dir: t.TempDir()}
+	pr42 := seedTestPRReview(t, store, "", 42, "OPEN")
+	pr77 := seedTestPRReview(t, store, "", 77, "OPEN")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Aside lives in hc:t2 (Space 1, Tab 1).
+	a := NewAside(store, pr42, DefaultAsideInitialState())
+	a.instanceID = "tab1-aside"
+	a.selfEndpoint = HostEndpoint{Host: "hc", Endpoint: "t2"}
+	a.owner = HostEndpoint{Host: "hc", Endpoint: "t1"}
+	a.WatchControl(ctx)
+	if a.control == nil {
+		t.Fatal("expected control server to start")
+	}
+	defer a.control.Close()
+
+	// Stale cross-tab binding: hc:t1 used to be paired with t2, but t1 is now in
+	// a tab without t2 (e.g. pane moved or hc recycled terminal IDs).
+	if err := store.SavePaneBinding("hc", "t1", a.instanceID, "t2"); err != nil {
+		t.Fatal(err)
+	}
+	movedHost := &fakeTerminalHost{name: "hc", self: "t1", siblings: []string{"t1"}, spawnEndpoint: "t9"}
+	res := showReviewInUI(ctx, store, pr77, ShowOptions{Host: movedHost, AsideBin: "/usr/local/bin/aside"})
+	if res.Action != "spawned" || res.Endpoint != "t9" {
+		t.Fatalf("stale cross-tab binding must spawn in caller's tab instead of reusing other tab, got %+v", res)
+	}
+	if a.review.ID != pr42.ID || len(a.incoming) != 0 {
+		t.Fatalf("other tab's Aside must stay untouched, got review=%s incoming=%d", a.review.ID, len(a.incoming))
+	}
+	// The stale cross-tab binding should have been replaced with the new sibling t9.
+	bindings := store.LoadBindings()
+	if pb := bindings.Panes["hc:t1"]; pb.AsideEndpoint != "t9" {
+		t.Fatalf("expected hc:t1 binding updated to new same-tab pane t9, got %+v", pb)
+	}
+
+	// Now test missing HC_TERMINAL_ID (e.g. MCP/daemon stripped env var) while
+	// herdr-app is open on Tab 2 (t3, pane-3) and Aside t2 is in hidden Tab 1.
+	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "herdr.log")
+	statusFile := filepath.Join(binDir, "status.json")
+	if err := os.WriteFile(statusFile, []byte(`{"space":"sp1","tab":"tab2","focused_pane":"pane-3","agent":"t3"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	herdrApp := filepath.Join(binDir, "herdr-app")
+	herdrScript := `#!/bin/sh
+echo "herdr-app $*" >> "` + logPath + `"
+if [ "$1" = "ls" ]; then
+  echo '{"spaces":[{"id":"sp1","name":"one","active":true,"tabs":[{"id":"tab1","name":"1","active":false,"terminals":[{"terminal":"t1","pane":"pane-1","app":"claude","sub_agents":[{"terminal":"t15","app":"claude"}]},{"terminal":"t2","pane":"pane-2","name":"aside"}]},{"id":"tab2","name":"2","active":true,"terminals":[{"terminal":"t3","pane":"pane-3","app":"claude"}]}]},{"id":"sp2","name":"two","active":false,"tabs":[{"id":"tab1","name":"1","active":true,"terminals":[{"terminal":"t4","pane":"pane-4","app":"claude"}]}]}]}'
+  exit 0
+fi
+if [ "$1" = "status" ]; then
+  cat "` + statusFile + `"
+  exit 0
+fi
+if [ "$1" = "do" ] && [ "$2" = "pane.split" ]; then
+  echo '{"pane":"pane-12","terminal":"t12"}'
+  exit 0
+fi
+echo '{"ok":true}'
+`
+	if err := os.WriteFile(herdrApp, []byte(herdrScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	hcScript := `#!/bin/sh
+if [ "$1" = "get" ] && [ "$2" = "--json" ] && [ "$3" = "t16" ]; then
+  echo '{"address":"t16","parent":"t3"}'
+  exit 0
+fi
+echo '{}'
+`
+	if err := os.WriteFile(filepath.Join(binDir, "hc"), []byte(hcScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Setenv("HC_SESSION", "")
+	t.Setenv("HC_SOCKET", "")
+
+	// 1. Visible tab is tab2 (no Aside) -> MUST NOT hijack t2 in tab1; must split pane-3 right!
+	res = showReviewInUI(ctx, store, pr77, ShowOptions{AsideBin: "/usr/local/bin/aside"})
+	if res.Action != "spawned" || res.Endpoint != "t12" {
+		t.Fatalf("missing HC_TERMINAL_ID with active tab2 should spawn right in tab2, got %+v", res)
+	}
+	rawLog, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(rawLog), `"pane":"pane-3"`) || !strings.Contains(string(rawLog), `"direction":"right"`) {
+		t.Fatalf("expected pane.split on visible tab2's pane-3, got:\n%s", string(rawLog))
+	}
+
+	// 2. Visible tab is tab1 (which DOES contain Aside t2) -> reuses t2!
+	if err := os.WriteFile(statusFile, []byte(`{"space":"sp1","tab":"tab1","focused_pane":"pane-1","agent":"t1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	res = showReviewInUI(ctx, store, pr77, ShowOptions{AsideBin: "/usr/local/bin/aside"})
+	if res.Action != "queued" || res.Endpoint != "t2" {
+		t.Fatalf("visible tab1 containing Aside t2 should reuse t2, got %+v", res)
+	}
+
+	// 3. Space-scoped tab IDs: sp2/tab1 (t4) must NOT treat sp1/tab1 (t1, t2) as siblings.
+	h := hcHost{}
+	sp2Sibs, err := h.Siblings(ctx, "t4")
+	if err != nil {
+		t.Fatalf("Siblings(t4): %v", err)
+	}
+	if strings.Join(sp2Sibs, ",") != "t4" {
+		t.Fatalf("sp2/tab1 siblings = %v, want only [t4] (must not collide with sp1/tab1)", sp2Sibs)
+	}
+
+	// 4. Nested sub_agent (t15 under t1) resolves to sp1/tab1 and splits pane-1.
+	subSibs, err := h.Siblings(ctx, "t15")
+	if err != nil {
+		t.Fatalf("Siblings(t15): %v", err)
+	}
+	if strings.Join(subSibs, ",") != "t1,t2" {
+		t.Fatalf("sub_agent t15 siblings = %v, want [t1 t2]", subSibs)
+	}
+
+	// 5. Child hc terminal (t16 -> parent t3) resolves to sp1/tab2 and splits pane-3.
+	childSibs, err := h.Siblings(ctx, "t16")
+	if err != nil {
+		t.Fatalf("Siblings(t16): %v", err)
+	}
+	if strings.Join(childSibs, ",") != "t3" {
+		t.Fatalf("child terminal t16 siblings = %v, want [t3]", childSibs)
 	}
 }

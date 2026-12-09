@@ -14,6 +14,9 @@ import (
 // ErrHostUnavailable indicates no terminal multiplexer host can execute the operation.
 var ErrHostUnavailable = errors.New("no terminal host active")
 
+// errSiblingsUnsupported marks hosts that do not support listing same-tab siblings.
+var errSiblingsUnsupported = errors.New("siblings unsupported")
+
 // HostEndpoint identifies an agent or Aside terminal in a host-neutral way.
 type HostEndpoint struct {
 	Host     string `json:"host,omitempty"`
@@ -62,7 +65,9 @@ func resolveTerminalHost(cfg hostConfig) TerminalHost {
 		if strings.TrimSpace(cfg.OpenCommand) != "" || strings.TrimSpace(cfg.SendCommand) != "" {
 			return customHost{cfg: cfg}
 		}
-		if strings.TrimSpace(os.Getenv("HC_TERMINAL_ID")) != "" {
+		if strings.TrimSpace(os.Getenv("HC_TERMINAL_ID")) != "" ||
+			strings.TrimSpace(os.Getenv("HC_SESSION")) != "" ||
+			strings.TrimSpace(os.Getenv("HC_SOCKET")) != "" {
 			return hcHost{}
 		}
 		return noneHost{}
@@ -90,7 +95,7 @@ type noneHost struct{}
 func (noneHost) Name() string         { return "none" }
 func (noneHost) Self() (string, bool) { return "", false }
 func (noneHost) Siblings(context.Context, string) ([]string, error) {
-	return nil, errors.New(`active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
+	return nil, fmt.Errorf(`%w: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`, errSiblingsUnsupported)
 }
 func (noneHost) SpawnRight(context.Context, string, []string, string, bool) (string, error) {
 	return "", ErrHostUnavailable
@@ -115,7 +120,7 @@ func (customHost) Self() (string, bool) {
 
 func (h customHost) Siblings(ctx context.Context, self string) ([]string, error) {
 	if strings.TrimSpace(h.cfg.SiblingsCommand) == "" {
-		return nil, errors.New(`active host is "custom" without siblings-command — set siblings-command in ~/.config/aside/config.yaml`)
+		return nil, fmt.Errorf(`%w: active host is "custom" without siblings-command — set siblings-command in ~/.config/aside/config.yaml`, errSiblingsUnsupported)
 	}
 	cmdStr := expandCommandTemplate(h.cfg.SiblingsCommand, map[string]string{
 		"self":     self,
