@@ -122,6 +122,13 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	}
 	if a.review.IsPR() {
 		add("Open PR in GitHub", "G", a.openPRInGitHub)
+		if a.review.PR != nil && a.review.PR.URL != "" {
+			items = append(items, t.CommandPaletteItem{
+				Label:      "Copy PR link",
+				FilterText: "Copy PR link URL GitHub",
+				Action:     a.paletteAction(a.copyPRLink),
+			})
+		}
 		add("Archive review", "", a.archiveCurrentReview)
 	}
 	items = append(items, t.CommandPaletteItem{Divider: "Browse"})

@@ -126,6 +126,65 @@ func TestOpenPRInGitHub(t *testing.T) {
 	}
 }
 
+func TestCopyPRLinkPaletteItem(t *testing.T) {
+	hasCopyPRLink := func(a *Aside) (terma.CommandPaletteItem, bool) {
+		for _, item := range a.paletteItems() {
+			if item.Label == "Copy PR link" {
+				return item, true
+			}
+		}
+		return terma.CommandPaletteItem{}, false
+	}
+
+	// Non-PR review omits the palette item and guards direct calls.
+	nonPR := appFixture(t)
+	if _, ok := hasCopyPRLink(nonPR); ok {
+		t.Fatal("Copy PR link must not appear in the command palette for a non-PR review")
+	}
+	var copied string
+	nonPR.copyFeedback = func(s string) error { copied = s; return nil }
+	nonPR.copyPRLink()
+	if copied != "" || !strings.Contains(nonPR.status.Peek(), "not a GitHub PR") {
+		t.Fatalf("expected non-PR guard, copied=%q status=%q", copied, nonPR.status.Peek())
+	}
+
+	// Open PR review exposes Copy PR link in the palette and copies the PR URL.
+	store := ReviewStore{Dir: t.TempDir()}
+	pr := seedTestPRReview(t, store, "", 42, "OPEN")
+	a := NewAside(store, pr, DefaultAsideInitialState())
+	a.copyFeedback = func(s string) error { copied = s; return nil }
+
+	item, ok := hasCopyPRLink(a)
+	if !ok {
+		t.Fatal("expected Copy PR link in command palette when a PR is open")
+	}
+	a.openPalette()
+	item.Action()
+	if copied != "https://github.com/acme/widget/pull/42" {
+		t.Fatalf("copied %q, want PR #42 URL", copied)
+	}
+	if a.palette.Visible.Peek() {
+		t.Fatal("expected command palette to close after copying PR link")
+	}
+	if a.status.Peek() != "Copied PR #42 link" {
+		t.Fatalf("unexpected status: %q", a.status.Peek())
+	}
+
+	// End-to-end through the command palette UI.
+	copied = ""
+	a.status.Set("")
+	p := terma.NewPilot(t, a, 120, 30)
+	p.Press("ctrl+p")
+	p.Type("copy pr link")
+	p.Press("enter")
+	if copied != "https://github.com/acme/widget/pull/42" {
+		t.Fatalf("palette selection copied %q, want PR #42 URL", copied)
+	}
+	if a.status.Peek() != "Copied PR #42 link" {
+		t.Fatalf("unexpected status after palette selection: %q", a.status.Peek())
+	}
+}
+
 func TestOutdatedCodeHiddenUntilToggledAndAuthorColorsDiffer(t *testing.T) {
 	store := ReviewStore{Dir: t.TempDir()}
 	prURL := "https://github.com/acme/widget/pull/55"

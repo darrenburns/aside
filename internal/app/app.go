@@ -928,6 +928,21 @@ func (a *Aside) openPRInGitHub() {
 	}
 	a.status.Set("Opened " + prDisplayTitle(a.review) + " in GitHub")
 }
+func (a *Aside) copyPRLink() {
+	if a.review == nil || !a.review.IsPR() || a.review.PR == nil || a.review.PR.URL == "" {
+		a.status.Set("Current review is not a GitHub PR")
+		return
+	}
+	copyFn := a.copyFeedback
+	if copyFn == nil {
+		copyFn = copyToClipboard
+	}
+	if err := copyFn(a.review.PR.URL); err != nil {
+		a.status.Set("Could not copy PR link: " + err.Error())
+		return
+	}
+	a.status.Set("Copied " + prDisplayTitle(a.review) + " link")
+}
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	track, start, end, ok := a.view.normalizedSelection()
 	if !ok {
