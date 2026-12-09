@@ -49,7 +49,7 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 | --- | --- |
 | `j` / `k`, `Enter` / `Esc` | Next/prev hunk; toggle line cursor (`Shift+↑/↓` extends selection) |
 | `n` / `p` / `u`, `/`, `a` | Next/prev/unseen file, filter files, toggle all/changed files |
-| `c`, `[` / `]`, `e`, `x` | Comment, prev/next thread, reply or edit draft, resolve or discard |
+| `c`, `[` / `]`, `T`, `e`, `x` | Comment, prev/next thread or step, Walkthrough/Comments tab, reply/edit, resolve/done/discard |
 | `f`, `r`, `s` | Submit feedback, recapture changes, compare with previous snapshot |
 | `v`, `z`, `w` / `W` | Split/unified, whole file, wrap / ignore whitespace |
 | `m` / `M`, `y`, `t`, `G` | Mark seen / clear, copy selection or path, themes, open PR in GitHub |

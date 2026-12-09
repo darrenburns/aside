@@ -93,7 +93,7 @@ func init() {
 		theme.Selection = theme.Primary.WithAlpha(t.DefaultSelectionAlpha)
 		theme.SelectionText = theme.TextOnPrimary
 		theme.ScrollbarTrack = theme.Surface
-		theme.ScrollbarThumb = theme.TextDisabled
+		theme.ScrollbarThumb = theme.Border
 		theme.Overlay = theme.Background.WithAlpha(.85)
 		theme.Placeholder = theme.TextMuted
 		theme.Cursor = theme.Primary

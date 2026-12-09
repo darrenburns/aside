@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	overviewMaxCardWidth       = 78
-	overviewMaxNotableFiles    = 5
-	overviewMaxAttentionItems  = 3
-	overviewMaxActiveElsewhere = 3
-	overviewMaxDirChildren     = 14
-	overviewMaxDirComments     = 5
+	overviewMaxCardWidth        = 78
+	overviewMaxNotableFiles     = 5
+	overviewMaxAttentionItems   = 3
+	overviewMaxWalkthroughItems = 6
+	overviewMaxActiveElsewhere  = 3
+	overviewMaxDirChildren      = 14
+	overviewMaxDirComments      = 5
 )
 
 // overviewContent hosts the Review Overview / Empty View and Directory Overview
@@ -159,6 +160,7 @@ func (a *Aside) buildReviewOverviewCard(b *overviewBuild) t.Widget {
 		filesHeading = "Notable files"
 	}
 	for _, section := range [][]t.Widget{
+		a.overviewWalkthroughSection(b),
 		a.overviewListSection(b, "attention", "Needs attention", a.overview.attention),
 		a.overviewListSection(b, "files", filesHeading, a.overview.files),
 		a.overviewListSection(b, "elsewhere", "Active elsewhere", a.overview.elsewhere),
@@ -408,8 +410,39 @@ func (a *Aside) buildReviewStatsSection(b *overviewBuild) []t.Widget {
 		startLabel = "Open first file"
 	}
 	btnBg := theme.Surface
-	actions := []shortcutButton{
-		{
+	var actions []shortcutButton
+	if w := a.activeWalkthrough(); w != nil && !a.walkthroughHidden {
+		wtDone, wtTotal := a.walkthroughProgress(w)
+		wtLabel := "Start walkthrough"
+		if wtDone > 0 && wtDone < wtTotal {
+			wtLabel = "Continue walkthrough"
+		} else if wtDone > 0 && wtDone == wtTotal {
+			wtLabel = "Review walkthrough"
+		}
+		actions = append(actions,
+			shortcutButton{
+				Button: t.Button{
+					ID:      "overview-start-walkthrough",
+					Label:   wtLabel,
+					Variant: t.ButtonPrimary,
+					OnPress: a.startWalkthrough,
+				},
+				Shortcut: "Enter",
+				Key:      "enter",
+			},
+			shortcutButton{
+				Button: t.Button{
+					ID:      "overview-start-review",
+					Label:   startLabel,
+					OnPress: a.overviewPrimaryAction,
+					Style:   t.Style{ForegroundColor: theme.Text, BackgroundColor: btnBg},
+				},
+				Shortcut: "n",
+				Key:      "n",
+			},
+		)
+	} else {
+		actions = append(actions, shortcutButton{
 			Button: t.Button{
 				ID:      "overview-start-review",
 				Label:   startLabel,
@@ -418,7 +451,19 @@ func (a *Aside) buildReviewStatsSection(b *overviewBuild) []t.Widget {
 			},
 			Shortcut: "Enter",
 			Key:      "enter",
-		},
+		})
+		if a.hasWalkthroughs() && a.walkthroughHidden {
+			actions = append(actions, shortcutButton{
+				Button: t.Button{
+					ID:      "overview-show-walkthrough",
+					Label:   "Show walkthrough",
+					OnPress: a.showWalkthrough,
+					Style:   t.Style{ForegroundColor: theme.Text, BackgroundColor: btnBg},
+				},
+				Shortcut: "T",
+				Key:      "T",
+			})
+		}
 	}
 	if pending := pendingSubmitCount(a.review); pending > 0 {
 		actions = append(actions, shortcutButton{
@@ -846,6 +891,9 @@ func (a *Aside) threadSummarySpans(threads []ReviewThread, theme t.ThemeData) []
 	}
 	var open, pending, resolved, unread int
 	for _, thread := range threads {
+		if isUntouchedGuideThread(a.review, thread) {
+			continue
+		}
 		switch {
 		case !thread.Submitted || thread.PendingReopen:
 			pending++
@@ -955,6 +1003,9 @@ func (a *Aside) dirThreads(dirPath string) []ReviewThread {
 	prefix := dirPath + "/"
 	out := make([]ReviewThread, 0)
 	for _, thread := range a.review.Threads {
+		if isUntouchedGuideThread(a.review, thread) {
+			continue
+		}
 		if strings.HasPrefix(thread.Anchor.Path, prefix) {
 			out = append(out, thread)
 		}

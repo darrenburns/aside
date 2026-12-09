@@ -17,43 +17,50 @@ type overviewRowKind int
 
 const (
 	overviewThreadRow overviewRowKind = iota
+	overviewWalkthroughRow
 	overviewFileRow
 	overviewDirRow
 	overviewWorktreeRow
-	overviewMoreCommentsRow // Opens the comment navigator.
-	overviewMoreFilesRow    // Moves to the sidebar file tree.
-	overviewShowResolvedRow // Shows resolved comments again.
+	overviewMoreWalkthroughRow // Opens the Walkthrough tab in the navigator.
+	overviewMoreCommentsRow    // Opens the comment navigator.
+	overviewMoreFilesRow       // Moves to the sidebar file tree.
+	overviewShowResolvedRow    // Shows resolved comments again.
 )
 
-// overviewRow is one actionable row of the overview card: a comment, a file, a
-// subdirectory, another review, or a trailing "… and N more" row.
+// overviewRow is one actionable row of the overview card: a comment, a
+// walkthrough step, a file, a subdirectory, another review, or a trailing
+// "… and N more" row.
 type overviewRow struct {
-	kind     overviewRowKind
-	thread   ReviewThread
-	stripDir string // Directory prefix left out of a thread row's path.
-	path     string
-	name     string
-	file     *DiffFile
-	dir      DiffTreeNodeData
-	comments fileCommentCount // Open, draft, resolved, and unread comments on a file or directory.
-	maxChurn int    // Largest churn among sibling rows, for the proportional bar.
-	worktree worktreeEntry
-	label    string
+	kind      overviewRowKind
+	thread    ReviewThread
+	stepIndex int
+	step      WalkthroughStep
+	stepDone  bool
+	stripDir  string // Directory prefix left out of a thread row's path.
+	path      string
+	name      string
+	file      *DiffFile
+	dir       DiffTreeNodeData
+	comments  fileCommentCount // Open, draft, resolved, and unread comments on a file or directory.
+	maxChurn  int              // Largest churn among sibling rows, for the proportional bar.
+	worktree  worktreeEntry
+	label     string
 }
 
 // overviewLists holds the state of the card's row lists. Their rows derive from
 // review, file, and worktree state, so bump() refreshes them in handlers.
 type overviewLists struct {
-	attention, files, elsewhere, contents, comments *t.ListState[overviewRow]
+	walkthrough, attention, files, elsewhere, contents, comments *t.ListState[overviewRow]
 }
 
 func newOverviewLists() overviewLists {
 	return overviewLists{
-		attention: t.NewListState[overviewRow](nil),
-		files:     t.NewListState[overviewRow](nil),
-		elsewhere: t.NewListState[overviewRow](nil),
-		contents:  t.NewListState[overviewRow](nil),
-		comments:  t.NewListState[overviewRow](nil),
+		walkthrough: t.NewListState[overviewRow](nil),
+		attention:   t.NewListState[overviewRow](nil),
+		files:       t.NewListState[overviewRow](nil),
+		elsewhere:   t.NewListState[overviewRow](nil),
+		contents:    t.NewListState[overviewRow](nil),
+		comments:    t.NewListState[overviewRow](nil),
 	}
 }
 
@@ -61,22 +68,57 @@ func (a *Aside) syncOverviewLists() {
 	if a.overview.attention == nil || a.workspace == nil || a.review == nil {
 		return
 	}
-	var attention, files, elsewhere, contents, comments []overviewRow
+	var walkthrough, attention, files, elsewhere, contents, comments []overviewRow
 	if a.showingOverview() && !a.standby() {
 		if a.activeDir != "" {
 			contents = a.dirContentRows(a.activeDir)
 			comments = a.dirCommentRows(a.activeDir)
 		} else {
+			walkthrough = a.walkthroughOverviewRows()
 			attention = a.attentionRows()
 			files = a.notableFileRows()
 			elsewhere = a.elsewhereRows(len(a.paths) == 0)
 		}
 	}
+	setOverviewRows(a.overview.walkthrough, walkthrough)
 	setOverviewRows(a.overview.attention, attention)
 	setOverviewRows(a.overview.files, files)
 	setOverviewRows(a.overview.elsewhere, elsewhere)
 	setOverviewRows(a.overview.contents, contents)
 	setOverviewRows(a.overview.comments, comments)
+}
+
+func (a *Aside) walkthroughOverviewRows() []overviewRow {
+	w := a.activeWalkthrough()
+	if w == nil || a.walkthroughHidden {
+		return nil
+	}
+	byID := make(map[string]ReviewThread, len(a.review.Threads))
+	for _, thread := range a.review.Threads {
+		byID[thread.ID] = thread
+	}
+	rows := make([]overviewRow, 0, min(len(w.Steps), overviewMaxWalkthroughItems)+1)
+	total := 0
+	for i, step := range w.Steps {
+		thread, ok := byID[step.ThreadID]
+		if !ok {
+			continue
+		}
+		total++
+		if len(rows) < overviewMaxWalkthroughItems {
+			rows = append(rows, overviewRow{
+				kind:      overviewWalkthroughRow,
+				thread:    thread,
+				stepIndex: i,
+				step:      step,
+				stepDone:  a.isWalkthroughStepDone(w, thread),
+			})
+		}
+	}
+	if remaining := total - len(rows); remaining > 0 {
+		rows = append(rows, overviewRow{kind: overviewMoreWalkthroughRow, label: fmt.Sprintf("… and %d more (press o for walkthrough)", remaining)})
+	}
+	return rows
 }
 
 func setOverviewRows(state *t.ListState[overviewRow], rows []overviewRow) {
@@ -95,6 +137,9 @@ func (a *Aside) attentionRows() []overviewRow {
 	}
 	candidates := make([]rankedThread, 0, len(a.review.Threads))
 	for _, thread := range a.review.Threads {
+		if isUntouchedGuideThread(a.review, thread) {
+			continue
+		}
 		if thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
 			continue
 		}
@@ -281,6 +326,17 @@ func (a *Aside) activateOverviewRow(row overviewRow) {
 		if !a.editing.Peek() {
 			t.RequestFocus(viewerScrollID)
 		}
+	case overviewWalkthroughRow:
+		if a.navTab != navTabWalkthrough || a.walkthroughHidden {
+			a.setNavTab(navTabWalkthrough)
+		}
+		a.selectReviewEntry(row.thread)
+		if !a.editing.Peek() {
+			t.RequestFocus(viewerScrollID)
+		}
+	case overviewMoreWalkthroughRow:
+		a.setNavTab(navTabWalkthrough)
+		a.focusReviewNavigator()
 	case overviewFileRow:
 		a.selectFile(row.path)
 		if !a.editing.Peek() {
@@ -533,6 +589,44 @@ func (a *Aside) overviewButtonBar(b *overviewBuild, actions []shortcutButton) t.
 	return t.Column{Spacing: 1, Style: t.Style{Width: t.Flex(1)}, Children: rowWidgets}
 }
 
+// overviewWalkthroughSection renders the active walkthrough heading, optional
+// summary, and clickable step list on the Review Overview card.
+func (a *Aside) overviewWalkthroughSection(b *overviewBuild) []t.Widget {
+	w := a.activeWalkthrough()
+	if w == nil || a.walkthroughHidden || a.overview.walkthrough.ItemCount() == 0 {
+		return nil
+	}
+	done, total := a.walkthroughProgress(w)
+	title := walkthroughDisplayTitle(a.review, *w)
+	headingSpans := []t.Span{
+		t.StyledSpan("Walkthrough", t.SpanStyle{Foreground: b.theme.Primary, Bold: true}),
+	}
+	if title != "Walkthrough" {
+		headingSpans = append(headingSpans, t.ColorSpan(" · "+title, b.theme.Text))
+	}
+	progressColor := b.theme.TextMuted
+	if done == total && total > 0 {
+		progressColor = b.theme.Success
+	}
+	headingSpans = append(headingSpans, t.ColorSpan(fmt.Sprintf("  %d/%d done", done, total), progressColor))
+	if w.Snapshot != a.review.Current {
+		headingSpans = append(headingSpans, t.ColorSpan(" · Outdated", b.theme.Warning))
+	}
+	section := a.overviewListSection(b, "walkthrough", "", a.overview.walkthrough)
+	if len(section) == 0 {
+		return nil
+	}
+	// Replace the plain heading from overviewListSection with our rich header + optional summary.
+	out := []t.Widget{
+		ellipsisText{Text: t.Text{Spans: headingSpans, Style: t.Style{Width: t.Flex(1)}}},
+	}
+	if summary := strings.TrimSpace(w.Summary); summary != "" {
+		out = append(out, markdownBody(summary, b.theme))
+	}
+	out = append(out, section[1:]...)
+	return out
+}
+
 // renderOverviewRow draws one list row. The list paints the pointer's hover
 // highlight beneath it; the focused list's cursor row takes the same colours
 // as the cursor in the sidebar's lists.
@@ -542,6 +636,8 @@ func (a *Aside) renderOverviewRow(row overviewRow, cursor bool, b *overviewBuild
 	switch row.kind {
 	case overviewThreadRow:
 		left, right = a.overviewThreadSpans(row, theme)
+	case overviewWalkthroughRow:
+		left, right = a.overviewWalkthroughSpans(row, theme)
 	case overviewFileRow:
 		left, right = a.overviewFileSpans(row, b.wide, theme)
 	case overviewDirRow:
@@ -577,6 +673,36 @@ func cursorSpans(spans []t.Span, theme t.ThemeData) []t.Span {
 		out[i] = span
 	}
 	return out
+}
+
+func (a *Aside) overviewWalkthroughSpans(row overviewRow, theme t.ThemeData) (left, right []t.Span) {
+	thread := row.thread
+	mark, markColor := "· ", theme.TextMuted
+	numColor := theme.Primary
+	labelColor := theme.Text
+	if row.stepDone {
+		mark, markColor = "✓ ", theme.Success
+		numColor, labelColor = theme.TextMuted, theme.TextMuted
+	}
+	left = []t.Span{
+		t.ColorSpan(mark, markColor),
+		t.StyledSpan(fmt.Sprintf("%d ", row.stepIndex+1), t.SpanStyle{Foreground: numColor, Bold: !row.stepDone}),
+		t.ColorSpan(walkthroughStepLabel(row.step, thread), labelColor),
+		t.ColorSpan("  "+singleLine(thread.Anchor.Path)+" · "+compactAnchorLabel(thread.Anchor), theme.TextMuted),
+	}
+	switch {
+	case a.isThreadUnread(thread):
+		right = []t.Span{t.ColorSpan("new", theme.Accent)}
+	case !isUntouchedGuideThread(a.review, thread):
+		status, color := reviewEntryStatus(thread, theme)
+		if thread.Kind == "finding" && status == "open" {
+			status, color = "finding", theme.Warning
+		}
+		right = []t.Span{t.ColorSpan(status, color)}
+	case row.stepDone:
+		right = []t.Span{t.ColorSpan("done", theme.Success)}
+	}
+	return left, right
 }
 
 func (a *Aside) overviewThreadSpans(row overviewRow, theme t.ThemeData) (left, right []t.Span) {

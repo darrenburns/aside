@@ -682,9 +682,9 @@
   <rect x="192.8" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="201.2" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="209.6" y="125.6" width="8.4" height="19.6" fill="#0B111A"/>
-  <rect x="218.0" y="125.6" width="8.4" height="19.6" fill="#152735"/>
-  <rect x="226.4" y="125.6" width="8.4" height="19.6" fill="#152735"/>
-  <rect x="234.8" y="125.6" width="8.4" height="19.6" fill="#152735"/>
+  <rect x="218.0" y="125.6" width="8.4" height="19.6" fill="#291A24"/>
+  <rect x="226.4" y="125.6" width="8.4" height="19.6" fill="#291A24"/>
+  <rect x="234.8" y="125.6" width="8.4" height="19.6" fill="#291A24"/>
   <rect x="251.6" y="125.6" width="8.4" height="19.6" fill="#291A24"/>
   <rect x="260.0" y="125.6" width="8.4" height="19.6" fill="#291A24"/>
   <rect x="268.4" y="125.6" width="8.4" height="19.6" fill="#291A24"/>
@@ -757,9 +757,9 @@
   <rect x="831.2" y="125.6" width="8.4" height="19.6" fill="#2D1D28"/>
   <rect x="839.6" y="125.6" width="8.4" height="19.6" fill="#2D1D28"/>
   <rect x="209.60" y="125.60" width="1.05" height="19.60" fill="#385A79"/>
-  <text x="226.4" y="135.4" class="bold" fill="#3D4A5B">30</text>
+  <text x="226.4" y="135.4" fill="#FF647C">30</text>
   <rect x="243.20" y="125.60" width="8.40" height="19.60" fill="#3D4A5B"/>
-  <rect x="243.20" y="125.60" width="6.30" height="19.60" fill="#152735"/>
+  <rect x="243.20" y="125.60" width="6.30" height="19.60" fill="#291A24"/>
   <text x="276.8" y="135.4" fill="#FF647C">-</text>
   <text x="293.6" y="135.4" fill="#F5F5F6">line</text>
   <text x="335.6" y="135.4" fill="#F5F5F6">30</text>

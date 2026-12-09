@@ -146,7 +146,7 @@ func (a *Aside) revealLargeDiff() bool {
 func (a *Aside) keptLines(path string) func(DiffLine) bool {
 	var ranges []ReviewAnchor
 	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path != path {
+		if thread.Anchor.Path != path || !a.isThreadVisibleInDiff(thread) {
 			continue
 		}
 		if anchor, ok := a.cardAnchor(thread.Anchor); ok {

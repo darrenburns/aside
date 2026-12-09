@@ -212,6 +212,14 @@ type workspace struct {
 	reviewContentHeight int
 	captured            string // Worktree fingerprint when the snapshot was captured.
 
+	// Walkthrough tab and local read/hide state (see walkthrough.go).
+	navTab                navTabKind
+	activeWalkthroughID   string
+	latestWalkthroughID   string
+	walkthroughHidden     bool
+	dismissedWalkthroughs map[string]bool
+	walkthroughDone       map[string]map[string]bool
+
 	// Resolved thread expansion, outdated-code toggle, in-diff search, jump-to-line, and scroll anchoring.
 	expandedResolved    map[string]bool
 	shownOutdated       map[string]bool
@@ -281,12 +289,14 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.reviewListScroll = t.NewScrollState()
 	w.positions, w.seen = map[browsePositionKey]browsePosition{}, a.store.SeenFiles(r.ID)
 	w.unreadThreads = map[string]int{}
-	if st := a.store.LoadReviewUIState(r.ID); len(st.UnreadThreads) > 0 {
+	st := a.store.LoadReviewUIState(r.ID)
+	if len(st.UnreadThreads) > 0 {
 		for tid, rev := range st.UnreadThreads {
 			w.unreadThreads[tid] = rev
 		}
 		pruneWorkspaceUnreadThreads(a.store, w)
 	}
+	a.initWalkthroughWorkspace(w, st)
 	w.expandedResolved = map[string]bool{}
 	w.shownOutdated = map[string]bool{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
@@ -624,6 +634,7 @@ func (a *Aside) apply(r *Review) {
 	a.review = r
 	a.watchedRev.Store(int64(r.Revision))
 	pruneWorkspaceUnreadThreads(a.store, a.workspace)
+	a.syncWalkthroughOnApply(prevSnapshot)
 	a.markRead()
 	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
 		a.discarding = ""
@@ -633,6 +644,9 @@ func (a *Aside) apply(r *Review) {
 		// a thread added a missing file path or changed which hidden lines stay visible.
 		missingPath := false
 		for _, thread := range r.Threads {
+			if !a.isThreadVisibleInDiff(thread) {
+				continue
+			}
 			if a.files[thread.Anchor.Path] == nil {
 				missingPath = true
 				break
@@ -660,7 +674,7 @@ func (a *Aside) keptLinesSignature(path string) string {
 	}
 	var b strings.Builder
 	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path != path {
+		if thread.Anchor.Path != path || !a.isThreadVisibleInDiff(thread) {
 			continue
 		}
 		if anchor, ok := a.cardAnchor(thread.Anchor); ok {
@@ -724,6 +738,9 @@ func (a *Aside) rebuildFiles() {
 	}
 	// Keep outdated threads reachable even after a file disappears from the diff.
 	for _, thread := range a.review.Threads {
+		if !a.isThreadVisibleInDiff(thread) {
+			continue
+		}
 		p := thread.Anchor.Path
 		if a.files[p] == nil {
 			a.files[p] = &DiffFile{DisplayPath: p}
@@ -946,6 +963,7 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "]", Name: "Next comment", Hidden: true, Action: func() { a.nextThread(1) }},
 		{Key: "[", Name: "Previous comment", Hidden: true, Action: func() { a.nextThread(-1) }},
 		{Key: "o", Name: "Review navigator", Hidden: true, Action: a.focusReviewNavigator},
+		{Key: "T", Name: "Walkthrough / comments tab", Hidden: true, Action: a.toggleNavTab},
 		{Key: "e", Name: "Reply or edit pending", Hidden: true, Action: a.replyOrEdit},
 		{Key: "x", Name: "Resolve or discard pending", Hidden: true, Action: a.resolveOrDiscard},
 		{Key: "O", Name: "Toggle original code", Hidden: true, Action: a.toggleOutdatedCode},
@@ -1187,6 +1205,8 @@ func (a *Aside) commitComposer() bool {
 		return false
 	}
 	a.editing.Set(false)
+	a.cursor = nil
+	a.clearSelection()
 	if a.compose == composeNew && len(r.Threads) > 0 {
 		a.activeThread = r.Threads[len(r.Threads)-1].ID
 	}
@@ -1362,12 +1382,16 @@ func (a *Aside) exportFeedback() {
 	a.status.Set("Feedback submitted · copied for your agent (also available via aside review feedback)")
 }
 
-// nextThread follows the review navigator's order: by file, then by line.
-// Without a selected comment it starts from the file on screen.
+// nextThread follows the active navigator tab's order: narrative step order
+// on the Walkthrough tab, or file-then-line order on the Comments tab.
 func (a *Aside) nextThread(delta int) {
 	threads := a.navigatorThreads()
 	if len(threads) == 0 {
-		a.status.Set("No comments yet")
+		if a.navTab == navTabWalkthrough && a.walkthroughVisible() {
+			a.status.Set("No walkthrough steps")
+		} else {
+			a.status.Set("No comments yet")
+		}
 		return
 	}
 	i := -1
@@ -1378,6 +1402,11 @@ func (a *Aside) nextThread(delta int) {
 	}
 	if i >= 0 {
 		i = (i + delta + len(threads)) % len(threads)
+	} else if a.navTab == navTabWalkthrough && a.walkthroughVisible() {
+		i = 0
+		if delta < 0 {
+			i = len(threads) - 1
+		}
 	} else {
 		current := a.fileRank(a.active)
 		i = 0
@@ -1415,7 +1444,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 		pending = &a.pending
 	}
 	a.fileUnified, a.fileSplit = unified, split
-	a.sections = reviewSections(unified, split, a.review, a.active, a.displayMode(), pending, a.activeThread, a.cardAnchor)
+	a.sections = reviewSections(unified, split, a.review, a.active, a.displayMode(), pending, a.activeThread, a.cardAnchor, a.isThreadVisibleInDiff)
 	a.threadBounds = nil
 	a.syncReviewNavigator()
 	for _, section := range a.sections {
@@ -1485,6 +1514,8 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 	if mode == composeReply {
 		a.markThreadRead(thread.ID)
 	}
+	a.cursor = nil
+	a.clearSelection()
 	a.pending = thread.Anchor
 	a.compose = mode
 	a.discarding = ""
@@ -1506,6 +1537,8 @@ func (a *Aside) discardDraft() {
 		return
 	}
 	if a.discarding != thread.ID {
+		a.cursor = nil
+		a.clearSelection()
 		a.discarding = thread.ID
 		a.status.Set("Discard this pending comment? x confirms · Esc keeps it")
 		a.bump()
@@ -1519,6 +1552,8 @@ func (a *Aside) discardDraft() {
 		a.bump()
 		return
 	}
+	a.cursor = nil
+	a.clearSelection()
 	a.activeThread = ""
 	a.apply(r)
 	a.status.Set("Draft discarded")
@@ -1537,6 +1572,12 @@ func (a *Aside) cancelDiscard() bool {
 func (a *Aside) toggleResolved() {
 	for _, thread := range a.review.Threads {
 		if thread.ID == a.activeThread {
+			if isUntouchedGuideThread(a.review, thread) {
+				a.toggleWalkthroughStepDone(thread)
+				return
+			}
+			a.cursor = nil
+			a.clearSelection()
 			a.markThreadRead(thread.ID)
 			var r *Review
 			var err error

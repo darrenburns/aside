@@ -37,20 +37,53 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 	a, theme := s.app, s.theme
 	badge, context := "BROWSE", a.status.Get()
 	reviewing, draft, outdated := false, false, false
+	inWalkthrough, untouchedGuide := false, false
 	outdatedShown := false
-	for i, thread := range a.review.Threads {
-		if thread.ID == a.activeThread {
+	if a.activeThread != "" {
+		if thread, ok := a.threadData(a.activeThread); ok {
 			reviewing, draft = true, !thread.Submitted
 			outdated = thread.Anchor.Snapshot != a.review.Current
 			outdatedShown = outdated && a.shownOutdated[thread.ID]
-			badge = fmt.Sprintf("REVIEW %d/%d", i+1, len(a.review.Threads))
-			if context == "" {
-				context = anchorSummary(thread.Anchor)
+			untouchedGuide = isUntouchedGuideThread(a.review, thread)
+			if stepIdx, stepTotal, step, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok && a.navTab == navTabWalkthrough {
+				inWalkthrough = true
+				badge = fmt.Sprintf("GUIDE %d/%d", stepIdx+1, stepTotal)
+				if context == "" {
+					if title := strings.TrimSpace(step.Title); title != "" {
+						context = singleLine(title) + " · " + anchorSummary(thread.Anchor)
+					} else {
+						context = anchorSummary(thread.Anchor)
+					}
+				}
+				if outdated && (context == anchorSummary(thread.Anchor) || strings.HasSuffix(context, " · "+anchorSummary(thread.Anchor))) {
+					context = "Outdated · press O for original code"
+				}
+			} else {
+				pos, total := 0, len(a.review.Threads)
+				if nav := a.commentThreads(); len(nav) > 0 {
+					for i, t := range nav {
+						if t.ID == thread.ID {
+							pos, total = i+1, len(nav)
+							break
+						}
+					}
+				}
+				if pos == 0 {
+					for i, t := range a.review.Threads {
+						if t.ID == thread.ID {
+							pos = i + 1
+							break
+						}
+					}
+				}
+				badge = fmt.Sprintf("REVIEW %d/%d", pos, total)
+				if context == "" {
+					context = anchorSummary(thread.Anchor)
+				}
+				if outdated && context == anchorSummary(thread.Anchor) {
+					context = "Outdated · press O for original code"
+				}
 			}
-			if outdated && context == anchorSummary(thread.Anchor) {
-				context = "Outdated · press O for original code"
-			}
-			break
 		}
 	}
 	if a.standby() {
@@ -131,7 +164,15 @@ func (s asideStatusBar) Render(ctx *t.RenderContext) {
 			hints = []struct{ key, label string }{{"Ctrl+P", "commands"}, {"q", "quit"}}
 		}
 	} else if reviewing {
-		hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "reply"}, {"Ctrl+P", "commands"}}
+		if inWalkthrough {
+			doneLabel := "resolve"
+			if untouchedGuide {
+				doneLabel = "done"
+			}
+			hints = []struct{ key, label string }{{"[/]", "steps"}, {"e", "reply"}, {"x", doneLabel}, {"Ctrl+P", "commands"}}
+		} else {
+			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "reply"}, {"Ctrl+P", "commands"}}
+		}
 		if draft {
 			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "edit"}, {"x", "discard"}, {"Ctrl+P", "commands"}}
 		}

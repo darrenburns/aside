@@ -462,9 +462,9 @@
   <rect x="192.8" y="86.4" width="8.4" height="19.6" fill="#EFF1F5"/>
   <rect x="201.2" y="86.4" width="8.4" height="19.6" fill="#EFF1F5"/>
   <rect x="209.6" y="86.4" width="8.4" height="19.6" fill="#EFF1F5"/>
-  <rect x="226.4" y="86.4" width="8.4" height="19.6" fill="#E3DBF4"/>
-  <rect x="243.2" y="86.4" width="8.4" height="19.6" fill="#D7DCE6"/>
-  <rect x="251.6" y="86.4" width="8.4" height="19.6" fill="#D7DCE6"/>
+  <rect x="226.4" y="86.4" width="8.4" height="19.6" fill="#D1CFE7"/>
+  <rect x="243.2" y="86.4" width="8.4" height="19.6" fill="#D1CFE7"/>
+  <rect x="251.6" y="86.4" width="8.4" height="19.6" fill="#D1CFE7"/>
   <rect x="260.0" y="86.4" width="8.4" height="19.6" fill="#E7E2F5"/>
   <rect x="268.4" y="86.4" width="8.4" height="19.6" fill="#E7E2F5"/>
   <rect x="276.8" y="86.4" width="8.4" height="19.6" fill="#E7E2F5"/>
@@ -537,10 +537,10 @@
   <rect x="839.6" y="86.4" width="8.4" height="19.6" fill="#EFF1F5"/>
   <rect x="209.60" y="86.40" width="1.05" height="19.60" fill="#CDC0E9"/>
   <rect x="218.00" y="86.40" width="8.40" height="19.60" fill="#8839EF"/>
-  <rect x="218.00" y="86.40" width="6.30" height="19.60" fill="#E3DBF4"/>
+  <rect x="218.00" y="86.40" width="6.30" height="19.60" fill="#D1CFE7"/>
   <text x="226.4" y="96.2" class="bold" fill="#4C4F69">2</text>
   <rect x="234.80" y="86.40" width="8.40" height="19.60" fill="#C2C5D0"/>
-  <rect x="234.80" y="86.40" width="6.30" height="19.60" fill="#E3DBF4"/>
+  <rect x="234.80" y="86.40" width="6.30" height="19.60" fill="#D1CFE7"/>
   <text x="260.0" y="96.2" class="bold" fill="#157A7F">func</text>
   <text x="302.0" y="96.2" fill="#A0528B">greet</text>
   <text x="344.0" y="96.2" fill="#4C4F69">()</text>
@@ -687,9 +687,9 @@
   <rect x="192.8" y="125.6" width="8.4" height="19.6" fill="#EFF1F5"/>
   <rect x="201.2" y="125.6" width="8.4" height="19.6" fill="#EFF1F5"/>
   <rect x="209.6" y="125.6" width="8.4" height="19.6" fill="#EFF1F5"/>
-  <rect x="226.4" y="125.6" width="8.4" height="19.6" fill="#E3DBF4"/>
-  <rect x="243.2" y="125.6" width="8.4" height="19.6" fill="#D7DCE6"/>
-  <rect x="251.6" y="125.6" width="8.4" height="19.6" fill="#D7DCE6"/>
+  <rect x="226.4" y="125.6" width="8.4" height="19.6" fill="#D1CFE7"/>
+  <rect x="243.2" y="125.6" width="8.4" height="19.6" fill="#D1CFE7"/>
+  <rect x="251.6" y="125.6" width="8.4" height="19.6" fill="#D1CFE7"/>
   <rect x="260.0" y="125.6" width="8.4" height="19.6" fill="#E7E2F5"/>
   <rect x="268.4" y="125.6" width="8.4" height="19.6" fill="#E7E2F5"/>
   <rect x="276.8" y="125.6" width="8.4" height="19.6" fill="#E7E2F5"/>
@@ -762,10 +762,10 @@
   <rect x="839.6" y="125.6" width="8.4" height="19.6" fill="#EFF1F5"/>
   <rect x="209.60" y="125.60" width="1.05" height="19.60" fill="#D1C6E8"/>
   <rect x="218.00" y="125.60" width="8.40" height="19.60" fill="#8839EF"/>
-  <rect x="218.00" y="125.60" width="6.30" height="19.60" fill="#E3DBF4"/>
+  <rect x="218.00" y="125.60" width="6.30" height="19.60" fill="#D1CFE7"/>
   <text x="226.4" y="135.4" class="bold" fill="#4C4F69">3</text>
   <rect x="234.80" y="125.60" width="8.40" height="19.60" fill="#C2C5D0"/>
-  <rect x="234.80" y="125.60" width="6.30" height="19.60" fill="#E3DBF4"/>
+  <rect x="234.80" y="125.60" width="6.30" height="19.60" fill="#D1CFE7"/>
   <text x="293.6" y="135.4" class="bold" fill="#157A7F">return</text>
   <text x="352.4" y="135.4" fill="#347D23">&#34;Hello&#34;</text>
   <rect x="528.80" y="125.60" width="1.05" height="19.60" fill="#C4C9D4"/>

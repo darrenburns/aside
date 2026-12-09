@@ -967,11 +967,11 @@
   <rect x="218.0" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="226.4" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="234.8" y="164.8" width="8.4" height="19.6" fill="#0B111A"/>
-  <rect x="251.6" y="164.8" width="8.4" height="19.6" fill="#112B2B"/>
-  <rect x="260.0" y="164.8" width="8.4" height="19.6" fill="#112B2B"/>
-  <rect x="268.4" y="164.8" width="8.4" height="19.6" fill="#152735"/>
-  <rect x="285.2" y="164.8" width="8.4" height="19.6" fill="#112B2B"/>
-  <rect x="293.6" y="164.8" width="8.4" height="19.6" fill="#112B2B"/>
+  <rect x="251.6" y="164.8" width="8.4" height="19.6" fill="#17383C"/>
+  <rect x="260.0" y="164.8" width="8.4" height="19.6" fill="#17383C"/>
+  <rect x="268.4" y="164.8" width="8.4" height="19.6" fill="#17383C"/>
+  <rect x="285.2" y="164.8" width="8.4" height="19.6" fill="#17383C"/>
+  <rect x="293.6" y="164.8" width="8.4" height="19.6" fill="#17383C"/>
   <rect x="302.0" y="164.8" width="8.4" height="19.6" fill="#193B40"/>
   <rect x="310.4" y="164.8" width="8.4" height="19.6" fill="#193B40"/>
   <rect x="318.8" y="164.8" width="8.4" height="19.6" fill="#193B40"/>
@@ -1047,10 +1047,10 @@
   <rect x="923.6" y="164.8" width="8.4" height="19.6" fill="#193B40"/>
   <rect x="234.80" y="164.80" width="1.05" height="19.60" fill="#395D7C"/>
   <rect x="243.20" y="164.80" width="8.40" height="19.60" fill="#5CC8FF"/>
-  <rect x="243.20" y="164.80" width="6.30" height="19.60" fill="#152735"/>
-  <text x="268.4" y="174.6" class="bold" fill="#F5F5F6">5</text>
+  <rect x="243.20" y="164.80" width="6.30" height="19.60" fill="#17383C"/>
+  <text x="268.4" y="174.6" class="bold" fill="#43E6B0">5</text>
   <rect x="276.80" y="164.80" width="8.40" height="19.60" fill="#3D4A5B"/>
-  <rect x="276.80" y="164.80" width="6.30" height="19.60" fill="#152735"/>
+  <rect x="276.80" y="164.80" width="6.30" height="19.60" fill="#17383C"/>
   <text x="285.2" y="174.6" fill="#43E6B0">+</text>
   <text x="335.6" y="174.6" class="bold" fill="#49F2C2">return</text>
   <text x="394.4" y="174.6" fill="#43E6B0">&#34;Hello,</text>

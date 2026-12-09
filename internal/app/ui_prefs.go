@@ -24,10 +24,15 @@ type uiPrefs struct {
 // the pinned turn-compare baseline, last viewed snapshot, unread thread
 // markers, and archive flag.
 type reviewUIState struct {
-	LastReviewedSnapshot string         `json:"last_reviewed_snapshot,omitempty"`
-	LastSeenSnapshot     string         `json:"last_seen_snapshot,omitempty"`
-	UnreadThreads        map[string]int `json:"unread_threads,omitempty"`
-	Archived             bool           `json:"archived,omitempty"`
+	LastReviewedSnapshot  string                     `json:"last_reviewed_snapshot,omitempty"`
+	LastSeenSnapshot      string                     `json:"last_seen_snapshot,omitempty"`
+	UnreadThreads         map[string]int             `json:"unread_threads,omitempty"`
+	Archived              bool                       `json:"archived,omitempty"`
+	ActiveWalkthrough     string                     `json:"active_walkthrough,omitempty"`
+	LatestWalkthrough     string                     `json:"latest_walkthrough,omitempty"`
+	WalkthroughHidden     bool                       `json:"walkthrough_hidden,omitempty"`
+	DismissedWalkthroughs map[string]bool            `json:"dismissed_walkthroughs,omitempty"`
+	WalkthroughDone       map[string]map[string]bool `json:"walkthrough_done,omitempty"`
 }
 
 func (s ReviewStore) seenFilesPath() string   { return filepath.Join(s.Dir, "ui", "seen_files.json") }

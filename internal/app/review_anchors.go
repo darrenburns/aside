@@ -1,8 +1,6 @@
 package app
 
 import (
-	"strings"
-
 	t "github.com/darrenburns/terma"
 )
 
@@ -39,7 +37,7 @@ func commentAnchorColor(theme t.ThemeData, focused bool) t.Color {
 func (a *Aside) commentRanges() []DiffCommentRange {
 	var ranges []DiffCommentRange
 	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path != a.active {
+		if thread.Anchor.Path != a.active || !a.isThreadVisibleInDiff(thread) {
 			continue
 		}
 		if anchor, ok := a.displayAnchor(thread.Anchor); ok {
@@ -69,32 +67,56 @@ func (d DiffView) commentRange(side string, number int) (DiffCommentRange, bool)
 	return found, ok
 }
 
-// focusedCommentTint is how far the active range's code blends toward the
-// primary colour: enough to find the lines a comment is about, no more.
+// focusedCommentTint is how far the active range's code and gutter blend toward
+// the primary colour: enough to find the lines a comment is about, no more.
 const focusedCommentTint = .08
 
-// The active range also gets a subtle tint on its code, retaining the diff's
-// red/green meaning and token/intraline colours.
-func (d DiffView) commentLineBackground(side string, number int, kind RenderedLineKind) (t.Color, bool) {
+func (d DiffView) hasFocusedComment(side string, number int) bool {
 	anchor, ok := d.commentRange(side, number)
-	if !ok || !anchor.Focused {
-		return t.Color{}, false
-	}
-	bg := d.commentTheme.Background
-	if style, ok := d.Palette.LineStyleForKind(kind); ok && style.BackgroundColor != nil {
-		bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
-	}
-	return bg.Blend(d.commentTheme.Primary, focusedCommentTint), true
+	return ok && anchor.Focused
 }
 
-// commentGutterStyle marks the line numbers a comment is about. The active
-// comment's numbers read more strongly, but its gutter is not filled: the bar
-// at the gutter's left edge says which range is active.
-func commentGutterStyle(theme t.ThemeData, focused bool) t.Style {
-	bg := theme.Background.Blend(theme.Primary, .12)
-	fg := commentAnchorColor(theme, false)
-	if focused {
-		fg = theme.Text
+// focusedCommentLineBackground tints an active comment's code subtly toward
+// the primary colour while retaining the diff's red/green meaning.
+func (d DiffView) focusedCommentLineBackground(kind RenderedLineKind) t.Color {
+	bg := d.commentTheme.Background
+	if style, ok := d.Palette.LineStyleForKind(kind); ok && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
+		bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
+	}
+	return bg.Blend(d.commentTheme.Primary, focusedCommentTint)
+}
+
+// focusedCommentGutterBackground extends that same subtle tint across the
+// active comment's gutter (including behind +/- change signs) while retaining
+// the gutter's red/green diff tone.
+func (d DiffView) focusedCommentGutterBackground(kind RenderedLineKind) t.Color {
+	bg := d.commentTheme.Background
+	if style, ok := d.Palette.GutterStyleForKind(kind); ok && style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
+		bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
+	}
+	return bg.Blend(d.commentTheme.Primary, focusedCommentTint)
+}
+
+func (d DiffView) commentLineBackground(side string, number int, kind RenderedLineKind) (t.Color, bool) {
+	if !d.hasFocusedComment(side, number) {
+		return t.Color{}, false
+	}
+	return d.focusedCommentLineBackground(kind), true
+}
+
+// focusedCommentNumberStyle emphasizes the active comment's line numbers while
+// keeping red/green diff colours on removed and added lines.
+func (d DiffView) focusedCommentNumberStyle(kind RenderedLineKind, bg t.Color) t.Style {
+	fg := d.commentTheme.Text
+	switch kind {
+	case RenderedLineAdd:
+		if style, ok := d.Palette.StyleForRole(TokenRoleLineNumberAdd); ok && style.Foreground.IsSet() {
+			fg = style.Foreground
+		}
+	case RenderedLineRemove:
+		if style, ok := d.Palette.StyleForRole(TokenRoleLineNumberRemove); ok && style.Foreground.IsSet() {
+			fg = style.Foreground
+		}
 	}
 	return t.Style{ForegroundColor: fg, BackgroundColor: bg, Bold: true}
 }
@@ -114,33 +136,27 @@ func drawCommentBoxEdge(ctx *t.RenderContext, x, row int, color, bg t.Color) {
 	ctx.DrawStyledText(x, row, commentBoxLeftEdge, t.Style{ForegroundColor: color, BackgroundColor: bg, Reverse: true})
 }
 
-// drawCommentRailCell draws the rail beside a commented range's line numbers.
-// It stays muted whether or not the comment is active.
-func drawCommentRailCell(ctx *t.RenderContext, x, row int, theme t.ThemeData, gapRow bool) {
-	bg := theme.Background
-	if !gapRow {
-		bg = theme.Background.Blend(theme.Primary, .12)
-	}
+// drawCommentRailCell draws the rail beside a commented range's line numbers
+// against the row's real gutter background so diff tints show through.
+func drawCommentRailCell(ctx *t.RenderContext, x, row int, theme t.ThemeData, bg t.Color) {
 	drawCommentBoxEdge(ctx, x, row, commentAnchorColor(theme, false), bg)
 }
 
 // drawFocusedRangeBar marks a row of the active comment's range at the left
 // edge of its gutter, with the same bar that marks selected lines.
-func (d DiffView) drawFocusedRangeBar(ctx *t.RenderContext, x, row int) {
-	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, d.commentTheme.Background.Blend(d.commentTheme.Primary, .12))
+func (d DiffView) drawFocusedRangeBar(ctx *t.RenderContext, x, row int, bg t.Color) {
+	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, bg)
 }
 
-func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int, side string, number int, continuation bool) {
+func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int, side string, number int, kind RenderedLineKind, continuation bool, bg t.Color) {
 	anchor, ok := d.commentRange(side, number)
 	if !ok {
 		return
 	}
-	label := lineNumberText(number, numWidth)
-	if continuation {
-		label = strings.Repeat(" ", numWidth)
+	if anchor.Focused && !continuation {
+		ctx.DrawStyledText(x, row, lineNumberText(number, numWidth), d.focusedCommentNumberStyle(kind, bg))
 	}
-	ctx.DrawStyledText(x, row, label, commentGutterStyle(d.commentTheme, anchor.Focused))
-	drawCommentRailCell(ctx, x+numWidth, row, d.commentTheme, false)
+	drawCommentRailCell(ctx, x+numWidth, row, d.commentTheme, bg)
 }
 
 // bothRange finds a two-sided range covering a unified row, preferring the
@@ -178,50 +194,53 @@ func (d DiffView) firstBothRows(lines []RenderedDiffLine) map[int]bool {
 	}
 	return first
 }
-func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *RenderedFile, row int, line RenderedDiffLine, continuation, first bool) {
-	if anchor, ok := d.bothRange(line); ok {
+func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *RenderedFile, row int, line RenderedDiffLine, continuation, first bool, bg t.Color) {
+	oldAnchor, hasOld := d.commentRange("old", line.OldLine)
+	newAnchor, hasNew := d.commentRange("new", line.NewLine)
+	bothAnchor, hasBoth := d.bothRange(line)
+
+	focusedOld := hasOld && oldAnchor.Focused
+	focusedNew := hasNew && newAnchor.Focused
+	if hasBoth && bothAnchor.Focused {
+		if line.OldLine > 0 {
+			focusedOld = true
+		}
+		if line.NewLine > 0 {
+			focusedNew = true
+		}
+	}
+	if !continuation {
+		if focusedOld {
+			ctx.DrawStyledText(0, row, lineNumberText(line.OldLine, rendered.OldNumWidth), d.focusedCommentNumberStyle(line.Kind, bg))
+		}
+		if focusedNew {
+			ctx.DrawStyledText(rendered.OldNumWidth+1, row, lineNumberText(line.NewLine, rendered.NewNumWidth), d.focusedCommentNumberStyle(line.Kind, bg))
+		}
+	}
+
+	if hasBoth {
 		// One rail beside the new numbers, whichever side each row belongs to.
-		oldNumber, newNumber := line.OldLine, line.NewLine
-		prefix := displayLinePrefix(line, d.HideChangeSigns)
-		if continuation {
-			oldNumber, newNumber, prefix = 0, 0, " "
+		drawCommentRailCell(ctx, rendered.OldNumWidth+1+rendered.NewNumWidth, row, d.commentTheme, bg)
+	} else {
+		if hasOld {
+			drawCommentRailCell(ctx, rendered.OldNumWidth, row, d.commentTheme, bg)
 		}
-		text := lineNumberText(oldNumber, rendered.OldNumWidth) + " " + lineNumberText(newNumber, rendered.NewNumWidth) + " "
-		if !d.HideChangeSigns {
-			text += prefix + " "
-		}
-		railX := rendered.OldNumWidth + 1 + rendered.NewNumWidth
-		ctx.DrawStyledText(0, row, text, commentGutterStyle(d.commentTheme, anchor.Focused))
-		drawCommentRailCell(ctx, railX, row, d.commentTheme, false)
-		if anchor.Focused {
-			d.drawFocusedRangeBar(ctx, 0, row)
-		}
-		return
-	}
-	// Mark either source column, and the gutter's left edge for the active range.
-	focused := false
-	for _, side := range []string{"old", "new"} {
-		number, x, width := line.OldLine, 0, rendered.OldNumWidth
-		if side == "new" {
-			number, x, width = line.NewLine, rendered.OldNumWidth+1, rendered.NewNumWidth
-		}
-		d.renderCommentGutter(ctx, row, x, width, side, number, continuation)
-		if anchor, ok := d.commentRange(side, number); ok && anchor.Focused {
-			focused = true
+		if hasNew {
+			drawCommentRailCell(ctx, rendered.OldNumWidth+1+rendered.NewNumWidth, row, d.commentTheme, bg)
 		}
 	}
-	if focused {
-		d.drawFocusedRangeBar(ctx, 0, row)
+	if focusedOld || focusedNew || (hasBoth && bothAnchor.Focused) {
+		d.drawFocusedRangeBar(ctx, 0, row, bg)
 	}
 }
-func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth, gutterWidth int, side string, cell *RenderedSideCell, continuation bool) {
+func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth, gutterWidth int, side string, cell *RenderedSideCell, continuation bool, bg t.Color) {
 	anchor, ok := d.commentRange(side, cell.LineNumber)
 	if !ok {
 		return
 	}
-	d.renderCommentGutter(ctx, row, x, numWidth, side, cell.LineNumber, continuation)
+	d.renderCommentGutter(ctx, row, x, numWidth, side, cell.LineNumber, cell.Kind, continuation, bg)
 	if anchor.Focused && gutterWidth > 0 {
-		d.drawFocusedRangeBar(ctx, x, row)
+		d.drawFocusedRangeBar(ctx, x, row, bg)
 	}
 }
 
@@ -267,10 +286,10 @@ func (d DiffView) commentGapRails(side string, numbers []int, skipBoth bool) map
 
 // renderGapRail carries a range's rail, and the active range's bar at the
 // gutter's left edge (barX), across a row the range has no line on.
-func (d DiffView) renderGapRail(ctx *t.RenderContext, row, x, barX int, anchor DiffCommentRange) {
-	drawCommentRailCell(ctx, x, row, d.commentTheme, true)
+func (d DiffView) renderGapRail(ctx *t.RenderContext, row, x, barX int, anchor DiffCommentRange, bg t.Color) {
+	drawCommentRailCell(ctx, x, row, d.commentTheme, bg)
 	if anchor.Focused {
-		drawCommentBoxEdge(ctx, barX, row, d.commentTheme.Primary, d.commentTheme.Background)
+		d.drawFocusedRangeBar(ctx, barX, row, bg)
 	}
 }
 
@@ -285,6 +304,8 @@ func (a *Aside) focusComment(id string) {
 		if a.discarding != id {
 			a.discarding = ""
 		}
+		a.cursor = nil
+		a.clearSelection()
 		if thread.Anchor.Path != a.active {
 			if _, visible := a.treePaths[thread.Anchor.Path]; !visible && a.filter.GetText() != "" {
 				a.filter.SetText("")

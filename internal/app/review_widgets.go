@@ -18,7 +18,7 @@ type reviewSection struct {
 
 // place maps an anchor to the displayed document; anchors without a place go
 // after the file's code.
-func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review *Review, path string, mode DiffLayoutMode, pending *ReviewAnchor, activeThread string, place func(ReviewAnchor) (ReviewAnchor, bool)) []reviewSection {
+func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review *Review, path string, mode DiffLayoutMode, pending *ReviewAnchor, activeThread string, place func(ReviewAnchor) (ReviewAnchor, bool), include func(ReviewThread) bool) []reviewSection {
 	count := len(unified.Lines)
 	if mode == DiffLayoutSideBySide {
 		count = len(split.Rows)
@@ -74,6 +74,9 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 	for i := range review.Threads {
 		thread := &review.Threads[i]
 		if thread.Anchor.Path != path {
+			continue
+		}
+		if include != nil && !include(*thread) {
 			continue
 		}
 		position := positionFor(thread.Anchor)
@@ -276,10 +279,17 @@ func (a *Aside) clearSelection() {
 }
 
 func (a *Aside) isThreadCollapsed(thread ReviewThread) bool {
-	if !thread.Submitted || thread.Status != "resolved" {
+	if a.editing.Peek() && a.activeThread == thread.ID && a.compose != composeNew {
 		return false
 	}
-	if a.editing.Peek() && a.activeThread == thread.ID && a.compose != composeNew {
+	if isUntouchedGuideThread(a.review, thread) {
+		w := a.activeWalkthrough()
+		if w == nil || !a.isWalkthroughStepDone(w, thread) {
+			return false
+		}
+		return !a.expandedResolved[thread.ID]
+	}
+	if !thread.Submitted || thread.Status != "resolved" {
 		return false
 	}
 	return !a.expandedResolved[thread.ID]
@@ -290,6 +300,7 @@ func (a *Aside) toggleThreadExpanded(id string) {
 		return
 	}
 	a.cursor = nil
+	a.clearSelection()
 	a.activeThread = id
 	if a.expandedResolved[id] {
 		delete(a.expandedResolved, id)
@@ -380,6 +391,7 @@ func (b jumpableCollapsedBar) Jump() {
 		return
 	}
 	b.app.cursor = nil
+	b.app.clearSelection()
 	b.app.activeThread = b.threadID
 	b.app.markThreadRead(b.threadID)
 	b.app.syncReviewNavigator()
@@ -409,9 +421,15 @@ func compactAnchorLabel(a ReviewAnchor) string {
 // within its cell (U+2500 BOX DRAWINGS LIGHT HORIZONTAL) between thread messages.
 type messageDivider struct {
 	theme t.ThemeData
+	click func(t.MouseEvent)
 }
 
 func (d messageDivider) Build(t.BuildContext) t.Widget { return d }
+func (d messageDivider) OnClick(event t.MouseEvent) {
+	if d.click != nil {
+		d.click(event)
+	}
+}
 func (d messageDivider) GetStyle() t.Style {
 	return t.Style{Width: t.Flex(1), Height: t.Cells(1)}
 }
@@ -424,6 +442,53 @@ func (d messageDivider) Render(ctx *t.RenderContext) {
 		ForegroundColor: color,
 		BackgroundColor: d.theme.Surface,
 	})
+}
+
+// withCardClick returns a shallow copy of a non-interactive widget tree with
+// click attached to its text and layout nodes, without mutating cached widgets.
+func withCardClick(w t.Widget, click func(t.MouseEvent)) t.Widget {
+	if click == nil || w == nil {
+		return w
+	}
+	switch node := w.(type) {
+	case t.Text:
+		if node.Click == nil {
+			node.Click = click
+		}
+		return node
+	case t.Column:
+		if node.Click == nil {
+			node.Click = click
+		}
+		children := make([]t.Widget, len(node.Children))
+		for i, ch := range node.Children {
+			children[i] = withCardClick(ch, click)
+		}
+		node.Children = children
+		return node
+	case t.Row:
+		if node.Click == nil {
+			node.Click = click
+		}
+		children := make([]t.Widget, len(node.Children))
+		for i, ch := range node.Children {
+			children[i] = withCardClick(ch, click)
+		}
+		node.Children = children
+		return node
+	case t.Stack:
+		if node.Click == nil {
+			node.Click = click
+		}
+		children := make([]t.Widget, len(node.Children))
+		for i, ch := range node.Children {
+			children[i] = withCardClick(ch, click)
+		}
+		node.Children = children
+		return node
+	default:
+		return w
+	}
 }
 
 func messageAuthorColor(theme t.ThemeData, author string) t.Color {
@@ -494,11 +559,17 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if thread.Kind == "explanation" {
 		kind = "Explanation"
 	}
+	stepIdx, stepTotal, step, wt, inWalkthrough := c.app.activeWalkthroughStepInfo(thread.ID)
+	untouchedGuide := isUntouchedGuideThread(c.app.review, thread)
+	guideDone := untouchedGuide && wt != nil && c.app.isWalkthroughStepDone(wt, thread)
 	if c.app.isThreadCollapsed(thread) {
 		return c.buildCollapsed(theme, border, focused)
 	}
 	outdated := a.Snapshot != c.app.review.Current
-	collapsible := thread.Submitted && thread.Status == "resolved" && !c.app.editing.Get()
+	collapsible := !c.app.editing.Get() && ((thread.Submitted && thread.Status == "resolved") || guideDone)
+	focusClick := func(t.MouseEvent) {
+		c.app.focusComment(thread.ID)
+	}
 	cardClick := func(event t.MouseEvent) {
 		if collapsible && event.LocalY == 0 {
 			c.app.toggleThreadExpanded(thread.ID)
@@ -507,12 +578,23 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		c.app.focusComment(thread.ID)
 	}
 
-	// Left-aligned border header: kind + compact line anchor.
+	// Left-aligned border header: step/kind + compact line anchor.
 	leftPrefix := ""
-	if thread.Submitted && thread.Status == "resolved" {
+	if (thread.Submitted && thread.Status == "resolved") || guideDone {
 		leftPrefix = "▾ "
 	}
 	leftTitle := fmt.Sprintf("[b $Text]%s%s[/] [$TextMuted]· %s[/]", leftPrefix, kind, compactAnchorLabel(a))
+	if inWalkthrough {
+		stepHeader := fmt.Sprintf("Step %d/%d", stepIdx+1, stepTotal)
+		if t := strings.TrimSpace(step.Title); t != "" {
+			stepHeader += " · " + escapeMarkup(singleLine(t))
+		}
+		if thread.Kind == "finding" {
+			leftTitle = fmt.Sprintf("[b $Text]%s%s[/] [$Warning]· Finding[/] [$TextMuted]· %s[/]", leftPrefix, stepHeader, compactAnchorLabel(a))
+		} else {
+			leftTitle = fmt.Sprintf("[b $Text]%s%s[/] [$TextMuted]· %s[/]", leftPrefix, stepHeader, compactAnchorLabel(a))
+		}
+	}
 
 	// Right-aligned border header tags: lowercase, non-bold.
 	var rightParts []string
@@ -522,7 +604,13 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if outdated {
 		rightParts = append(rightParts, "[$Warning]outdated[/]")
 	}
-	rightParts = append(rightParts, fmt.Sprintf("[%s]%s[/]", statusToken, status))
+	if untouchedGuide {
+		if guideDone {
+			rightParts = append(rightParts, "[$Success]done[/]")
+		}
+	} else {
+		rightParts = append(rightParts, fmt.Sprintf("[%s]%s[/]", statusToken, status))
+	}
 	rightTitle := strings.Join(rightParts, "  ")
 
 	children := []t.Widget{}
@@ -533,9 +621,9 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			origLabel = fmt.Sprintf("Original code · Round %d", snapshotRound(c.app.review, a.Snapshot))
 		}
 		children = append(children,
-			t.Text{Content: origLabel, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
-			t.Text{Content: dedentText(safeText(a.Quote)), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, ForegroundColor: theme.TextMuted}},
-			messageDivider{theme: theme},
+			t.Text{Content: origLabel, Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
+			t.Text{Content: dedentText(safeText(a.Quote)), Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Background, ForegroundColor: theme.TextMuted}},
+			messageDivider{theme: theme, click: focusClick},
 		)
 	}
 	editing := c.app.editing.Get() && c.app.activeThread == thread.ID && c.app.compose != composeNew
@@ -546,24 +634,26 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	}
 	for i, message := range messages {
 		if i > 0 {
-			children = append(children, messageDivider{theme: theme})
+			children = append(children, messageDivider{theme: theme, click: focusClick})
 		}
 		authorColor := messageAuthorColor(theme, message.Author)
-		authorLine := t.Text{Content: safeText(message.Author), Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: authorColor}}
+		authorLine := t.Text{Content: safeText(message.Author), Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: authorColor}}
 		if message.Draft {
 			authorLine = t.Text{Spans: []t.Span{
 				t.StyledSpan(safeText(message.Author), t.SpanStyle{Foreground: authorColor, Bold: true}),
 				t.ColorSpan("  pending", theme.Warning),
-			}, Style: t.Style{Width: t.Flex(1)}}
+			}, Click: focusClick, Style: t.Style{Width: t.Flex(1)}}
 		}
 		children = append(children,
 			authorLine,
-			markdownBody(message.Body, theme),
+			withCardClick(markdownBody(message.Body, theme), focusClick),
 		)
 	}
 	if awaitingAgent(thread) {
 		// Stands where the agent's reply will appear.
-		children = append(children, messageDivider{theme: theme}, c.app.awaitingText("Awaiting agent reply…", theme.TextMuted, theme.Text))
+		awaiting := c.app.awaitingText("Awaiting agent reply…", theme.TextMuted, theme.Text)
+		awaiting.Click = focusClick
+		children = append(children, messageDivider{theme: theme, click: focusClick}, awaiting)
 	}
 	reply := func() {
 		if c.app.editing.Peek() {
@@ -580,14 +670,30 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		c.app.toggleResolved()
 	}
 	resolveLabel := "Resolve"
-	if thread.Status == "resolved" {
+	if untouchedGuide {
+		if guideDone {
+			resolveLabel = "Mark unread"
+		} else {
+			resolveLabel = "Mark done"
+		}
+	} else if thread.Status == "resolved" {
 		resolveLabel = "Reopen"
 	}
 	actions := []t.Widget{
 		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", OnPress: reply, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
 		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, OnPress: resolve, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 	}
-	if thread.Submitted && thread.Status == "resolved" {
+	if untouchedGuide && inWalkthrough && !guideDone && stepIdx+1 < stepTotal {
+		nextStep := func() {
+			if c.app.editing.Peek() {
+				return
+			}
+			c.app.activeThread = thread.ID
+			c.app.nextThread(1)
+		}
+		actions = append(actions, shortcutButton{Button: t.Button{ID: "next-step-" + thread.ID, Label: "Next step", OnPress: nextStep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "]", Key: "]"})
+	}
+	if (thread.Submitted && thread.Status == "resolved") || guideDone {
 		collapse := func() { c.app.toggleThreadExpanded(thread.ID) }
 		actions = append(actions, t.Button{ID: "collapse-" + thread.ID, Label: "Collapse", OnPress: collapse, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}})
 	}
@@ -620,12 +726,12 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	}
 
 	if editing {
-		children = append(children, messageDivider{theme: theme}, inlineComposer{app: c.app})
+		children = append(children, messageDivider{theme: theme, click: focusClick}, inlineComposer{app: c.app})
 	} else if c.app.discarding == thread.ID {
-		children = append(children, messageDivider{theme: theme},
-			t.Text{Content: "Discard this pending comment? It has not been submitted and cannot be recovered.", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
+		children = append(children, messageDivider{theme: theme, click: focusClick},
+			t.Text{Content: "Discard this pending comment? It has not been submitted and cannot be recovered.", Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
 			t.Spacer{Height: t.Cells(1)},
-			t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
+			t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 	} else {
 		children = append(children, t.Spacer{Height: t.Cells(1)})
 		if !thread.Submitted {
@@ -633,15 +739,20 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			// Fit Edit, Discard, and Submit review on one row when the viewer has room.
 			if c.app.wideViewer.Get() {
 				actions = append(actions, submitBtn)
-				children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
+				children = append(children, t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 			} else {
-				children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions}, submitBtn)
+				children = append(children, t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions}, submitBtn)
 			}
 		} else {
-			children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: actions})
+			children = append(children, t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		}
 	}
-	cardBorder := t.TallBorder(border, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
+	var cardBorder t.Border
+	if rightTitle != "" {
+		cardBorder = t.TallBorder(border, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
+	} else {
+		cardBorder = t.TallBorder(border, t.BorderTitleMarkup(leftTitle))
+	}
 	cardBody := reviewCardBody{
 		Column: t.Column{
 			ID:       "anchor-" + thread.ID,
@@ -676,16 +787,29 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 	if focused {
 		kindColor = theme.Text
 	}
+	stepIdx, stepTotal, step, _, inWalkthrough := c.app.activeWalkthroughStepInfo(thread.ID)
+	untouchedGuide := isUntouchedGuideThread(c.app.review, thread)
+	heading := reviewEntryKind(thread)
+	if inWalkthrough {
+		heading = fmt.Sprintf("Step %d/%d", stepIdx+1, stepTotal)
+		if title := strings.TrimSpace(step.Title); title != "" {
+			heading += " · " + singleLine(title)
+		}
+	}
 	spans := []t.Span{
 		t.StyledSpan("▸ ", t.SpanStyle{Foreground: border, Bold: focused}),
-		t.StyledSpan(reviewEntryKind(thread), t.SpanStyle{Foreground: kindColor, Bold: focused}),
+		t.StyledSpan(heading, t.SpanStyle{Foreground: kindColor, Bold: focused}),
 		t.ColorSpan(" · "+thread.Anchor.Label(), border),
 	}
-	if author != "" {
+	if author != "" && !untouchedGuide {
 		spans = append(spans, t.ColorSpan(" · "+author, theme.Secondary))
 	}
-	if summary != "" {
+	if summary != "" && (!inWalkthrough || strings.TrimSpace(step.Title) == "") {
 		spans = append(spans, t.ColorSpan(": "+summary, theme.TextMuted))
+	}
+	badgeText := " RESOLVED "
+	if untouchedGuide {
+		badgeText = " DONE "
 	}
 	expand := func(t.MouseEvent) { c.app.toggleThreadExpanded(thread.ID) }
 	bar := collapsedResolvedBar{
@@ -697,7 +821,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 				t.Spacer{Width: t.Cells(1)},
 				ellipsisText{Text: t.Text{ID: "anchor-" + thread.ID, Spans: spans, Click: expand, Style: t.Style{Width: t.Flex(1)}}},
 				t.Spacer{Width: t.Cells(1)},
-				t.Text{Content: " RESOLVED ", Click: expand, Style: t.Style{Bold: true, ForegroundColor: theme.Success, BackgroundColor: theme.Background}},
+				t.Text{Content: badgeText, Click: expand, Style: t.Style{Bold: true, ForegroundColor: theme.Success, BackgroundColor: theme.Background}},
 			},
 		},
 		app:      c.app,

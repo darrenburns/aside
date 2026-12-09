@@ -207,16 +207,25 @@ func TestFocusedGutterContrastAcrossThemes(tt *testing.T) {
 	for _, name := range t.ThemeNames() {
 		theme, ok := t.GetTheme(name)
 		require.True(tt, ok)
-		style := commentGutterStyle(theme, true)
-		fg, bg := style.ForegroundColor.ColorAt(1, 1, 0, 0), style.BackgroundColor.ColorAt(1, 1, 0, 0)
-		// The numbers sit on a faint tint of the page, so they read as well as
-		// the theme's own text does, and better than an inactive range's.
-		require.GreaterOrEqual(tt, fg.ContrastRatio(bg), 3.0, "unreadable gutter in %s", name)
-		inactive := commentGutterStyle(theme, false).ForegroundColor.ColorAt(1, 1, 0, 0)
-		require.Greater(tt, fg.ContrastRatio(bg), inactive.ContrastRatio(bg), "active range no stronger in %s", name)
-		// The active range is marked by a bar, not by filling its gutter.
-		require.NotEqual(tt, theme.Primary, bg, "solid gutter in %s", name)
-		require.Equal(tt, commentGutterStyle(theme, false).BackgroundColor, style.BackgroundColor)
+		view := DiffView{Palette: NewThemePalette(theme), commentTheme: theme}
+		for _, kind := range []RenderedLineKind{RenderedLineContext, RenderedLineAdd, RenderedLineRemove} {
+			bg := view.focusedCommentGutterBackground(kind)
+			// The active range uses a subtle tint, never a solid primary fill.
+			require.NotEqual(tt, theme.Primary, bg, "solid gutter in %s (%v)", name, kind)
+		}
+		ctxBg := view.focusedCommentGutterBackground(RenderedLineContext)
+		focusedFg := view.focusedCommentNumberStyle(RenderedLineContext, ctxBg).ForegroundColor.ColorAt(1, 1, 0, 0)
+		// Context line numbers sit on a faint primary tint of the gutter, so they
+		// read as well as the theme's own text and stronger than normal numbers.
+		require.GreaterOrEqual(tt, focusedFg.ContrastRatio(ctxBg), 3.0, "unreadable gutter in %s", name)
+		normalSpan, ok := view.Palette.StyleForRole(TokenRoleNewLineNumber)
+		require.True(tt, ok)
+		require.Greater(tt, focusedFg.ContrastRatio(ctxBg), normalSpan.Foreground.ContrastRatio(ctxBg), "active context line numbers no stronger in %s", name)
+		// Added and removed lines keep their theme's green/red line-number hues.
+		addSpan, _ := view.Palette.StyleForRole(TokenRoleLineNumberAdd)
+		remSpan, _ := view.Palette.StyleForRole(TokenRoleLineNumberRemove)
+		require.Equal(tt, addSpan.Foreground, view.focusedCommentNumberStyle(RenderedLineAdd, view.focusedCommentGutterBackground(RenderedLineAdd)).ForegroundColor)
+		require.Equal(tt, remSpan.Foreground, view.focusedCommentNumberStyle(RenderedLineRemove, view.focusedCommentGutterBackground(RenderedLineRemove)).ForegroundColor)
 	}
 }
 

@@ -141,9 +141,10 @@ type Review struct {
 	Source    string                    `json:"source"`
 	PR        *PRMeta                   `json:"pr,omitempty"`
 	Current   string                    `json:"current"`
-	Snapshots map[string]ReviewSnapshot `json:"snapshots"`
-	Threads   []ReviewThread            `json:"threads"`
-	Revision  int                       `json:"revision"`
+	Snapshots    map[string]ReviewSnapshot `json:"snapshots"`
+	Threads      []ReviewThread            `json:"threads"`
+	Walkthroughs []ReviewWalkthrough       `json:"walkthroughs,omitempty"`
+	Revision     int                       `json:"revision"`
 	// History lists snapshot IDs in the order they became current.
 	History []string  `json:"history,omitempty"`
 	Updated time.Time `json:"updated,omitzero"`
@@ -215,6 +216,9 @@ func parseReview(id string, data []byte) (*Review, error) {
 		}
 		seen[thread.ID] = true
 	}
+	if err := validateReviewWalkthroughs(&r, seen); err != nil {
+		return nil, err
+	}
 	return &r, nil
 }
 
@@ -255,6 +259,11 @@ func (s ReviewStore) Update(id string, create *Review, update func(*Review) erro
 	for i := range r.Threads {
 		if r.Threads[i].Revision == r.Revision {
 			r.Threads[i].Updated = r.Updated
+		}
+	}
+	for i := range r.Walkthroughs {
+		if r.Walkthroughs[i].Revision == r.Revision {
+			r.Walkthroughs[i].Updated = r.Updated
 		}
 	}
 	// Never persist inline diff/files when content-addressed blobs are present.
@@ -742,8 +751,10 @@ type AnnotationInput struct {
 	End   int        `json:"end,omitempty"`
 	Old   *LineRange `json:"old,omitempty"`
 	New   *LineRange `json:"new,omitempty"`
-	Kind  string     `json:"kind"`
-	Body  string     `json:"body"`
+	Kind string `json:"kind"`
+	// Title is an optional short heading for a walkthrough step.
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body"`
 }
 
 func (in AnnotationInput) anchor(snapshot ReviewSnapshot, text fileText) (ReviewAnchor, error) {
@@ -776,23 +787,50 @@ func annotationFor(anchor ReviewAnchor) AnnotationInput {
 }
 
 func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, submitted bool) (*Review, error) {
+	return s.PublishWalkthrough(id, author, nil, annotations, submitted)
+}
+
+func (s ReviewStore) PublishWalkthrough(id, author string, wt *WalkthroughInput, annotations []AnnotationInput, submitted bool) (*Review, error) {
 	if len(annotations) == 0 || len(annotations) > 100 {
 		return nil, errors.New("provide 1–100 annotations")
 	}
+	if err := validateWalkthroughInput(wt); err != nil {
+		return nil, err
+	}
+	if wt != nil && !submitted {
+		return nil, errors.New("walkthroughs must be submitted")
+	}
 	return s.Update(id, nil, func(r *Review) error {
+		var steps []WalkthroughStep
+		var wtSnapshot string
+		seenBatch := map[string]bool{}
 		for _, input := range annotations {
 			if err := validMessage(author, input.Body); err != nil {
+				return err
+			}
+			if err := validateStepTitle(input.Title); err != nil {
 				return err
 			}
 			if input.Key == "" || len(input.Key) > 200 {
 				return errors.New("each annotation needs a stable key of at most 200 bytes")
 			}
-			if input.Kind != "feedback" && input.Kind != "finding" && input.Kind != "explanation" {
+			kind := input.Kind
+			if kind == "" && wt != nil {
+				kind = "explanation"
+			}
+			if kind != "feedback" && kind != "finding" && kind != "explanation" {
 				return errors.New("kind must be feedback, finding, or explanation")
 			}
 			snap, ok := r.Snapshots[input.Snapshot]
 			if !ok {
 				return errors.New("unknown snapshot; read the review before commenting")
+			}
+			if wt != nil {
+				if wtSnapshot == "" {
+					wtSnapshot = input.Snapshot
+				} else if input.Snapshot != wtSnapshot {
+					return errors.New("walkthrough annotations must all target the same snapshot")
+				}
 			}
 			if snap.Diff == "" && snap.DiffBlob != "" {
 				diff, err := s.snapshotDiff(snap)
@@ -807,7 +845,14 @@ func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, s
 			if err != nil {
 				return err
 			}
-			thread := ReviewThread{ID: digest(author + "\x00" + input.Key), Anchor: anchor, Kind: input.Kind, Status: "open", Submitted: submitted, Messages: []ReviewMessage{{Author: author, Body: strings.TrimSpace(input.Body)}}, Revision: r.Revision + 1, UpdatedBy: author}
+			thread := ReviewThread{ID: digest(author + "\x00" + input.Key), Anchor: anchor, Kind: kind, Status: "open", Submitted: submitted, Messages: []ReviewMessage{{Author: author, Body: strings.TrimSpace(input.Body)}}, Revision: r.Revision + 1, UpdatedBy: author}
+			if wt != nil {
+				if seenBatch[thread.ID] {
+					return errors.New("walkthrough annotations must have distinct keys")
+				}
+				seenBatch[thread.ID] = true
+				steps = append(steps, WalkthroughStep{ThreadID: thread.ID, Title: strings.TrimSpace(input.Title)})
+			}
 			exists := false
 			for _, old := range r.Threads {
 				if old.ID != thread.ID {
@@ -821,6 +866,32 @@ func (s ReviewStore) Publish(id, author string, annotations []AnnotationInput, s
 			}
 			if !exists {
 				r.Threads = append(r.Threads, thread)
+			}
+		}
+		if wt != nil {
+			walkthrough := ReviewWalkthrough{
+				ID:       digest("walkthrough\x00" + author + "\x00" + wt.Key),
+				Key:      wt.Key,
+				Snapshot: wtSnapshot,
+				Author:   author,
+				Title:    strings.TrimSpace(wt.Title),
+				Summary:  strings.TrimSpace(wt.Summary),
+				Steps:    steps,
+				Revision: r.Revision + 1,
+			}
+			exists := false
+			for _, old := range r.Walkthroughs {
+				if old.ID != walkthrough.ID {
+					continue
+				}
+				exists = true
+				if !walkthroughEqual(old, walkthrough) {
+					return errors.New("walkthrough key already used for different content")
+				}
+				break
+			}
+			if !exists {
+				r.Walkthroughs = append(r.Walkthroughs, walkthrough)
 			}
 		}
 		return nil
@@ -1020,18 +1091,25 @@ func draftIndex(r *Review, threadID string) (int, error) {
 	}
 	return 0, errors.New("draft not found; it may have been discarded elsewhere")
 }
-func feedbackMarkdown(r *Review, after int) string {
+func feedbackThreads(r *Review, after int) []ReviewThread {
 	threads := []ReviewThread{}
 	for _, thread := range r.Threads {
 		if !thread.Submitted {
 			continue
 		}
 		visible := submittedThread(thread)
+		if isUntouchedGuideThread(r, visible) {
+			continue
+		}
 		if visible.Revision > after && visible.Status != "resolved" {
 			threads = append(threads, visible)
 		}
 	}
-	return feedbackMarkdownFor(r, threads)
+	return threads
+}
+
+func feedbackMarkdown(r *Review, after int) string {
+	return feedbackMarkdownFor(r, feedbackThreads(r, after))
 }
 func feedbackMarkdownFor(r *Review, threads []ReviewThread) string {
 	var b strings.Builder

@@ -11,9 +11,13 @@ import (
 )
 
 const (
-	reviewListID       = "aside-review-list"
-	reviewListScrollID = "aside-review-list-scroll"
-	reviewSplitID      = "aside-review-split"
+	reviewListID        = "aside-review-list"
+	reviewListScrollID  = "aside-review-list-scroll"
+	reviewSplitID       = "aside-review-split"
+	walkthroughTabID    = "aside-tab-walkthrough"
+	commentsTabID       = "aside-tab-comments"
+	hideWalkthroughID   = "aside-hide-walkthrough"
+	switchWalkthroughID = "aside-switch-walkthrough"
 )
 
 // The navigator lists every comment in the review, not only the current
@@ -33,8 +37,13 @@ func (a *Aside) syncReviewNavigator() {
 			break
 		}
 	}
-	if !activeFound {
-		a.activeThread = ""
+	if !activeFound && a.activeThread != "" {
+		// Keep an active thread that belongs to the other tab (for example, a new
+		// draft created while reading the Walkthrough tab) as long as it is still
+		// present and visible in the diff.
+		if thread, ok := a.threadData(a.activeThread); !ok || !a.isThreadVisibleInDiff(thread) {
+			a.activeThread = ""
+		}
 	}
 	if len(items) > 0 {
 		a.reviewList.SelectIndex(index)
@@ -52,12 +61,38 @@ func (a *Aside) fileRank(path string) int {
 	return len(a.paths)
 }
 
-// navigatorThreads orders every thread by file, as the sidebar lists files,
-// then by position within the file. [ and ] follow the same order.
-func (a *Aside) navigatorThreads() []ReviewThread {
+// walkthroughThreads returns the active walkthrough's steps in narrative order.
+func (a *Aside) walkthroughThreads() []ReviewThread {
+	w := a.activeWalkthrough()
+	if w == nil || a.review == nil {
+		return nil
+	}
+	byID := make(map[string]ReviewThread, len(a.review.Threads))
+	for _, thread := range a.review.Threads {
+		byID[thread.ID] = thread
+	}
+	threads := make([]ReviewThread, 0, len(w.Steps))
+	for _, step := range w.Steps {
+		if thread, ok := byID[step.ThreadID]; ok {
+			threads = append(threads, thread)
+		}
+	}
+	return threads
+}
+
+// commentThreads returns non-guide review threads (feedback, findings,
+// standalone explanations, and walkthrough steps with human replies), ordered
+// by file as the sidebar lists them, then by line.
+func (a *Aside) commentThreads() []ReviewThread {
+	if a.review == nil {
+		return nil
+	}
 	hideResolved := a.hideResolved.Peek()
 	threads := make([]ReviewThread, 0, len(a.review.Threads))
 	for _, thread := range a.review.Threads {
+		if isUntouchedGuideThread(a.review, thread) {
+			continue
+		}
 		if hideResolved && thread.Submitted && thread.Status == "resolved" {
 			continue
 		}
@@ -83,6 +118,15 @@ func (a *Aside) navigatorThreads() []ReviewThread {
 	return threads
 }
 
+// navigatorThreads returns the active bottom-pane tab's threads in display
+// order. [ and ] follow the same order.
+func (a *Aside) navigatorThreads() []ReviewThread {
+	if a.navTab == navTabWalkthrough && a.walkthroughVisible() {
+		return a.walkthroughThreads()
+	}
+	return a.commentThreads()
+}
+
 // selectReviewEntry shows a comment beside its code, opening its file first
 // (and clearing a file filter that hides it) when it belongs to another file.
 func (a *Aside) selectReviewEntry(thread ReviewThread) {
@@ -101,13 +145,23 @@ func (a *Aside) selectReviewEntry(thread ReviewThread) {
 
 // revealUnread opens the newest comment an agent wrote after the seen revision,
 // so arriving in a worktree lands on what's waiting rather than its first file.
+// When an active walkthrough has unread steps, ties land on its earliest step.
 func (a *Aside) revealUnread(seen int) bool {
 	a.recordUnreadSince(a.review, seen)
+	candidates := a.navigatorThreads()
+	// Also check the other tab if the current tab has no unread threads.
+	if a.hasWalkthroughs() {
+		other := a.commentThreads()
+		if a.navTab == navTabComments && a.walkthroughVisible() {
+			other = a.walkthroughThreads()
+		}
+		candidates = append(append([]ReviewThread(nil), candidates...), other...)
+	}
 	var newest ReviewThread
 	var at time.Time
 	found := false
-	for _, thread := range a.navigatorThreads() {
-		// Ties, such as one publish's findings, go to the first in reading order.
+	for _, thread := range candidates {
+		// Ties, such as one publish's walkthrough or findings, go to the first in reading order.
 		if when, ok := unreadAt(a.review, thread, seen); ok && (!found || when.After(at)) {
 			newest, at, found = thread, when, true
 		}
@@ -126,13 +180,27 @@ func (a *Aside) focusReviewNavigator() {
 		a.sidebarVisible.Set(true)
 		a.selectReviewEntry(thread)
 		t.RequestFocus(reviewListID)
-	} else {
-		a.status.Set("No comments in this review")
+		return
 	}
+	if a.hasWalkthroughs() && a.navTab == navTabComments {
+		a.setNavTab(navTabWalkthrough)
+		if thread, ok := a.reviewList.SelectedItem(); ok {
+			a.sidebarVisible.Set(true)
+			a.selectReviewEntry(thread)
+			t.RequestFocus(reviewListID)
+			return
+		}
+	}
+	if len(a.review.Threads) > 0 {
+		a.sidebarVisible.Set(true)
+		a.status.Set("No open comments · press H to show resolved")
+		return
+	}
+	a.status.Set("No comments in this review")
 }
 
 func (a *Aside) resizeReviewNavigator() {
-	if a.editing.Peek() || a.reviewList.ItemCount() == 0 {
+	if a.editing.Peek() || len(a.review.Threads) == 0 {
 		return
 	}
 	a.sidebarVisible.Set(true)
@@ -182,26 +250,67 @@ func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color)
 	return thread.Status, theme.Info
 }
 
+// reviewNavigatorPane wraps the bottom sidebar Dock so h/l and Left/Right
+// switch between the Walkthrough and Comments tabs while the list has focus.
+type reviewNavigatorPane struct {
+	t.Column
+	app *Aside
+}
+
+func (p reviewNavigatorPane) Build(t.BuildContext) t.Widget { return p }
+func (p reviewNavigatorPane) ChildWidgets() []t.Widget      { return p.Children }
+func (p reviewNavigatorPane) Keybinds() []t.Keybind {
+	if p.app.editing.Get() || !p.app.hasWalkthroughs() {
+		return nil
+	}
+	return []t.Keybind{
+		{Key: "left", Name: "Walkthrough tab", Hidden: true, Action: p.app.toggleNavTab},
+		{Key: "right", Name: "Comments tab", Hidden: true, Action: p.app.toggleNavTab},
+		{Key: "h", Name: "Walkthrough tab", Hidden: true, Action: p.app.toggleNavTab},
+		{Key: "l", Name: "Comments tab", Hidden: true, Action: p.app.toggleNavTab},
+	}
+}
+
+func (a *Aside) sidebarInnerWidth() int {
+	tw := a.termWidth.Get()
+	if tw <= 0 {
+		return 30
+	}
+	ratio := a.split.DividerPosition.Get()
+	if ratio <= 0 || ratio >= 1 {
+		ratio = .25
+	}
+	return max(10, int(float64(tw)*ratio)-4)
+}
+
 func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files t.Widget) t.Widget {
 	if len(a.review.Threads) == 0 {
 		return files
 	}
+	hasWT := a.hasWalkthroughs()
+	showingWalkthrough := hasWT && a.navTab == navTabWalkthrough && a.walkthroughVisible()
+	activeWT := a.activeWalkthrough()
 	items := a.reviewList.Items.Get()
-	resolvedCount := 0
+
+	// Counts for the Comments tab (excluding untouched walkthrough explanations).
+	resolvedCount, commentOpen, commentDrafts, commentUnread := 0, 0, 0, 0
 	for _, thread := range a.review.Threads {
-		if thread.Submitted && thread.Status == "resolved" {
-			resolvedCount++
+		if isUntouchedGuideThread(a.review, thread) {
+			continue
 		}
-	}
-	open, unread := 0, 0
-	for _, thread := range items {
 		if a.isThreadUnread(thread) {
-			unread++
+			commentUnread++
 		}
-		if thread.Submitted && thread.Status != "resolved" {
-			open++
+		switch {
+		case !thread.Submitted:
+			commentDrafts++
+		case thread.Status == "resolved":
+			resolvedCount++
+		default:
+			commentOpen++
 		}
 	}
+
 	list := t.List[ReviewThread]{
 		ID: reviewListID, State: a.reviewList, ScrollState: a.reviewListScroll,
 		DisableFocus:   a.editing.Get(),
@@ -215,123 +324,277 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 		Style: t.Style{Width: t.Flex(1)},
 	}
 	focused := ctx.IsFocused(list)
-	// Comments are grouped by file: the first comment of each file carries a
-	// header naming it, emphasised for the file on screen.
-	firstOfFile, perFile := map[string]bool{}, map[string]int{}
-	for _, thread := range items {
-		if perFile[thread.Anchor.Path] == 0 {
-			firstOfFile[thread.ID] = true
+
+	if showingWalkthrough && activeWT != nil {
+		stepByThread := make(map[string]struct {
+			index int
+			step  WalkthroughStep
+		}, len(activeWT.Steps))
+		for i, step := range activeWT.Steps {
+			stepByThread[step.ThreadID] = struct {
+				index int
+				step  WalkthroughStep
+			}{i, step}
 		}
-		perFile[thread.Anchor.Path]++
-	}
-	// Entries follow the file list above: dense rows, the same cursor colours,
-	// and a coloured status where the file list shows its change counts.
-	list.RenderItem = func(thread ReviewThread, cursor, _ bool) t.Widget {
-		active := thread.ID == a.activeThread
-		bg, fg, muted := t.Color{}, theme.Text, theme.TextMuted
-		if active || cursor && focused {
-			bg = theme.ActiveCursor.WithAlpha(.25)
+		list.RenderItem = func(thread ReviewThread, cursor, _ bool) t.Widget {
+			active := thread.ID == a.activeThread
+			bg, fg, muted := t.Color{}, theme.Text, theme.TextMuted
+			if active || cursor && focused {
+				bg = theme.ActiveCursor.WithAlpha(.25)
+				if cursor && focused {
+					bg, fg, muted = theme.ActiveCursor, theme.SelectionText, theme.SelectionText
+				}
+			}
+			info := stepByThread[thread.ID]
+			done := a.isWalkthroughStepDone(activeWT, thread)
+			unreadThread := a.isThreadUnread(thread)
+			untouched := isUntouchedGuideThread(a.review, thread)
+
+			mark := "· "
+			markColor := muted
+			numColor := theme.Primary
+			if done {
+				mark = "✓ "
+				markColor = theme.Success
+				numColor = muted
+			} else if active {
+				mark = "▸ "
+				markColor = theme.Primary
+			}
+			titleColor := fg
+			if done && !(cursor && focused) {
+				titleColor = muted
+			}
 			if cursor && focused {
-				bg, fg, muted = theme.ActiveCursor, theme.SelectionText, theme.SelectionText
+				markColor, numColor, titleColor = theme.SelectionText, theme.SelectionText, theme.SelectionText
 			}
-		}
-		unreadThread := a.isThreadUnread(thread)
-		status, statusColor := reviewEntryStatus(thread, theme)
-		if unreadThread {
-			status, statusColor = "● new", theme.Accent
-		}
-		if cursor && focused {
-			statusColor = theme.SelectionText
-		}
-		statusText := t.Text{Content: status, Style: t.Style{ForegroundColor: statusColor}}
-		if !unreadThread && awaitingAgent(thread) && !(cursor && focused) {
-			statusText = a.awaitingText(status, statusColor, theme.Text)
-		}
-		label := fg
-		if thread.Status == "resolved" && !(cursor && focused) {
-			label = muted
-		}
-		detail := []t.Span{t.ColorSpan(reviewEntryKind(thread)+" · "+reviewEntrySummary(thread), muted)}
-		if thread.Anchor.Snapshot != a.review.Current {
-			outdated := theme.Warning
+
+			var status string
+			var statusColor t.Color
+			shimmer := false
+			switch {
+			case unreadThread:
+				status, statusColor = "● new", theme.Accent
+			case !untouched:
+				switch {
+				case !thread.Submitted || threadHasDraftReply(thread):
+					status, statusColor = "pending", theme.Warning
+				case thread.PendingReopen:
+					status, statusColor = "reopen", theme.Warning
+				case thread.Status == "resolved":
+					status, statusColor = "resolved", theme.Success
+				case awaitingAgent(thread):
+					status, statusColor, shimmer = "awaiting", theme.Info, true
+				case thread.Kind == "finding":
+					status, statusColor = "finding", theme.Warning
+				case thread.Status == "addressed":
+					status, statusColor = "addressed", theme.Info
+				default:
+					status, statusColor = "replied", theme.Info
+				}
+			case done:
+				status, statusColor = "done", theme.Success
+			}
 			if cursor && focused {
-				outdated = theme.SelectionText
+				statusColor = theme.SelectionText
 			}
-			detail = append([]t.Span{t.ColorSpan("Outdated · ", outdated)}, detail...)
-		}
-		selectEntry := func(t.MouseEvent) {
-			a.selectReviewEntry(thread)
-			if !a.editing.Peek() {
-				t.RequestFocus(reviewListID)
+
+			selectEntry := func(t.MouseEvent) {
+				a.selectReviewEntry(thread)
+				if !a.editing.Peek() {
+					t.RequestFocus(reviewListID)
+				}
 			}
-		}
-		statusText.Click = selectEntry
-		entry := reviewEntryItem{
-			Column: t.Column{
-				ID: "review-entry-" + thread.ID, Click: selectEntry,
-				Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
-				Children: []t.Widget{
-					t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
-						ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(reviewEntryRange(thread.Anchor), label)}, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
-						t.Spacer{Width: t.Cells(1)},
-						statusText,
-					}},
-					ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+
+			titleSpans := []t.Span{
+				t.StyledSpan(mark, t.SpanStyle{Foreground: markColor, Bold: active && !done}),
+				t.StyledSpan(fmt.Sprintf("%d ", info.index+1), t.SpanStyle{Foreground: numColor, Bold: !done}),
+				t.StyledSpan(walkthroughStepLabel(info.step, thread), t.SpanStyle{Foreground: titleColor, Bold: active && !done}),
+			}
+			topChildren := []t.Widget{
+				ellipsisText{Text: t.Text{Spans: titleSpans, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+			}
+			if status != "" {
+				statusText := t.Text{Content: status, Click: selectEntry, Style: t.Style{ForegroundColor: statusColor}}
+				if shimmer && !(cursor && focused) {
+					statusText = a.awaitingText(status, statusColor, theme.Text)
+					statusText.Click = selectEntry
+				}
+				topChildren = append(topChildren, t.Spacer{Width: t.Cells(1)}, statusText)
+			}
+
+			pathColor := muted
+			if thread.Anchor.Path == a.active && !(cursor && focused) {
+				pathColor = theme.Text
+			}
+			pathStr := singleLine(thread.Anchor.Path)
+			locChildren := []t.Widget{}
+			if thread.Anchor.Snapshot != a.review.Current {
+				outdatedColor := theme.Warning
+				if cursor && focused {
+					outdatedColor = theme.SelectionText
+				}
+				locChildren = append(locChildren, t.Text{Content: "Outdated · ", Click: selectEntry, Style: t.Style{ForegroundColor: outdatedColor}})
+			}
+			locChildren = append(locChildren,
+				viewerPathText{Text: t.Text{Content: pathStr, Click: selectEntry, Style: t.Style{Width: t.Flex(1), ForegroundColor: pathColor}}, FullPath: pathStr, EllipsisColor: muted},
+				t.Spacer{Width: t.Cells(1)},
+				t.Text{Content: shortStepAnchorLabel(thread.Anchor), Click: selectEntry, Style: t.Style{ForegroundColor: muted}},
+			)
+
+			return reviewEntryItem{
+				Column: t.Column{
+					ID: "review-entry-" + thread.ID, Click: selectEntry,
+					Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}, BackgroundColor: bg},
+					Children: []t.Widget{
+						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: topChildren},
+						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2}}, Children: locChildren},
+					},
 				},
-			},
-			app:    a,
-			thread: thread,
+				app:    a,
+				thread: thread,
+			}
 		}
-		if !firstOfFile[thread.ID] {
-			return entry
+	} else {
+		// Comments are grouped by file: the first comment of each file carries a
+		// header naming it, emphasised for the file on screen.
+		firstOfFile, perFile := map[string]bool{}, map[string]int{}
+		for _, thread := range items {
+			if perFile[thread.Anchor.Path] == 0 {
+				firstOfFile[thread.ID] = true
+			}
+			perFile[thread.Anchor.Path]++
 		}
-		path := singleLine(thread.Anchor.Path)
-		fileColor := theme.TextMuted
-		if thread.Anchor.Path == a.active {
-			fileColor = theme.Text
+		// Entries follow the file list above: dense rows, the same cursor colours,
+		// and a coloured status where the file list shows its change counts.
+		list.RenderItem = func(thread ReviewThread, cursor, _ bool) t.Widget {
+			active := thread.ID == a.activeThread
+			bg, fg, muted := t.Color{}, theme.Text, theme.TextMuted
+			if active || cursor && focused {
+				bg = theme.ActiveCursor.WithAlpha(.25)
+				if cursor && focused {
+					bg, fg, muted = theme.ActiveCursor, theme.SelectionText, theme.SelectionText
+				}
+			}
+			unreadThread := a.isThreadUnread(thread)
+			status, statusColor := reviewEntryStatus(thread, theme)
+			if unreadThread {
+				status, statusColor = "● new", theme.Accent
+			}
+			if cursor && focused {
+				statusColor = theme.SelectionText
+			}
+			statusText := t.Text{Content: status, Style: t.Style{ForegroundColor: statusColor}}
+			if !unreadThread && awaitingAgent(thread) && !(cursor && focused) {
+				statusText = a.awaitingText(status, statusColor, theme.Text)
+			}
+			label := fg
+			if thread.Status == "resolved" && !(cursor && focused) {
+				label = muted
+			}
+			rangeSpans := []t.Span{}
+			if stepIdx, _, _, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok {
+				stepColor := theme.Primary
+				if cursor && focused {
+					stepColor = theme.SelectionText
+				}
+				rangeSpans = append(rangeSpans, t.ColorSpan(fmt.Sprintf("#%d ", stepIdx+1), stepColor))
+			}
+			rangeSpans = append(rangeSpans, t.ColorSpan(reviewEntryRange(thread.Anchor), label))
+			detail := []t.Span{t.ColorSpan(reviewEntryKind(thread)+" · "+reviewEntrySummary(thread), muted)}
+			if thread.Anchor.Snapshot != a.review.Current {
+				outdated := theme.Warning
+				if cursor && focused {
+					outdated = theme.SelectionText
+				}
+				detail = append([]t.Span{t.ColorSpan("Outdated · ", outdated)}, detail...)
+			}
+			selectEntry := func(t.MouseEvent) {
+				a.selectReviewEntry(thread)
+				if !a.editing.Peek() {
+					t.RequestFocus(reviewListID)
+				}
+			}
+			statusText.Click = selectEntry
+			entry := reviewEntryItem{
+				Column: t.Column{
+					ID: "review-entry-" + thread.ID, Click: selectEntry,
+					Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
+					Children: []t.Widget{
+						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
+							ellipsisText{Text: t.Text{Spans: rangeSpans, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+							t.Spacer{Width: t.Cells(1)},
+							statusText,
+						}},
+						ellipsisText{Text: t.Text{Spans: detail, Click: selectEntry, Style: t.Style{Width: t.Flex(1)}}},
+					},
+				},
+				app:    a,
+				thread: thread,
+			}
+			if !firstOfFile[thread.ID] {
+				return entry
+			}
+			path := singleLine(thread.Anchor.Path)
+			fileColor := theme.TextMuted
+			if thread.Anchor.Path == a.active {
+				fileColor = theme.Text
+			}
+			header := t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}}, Children: []t.Widget{
+				viewerPathText{Text: t.Text{Content: path, Click: selectEntry, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: fileColor}}, FullPath: path, EllipsisColor: theme.TextMuted},
+				t.Spacer{Width: t.Cells(1)},
+				t.Text{Content: fmt.Sprint(perFile[thread.Anchor.Path]), Style: t.Style{ForegroundColor: theme.TextMuted}},
+			}}
+			return t.Column{Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{header, entry}}
 		}
-		header := t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}}, Children: []t.Widget{
-			viewerPathText{Text: t.Text{Content: path, Click: selectEntry, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: fileColor}}, FullPath: path, EllipsisColor: theme.TextMuted},
-			t.Spacer{Width: t.Cells(1)},
-			t.Text{Content: fmt.Sprint(perFile[thread.Anchor.Path]), Style: t.Style{ForegroundColor: theme.TextMuted}},
+	}
+
+	var navTop []t.Widget
+	if hasWT {
+		navTop = append(navTop, a.buildNavigatorTabBar(theme, showingWalkthrough, activeWT, commentUnread, commentOpen, commentDrafts))
+		if showingWalkthrough && activeWT != nil {
+			navTop = append(navTop, a.buildWalkthroughSubHeader(theme, activeWT))
+		} else if resolvedCount > 0 {
+			navTop = append(navTop, a.buildResolvedToggleRow(theme, resolvedCount))
+		}
+	} else {
+		open, unread, drafts := 0, 0, 0
+		for _, thread := range items {
+			if a.isThreadUnread(thread) {
+				unread++
+			}
+			if !thread.Submitted {
+				drafts++
+			} else if thread.Status != "resolved" {
+				open++
+			}
+		}
+		header := t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
+			navigatorHeader{Text: t.Text{Content: "Comments", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1)}}, total: len(items), unread: unread, open: open, drafts: drafts, theme: theme},
 		}}
-		return t.Column{Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{header, entry}}
-	}
-	drafts := 0
-	for _, thread := range items {
-		if !thread.Submitted {
-			drafts++
+		navTop = append(navTop, header)
+		if resolvedCount > 0 {
+			navTop = append(navTop, a.buildResolvedToggleRow(theme, resolvedCount))
 		}
 	}
-	header := t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
-		navigatorHeader{Text: t.Text{Content: "Comments", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1)}}, total: len(items), unread: unread, open: open, drafts: drafts, theme: theme},
-	}}
-	navTop := []t.Widget{header}
-	if resolvedCount > 0 {
-		toggle := func(t.MouseEvent) { a.toggleHideResolved() }
-		var toggleSpans []t.Span
-		if a.hideResolved.Get() {
-			toggleSpans = []t.Span{
-				t.ColorSpan(fmt.Sprintf("▸ %d hidden · ", resolvedCount), theme.TextMuted),
-				t.ColorSpan("Show (H)", theme.Primary),
-			}
-		} else {
-			toggleSpans = []t.Span{
-				t.ColorSpan(fmt.Sprintf("▾ %d resolved · ", resolvedCount), theme.TextMuted),
-				t.ColorSpan("Hide (H)", theme.TextMuted),
-			}
-		}
-		navTop = append(navTop, t.Row{ID: "aside-toggle-resolved", Click: toggle, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
-			ellipsisText{Text: t.Text{Spans: toggleSpans, Click: toggle, Style: t.Style{Width: t.Flex(1)}}},
-		}})
-	}
-	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}
+
+	focusedID := a.focusedWidgetID(ctx)
+	navThumb := scrollbarThumbColor(theme, focusedID == reviewListID || focusedID == reviewListScrollID)
+	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, ScrollbarThumbColor: navThumb, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}
 	if len(items) == 0 {
+		emptyMsg := "No open comments · press H to show resolved"
+		if hasWT && !showingWalkthrough && resolvedCount == 0 {
+			emptyMsg = "No comments yet · select code and press c, or reply (e) on a walkthrough step"
+		}
 		body = t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsetsXY(1, 1)}, Children: []t.Widget{
-			t.Text{Content: "No open comments · press H to show resolved", Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
+			t.Text{Content: emptyMsg, Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.TextMuted}},
 		}}
 	}
-	navigator := t.Dock{Top: navTop, Body: body}
+	dock := t.Dock{Top: navTop, Body: body, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}}
+	navigator := reviewNavigatorPane{
+		Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: []t.Widget{dock}},
+		app:    a,
+	}
 	return t.SplitPane{
 		ID: reviewSplitID, DisableFocus: !a.reviewDividerActive.Get(), State: a.reviewSplit, Orientation: t.SplitVertical, MinPaneSize: 5, DividerSize: 1,
 		DividerForeground: theme.Border, DividerFocusForeground: theme.Primary, DividerBackground: theme.Background,
@@ -359,6 +622,182 @@ func (r reviewEntryItem) Jump() {
 	r.app.selectReviewEntry(r.thread)
 	if !r.app.editing.Peek() {
 		t.RequestFocus(reviewListID)
+	}
+}
+
+func (a *Aside) buildResolvedToggleRow(theme t.ThemeData, resolvedCount int) t.Widget {
+	toggle := func(t.MouseEvent) { a.toggleHideResolved() }
+	var toggleSpans []t.Span
+	if a.hideResolved.Get() {
+		toggleSpans = []t.Span{
+			t.ColorSpan(fmt.Sprintf("▸ %d hidden · ", resolvedCount), theme.TextMuted),
+			t.ColorSpan("Show (H)", theme.Primary),
+		}
+	} else {
+		toggleSpans = []t.Span{
+			t.ColorSpan(fmt.Sprintf("▾ %d resolved · ", resolvedCount), theme.TextMuted),
+			t.ColorSpan("Hide (H)", theme.TextMuted),
+		}
+	}
+	return t.Row{ID: "aside-toggle-resolved", Click: toggle, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
+		ellipsisText{Text: t.Text{Spans: toggleSpans, Click: toggle, Style: t.Style{Width: t.Flex(1)}}},
+	}}
+}
+
+func (a *Aside) buildNavigatorTabBar(theme t.ThemeData, showingWalkthrough bool, activeWT *ReviewWalkthrough, commentUnread, commentOpen, commentDrafts int) t.Widget {
+	done, total := a.walkthroughProgress(activeWT)
+	wtUnread := a.walkthroughUnreadCount(activeWT)
+	w := a.sidebarInnerWidth()
+
+	wtLabel, cmLabel, activePad := "Walkthrough", "Comments", " "
+	switch {
+	case w < 17:
+		wtLabel, cmLabel, activePad = "G", "C", ""
+	case w < 24:
+		wtLabel, cmLabel = "Guide", "Cmts"
+	case w < 31:
+		wtLabel, cmLabel = "Guide", "Comments"
+	}
+
+	wtSpans := []t.Span{}
+	wtStyle := t.Style{Pointer: t.PointerPointer}
+	if showingWalkthrough {
+		wtStyle.BackgroundColor = theme.Surface
+		wtSpans = append(wtSpans, t.StyledSpan(activePad+wtLabel, t.SpanStyle{Foreground: theme.Primary, Bold: true}))
+		if total > 0 {
+			countColor := theme.TextMuted
+			if done == total {
+				countColor = theme.Success
+			}
+			wtSpans = append(wtSpans, t.ColorSpan(fmt.Sprintf(" %d/%d", done, total), countColor))
+		}
+		if wtUnread > 0 && w >= 17 {
+			wtSpans = append(wtSpans, t.ColorSpan(" ●", theme.Accent))
+		}
+		if activePad != "" {
+			wtSpans = append(wtSpans, t.PlainSpan(activePad))
+		}
+	} else {
+		wtSpans = append(wtSpans, t.ColorSpan(wtLabel, theme.TextMuted))
+		if a.walkthroughHidden {
+			if w >= 24 {
+				wtSpans = append(wtSpans, t.ColorSpan(" (off)", theme.TextDisabled))
+			}
+		} else if total > 0 {
+			wtSpans = append(wtSpans, t.ColorSpan(fmt.Sprintf(" %d/%d", done, total), theme.TextMuted))
+		}
+		if wtUnread > 0 && !a.walkthroughHidden && w >= 17 {
+			wtSpans = append(wtSpans, t.ColorSpan(" ●", theme.Accent))
+		}
+	}
+
+	cmSpans := []t.Span{}
+	cmStyle := t.Style{Pointer: t.PointerPointer}
+	cmCount := commentOpen + commentDrafts
+	cmCountColor := theme.TextMuted
+	cmCountText := ""
+	switch {
+	case commentUnread > 0:
+		cmCountText = fmt.Sprintf(" ●%d", commentUnread)
+		if w < 17 {
+			cmCountText = fmt.Sprintf(" %d", commentUnread)
+		}
+		cmCountColor = theme.Accent
+	case commentDrafts > 0 && commentOpen == 0:
+		cmCountText = fmt.Sprintf(" %d", commentDrafts)
+		cmCountColor = theme.Warning
+	case cmCount > 0:
+		cmCountText = fmt.Sprintf(" %d", cmCount)
+		cmCountColor = theme.Info
+		if commentDrafts > 0 {
+			cmCountColor = theme.Warning
+		}
+	}
+	if !showingWalkthrough {
+		cmStyle.BackgroundColor = theme.Surface
+		cmSpans = append(cmSpans, t.StyledSpan(activePad+cmLabel, t.SpanStyle{Foreground: theme.Primary, Bold: true}))
+	} else {
+		cmSpans = append(cmSpans, t.ColorSpan(cmLabel, theme.TextMuted))
+	}
+	if cmCountText != "" {
+		cmSpans = append(cmSpans, t.ColorSpan(cmCountText, cmCountColor))
+	}
+	if !showingWalkthrough && activePad != "" {
+		cmSpans = append(cmSpans, t.PlainSpan(activePad))
+	}
+
+	wtClick := func(t.MouseEvent) { a.setNavTab(navTabWalkthrough) }
+	cmClick := func(t.MouseEvent) { a.setNavTab(navTabComments) }
+
+	return t.Row{
+		ID:    "aside-nav-tabs",
+		Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)},
+		Children: []t.Widget{
+			t.Text{ID: walkthroughTabID, Spans: wtSpans, Click: wtClick, Style: wtStyle},
+			t.Spacer{Width: t.Cells(1)},
+			t.Text{ID: commentsTabID, Spans: cmSpans, Click: cmClick, Style: cmStyle},
+		},
+	}
+}
+
+// shortStepAnchorLabel formats an anchor concisely for narrow sidebar rows
+// (e.g. "L18–26" for new or two-sided hunks, "old L4" for deletions).
+func shortStepAnchorLabel(a ReviewAnchor) string {
+	formatRange := func(start, end int) string {
+		if start == end {
+			return fmt.Sprintf("L%d", start)
+		}
+		return fmt.Sprintf("L%d–%d", start, end)
+	}
+	switch a.Side {
+	case "both":
+		return formatRange(a.New.Start, a.New.End)
+	case "old":
+		return "old " + formatRange(a.Start, a.End)
+	default:
+		return formatRange(a.Start, a.End)
+	}
+}
+
+func (a *Aside) buildWalkthroughSubHeader(theme t.ThemeData, activeWT *ReviewWalkthrough) t.Widget {
+	multi := len(a.review.Walkthroughs) > 1
+	title := walkthroughDisplayTitle(a.review, *activeWT)
+	var titleSpans []t.Span
+	if multi {
+		titleSpans = append(titleSpans, t.ColorSpan("▾ ", theme.Primary))
+	}
+	if activeWT.Snapshot != a.review.Current {
+		titleSpans = append(titleSpans, t.ColorSpan("Outdated · ", theme.Warning))
+	}
+	titleSpans = append(titleSpans, t.ColorSpan(title, theme.TextMuted))
+	if multi {
+		idx := 0
+		for i := range a.review.Walkthroughs {
+			if a.review.Walkthroughs[i].ID == activeWT.ID {
+				idx = i + 1
+				break
+			}
+		}
+		titleSpans = append(titleSpans, t.ColorSpan(fmt.Sprintf(" (%d/%d)", idx, len(a.review.Walkthroughs)), theme.TextDisabled))
+	}
+	titleText := ellipsisText{Text: t.Text{ID: switchWalkthroughID, Spans: titleSpans, Style: t.Style{Width: t.Flex(1)}}}
+	if multi {
+		titleText.Click = func(t.MouseEvent) { a.openWalkthroughPicker() }
+		titleText.Style.Pointer = t.PointerPointer
+	}
+	hideBtn := t.Text{
+		ID:      hideWalkthroughID,
+		Content: "Hide",
+		Click:   func(t.MouseEvent) { a.hideWalkthrough() },
+		Style:   t.Style{ForegroundColor: theme.TextMuted, Pointer: t.PointerPointer},
+	}
+	return t.Row{
+		Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)},
+		Children: []t.Widget{
+			titleText,
+			t.Spacer{Width: t.Cells(1)},
+			hideBtn,
+		},
 	}
 }
 

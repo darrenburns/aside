@@ -32,6 +32,9 @@ type fileCommentCount struct {
 func (a *Aside) fileCommentCounts() map[string]fileCommentCount {
 	counts := map[string]fileCommentCount{}
 	for _, thread := range a.review.Threads {
+		if isUntouchedGuideThread(a.review, thread) {
+			continue
+		}
 		c := counts[thread.Anchor.Path]
 		switch {
 		case !thread.Submitted:
@@ -49,6 +52,44 @@ func (a *Aside) fileCommentCounts() map[string]fileCommentCount {
 	return counts
 }
 
+// scrollbarThumbColor keeps scrollbars part of the neutral chrome rather than
+// flashing the vivid Primary accent, while still differentiating the pane that
+// receives PgUp/PgDn from inactive panes.
+func scrollbarThumbColor(theme t.ThemeData, active bool) t.Color {
+	if !active {
+		return theme.ScrollbarThumb
+	}
+	return theme.ScrollbarThumb.Blend(theme.Text, .30)
+}
+
+func (a *Aside) focusedWidgetID(ctx t.BuildContext) string {
+	if a.palette.Visible.Get() || a.switcher.Visible.Get() {
+		return ""
+	}
+	if id, ok := ctx.Focused().(t.Identifiable); ok {
+		return id.WidgetID()
+	}
+	return ""
+}
+
+func viewerReceivesScrollKeys(focusedID string) bool {
+	if focusedID == "" {
+		return false
+	}
+	if focusedID == viewerScrollID || focusedID == viewerScrollViewID ||
+		focusedID == editorID || focusedID == "aside-save-comment" ||
+		focusedID == "aside-cancel-comment" || focusedID == "show-large-diff" ||
+		strings.HasPrefix(focusedID, overviewFocusPrefix) {
+		return true
+	}
+	for _, prefix := range []string{"reply-", "resolve-", "collapse-", "next-step-", "edit-", "discard-", "submit-", "collapsed-"} {
+		if strings.HasPrefix(focusedID, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	_ = a.version.Get()
 	a.focused = ctx.FocusedSignal()
@@ -57,11 +98,9 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	if a.standby() {
 		body = a.buildStandbyBody(theme)
 	} else {
-		// The scrollbar keeps its focused colour while the viewer content has focus.
-		var thumb t.Color
-		if id, ok := ctx.Focused().(t.Identifiable); ok && (id.WidgetID() == viewerScrollID || strings.HasPrefix(id.WidgetID(), overviewFocusPrefix)) {
-			thumb = theme.Primary
-		}
+		// Keep the scrollbar part of the chrome while still showing whether
+		// PgUp/PgDn keys scroll the viewer pane.
+		thumb := scrollbarThumbColor(theme, viewerReceivesScrollKeys(a.focusedWidgetID(ctx)))
 		var viewerTop []t.Widget
 		// A clean tree's card already says so; the pane needs no title above it.
 		if !a.showingCleanTree() {
@@ -537,7 +576,9 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				{Key: "up", Hidden: true, Action: func() { a.nextFile(-1) }},
 			}})
 	}
-	files := t.Dock{Top: top, Body: t.Scrollable{ID: "aside-tree-scroll", State: a.treeScroll, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: fileTree}}
+	focusedID := a.focusedWidgetID(ctx)
+	treeThumb := scrollbarThumbColor(theme, focusedID == filesTreeID || focusedID == "aside-tree-scroll")
+	files := t.Dock{Top: top, Body: t.Scrollable{ID: "aside-tree-scroll", State: a.treeScroll, ScrollbarThumbColor: treeThumb, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: fileTree}}
 	return a.buildReviewSidebar(ctx, theme, files)
 }
 func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {

@@ -67,11 +67,30 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	add("Comment on selected code", "c", a.beginComment)
 	add("Submit review", "f", a.exportFeedback)
 	add("Copy code or file path", "y", a.copySelectionOrPath)
-	if a.reviewList.ItemCount() > 0 {
+	if len(a.review.Threads) > 0 {
 		add("Focus review navigator", "o", func() {
 			a.palette.SetNextFocusIDOnClose(reviewListID)
 			a.focusReviewNavigator()
 		})
+	}
+	if a.hasWalkthroughs() {
+		if a.walkthroughVisible() {
+			add("Start walkthrough", "", a.startWalkthrough)
+			if a.navTab == navTabWalkthrough {
+				add("Switch to Comments tab", "T", a.toggleNavTab)
+			} else {
+				add("Switch to Walkthrough tab", "T", a.toggleNavTab)
+			}
+			add("Hide walkthrough", "", a.hideWalkthrough)
+		} else {
+			add("Show walkthrough", "T", a.showWalkthrough)
+		}
+		if len(a.review.Walkthroughs) > 1 {
+			items = append(items, t.CommandPaletteItem{Label: "Switch walkthrough…", Action: func() {
+				a.palette.PushLevel("Walkthroughs", a.walkthroughItems())
+				a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
+			}})
+		}
 	}
 	add("Next comment", "]", func() { a.nextThread(1) })
 	add("Previous comment", "[", func() { a.nextThread(-1) })
@@ -171,7 +190,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		a.palette.SetNextFocusIDOnClose("aside-split")
 		t.RequestFocus("aside-split")
 	})
-	if a.reviewList.ItemCount() > 0 {
+	if len(a.review.Threads) > 0 {
 		add("Resize review navigator", "", a.resizeReviewNavigator)
 	}
 	add("Toggle split / unified", "v", a.toggleLayout)

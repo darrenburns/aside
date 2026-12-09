@@ -227,6 +227,7 @@ type ReviewRequest struct {
 	Head        string            `json:"head,omitempty"`
 	PR          string            `json:"pr,omitempty"`
 	Author      string            `json:"author,omitempty"`
+	Walkthrough *WalkthroughInput `json:"walkthrough,omitempty" jsonschema:"publish: wrap these annotations as an ordered walkthrough in the order given"`
 	Annotations []AnnotationInput `json:"annotations,omitempty"`
 	Thread      string            `json:"thread,omitempty"`
 	Body        string            `json:"body,omitempty"`
@@ -325,19 +326,10 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		if input.Since < 0 {
 			return nil, fmt.Errorf("since must be nonnegative")
 		}
-		threads := []ReviewThread{}
-		for _, thread := range r.Threads {
-			if !thread.Submitted {
-				continue
-			}
-			visible := submittedThread(thread)
-			if visible.Revision > input.Since && visible.Status != "resolved" {
-				threads = append(threads, visible)
-			}
-		}
-		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdown(r, input.Since)}, nil
+		threads := feedbackThreads(r, input.Since)
+		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdownFor(r, threads)}, nil
 	case "publish":
-		r, err = store.Publish(input.ID, input.Author, input.Annotations, true)
+		r, err = store.PublishWalkthrough(input.ID, input.Author, input.Walkthrough, input.Annotations, true)
 		if err == nil {
 			recordCurrentHostOwner(store, r.ID)
 		}
@@ -576,9 +568,26 @@ func submittedReview(r *Review) *Review {
 	}
 	copy := *r
 	copy.Threads = []ReviewThread{}
+	submittedIDs := map[string]bool{}
 	for _, thread := range r.Threads {
 		if thread.Submitted {
 			copy.Threads = append(copy.Threads, submittedThread(thread))
+			submittedIDs[thread.ID] = true
+		}
+	}
+	if len(r.Walkthroughs) > 0 {
+		copy.Walkthroughs = nil
+		for _, w := range r.Walkthroughs {
+			ok := len(w.Steps) > 0
+			for _, step := range w.Steps {
+				if !submittedIDs[step.ThreadID] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				copy.Walkthroughs = append(copy.Walkthroughs, w)
+			}
 		}
 	}
 	return &copy

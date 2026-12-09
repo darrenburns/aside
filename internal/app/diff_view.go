@@ -1500,6 +1500,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 
 		selected := d.State.LineSelected(lineIdx)
 		gutterHovered := d.commentHovered(hover, lineIdx, DiffSelectionLaneNone) && (line.OldLine > 0 || line.NewLine > 0)
+		focusedComment := len(d.CommentRanges) > 0 && (d.hasFocusedComment("old", line.OldLine) || d.hasFocusedComment("new", line.NewLine))
 		var rowBg t.Color
 		hasRowBg := false
 		if selected {
@@ -1510,14 +1511,9 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 				rowBg = lineStyle.BackgroundColor.ColorAt(ctx.Width, 1, 0, 0)
 				hasRowBg = true
 			}
-			if len(d.CommentRanges) > 0 {
-				if bg, ok := d.commentLineBackground("old", line.OldLine, line.Kind); ok {
-					rowBg = bg
-					hasRowBg = true
-				} else if bg, ok := d.commentLineBackground("new", line.NewLine, line.Kind); ok {
-					rowBg = bg
-					hasRowBg = true
-				}
+			if focusedComment {
+				rowBg = d.focusedCommentLineBackground(line.Kind)
+				hasRowBg = true
 			}
 			if gutterHovered {
 				rowBg = d.gutterHoverBackground(rowBg, hasRowBg)
@@ -1530,13 +1526,17 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		}
 
 		// A selection tints the code only. Its gutter keeps the diff's own
-		// colours and gains a bar down the left edge. Hovering the gutter
-		// subtly highlights both gutter and code across the row.
+		// colours and gains a bar down the left edge. A focused comment and a
+		// hovered gutter subtly highlight both gutter (including +/-) and code.
 		var gutterBg t.Color
 		hasGutterBg := false
 		if gutterCols > 0 {
 			if gutterStyle, ok := d.Palette.GutterStyleForKind(line.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 				gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterWidth, 1, 0, 0)
+				hasGutterBg = true
+			}
+			if !selected && focusedComment {
+				gutterBg = d.focusedCommentGutterBackground(line.Kind)
 				hasGutterBg = true
 			}
 			if gutterHovered {
@@ -1572,12 +1572,13 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		}
 		d.renderGutterLine(ctx, rendered, row, gutterLine)
 		if len(d.CommentRanges) > 0 {
-			d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation, firstBoth[lineIdx])
+			resolvedBg := d.resolvedGutterBg(gutterBg, hasGutterBg)
+			d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation, firstBoth[lineIdx], resolvedBg)
 			if mark, ok := oldGaps[lineIdx]; ok {
-				d.renderGapRail(ctx, row, rendered.OldNumWidth, 0, mark)
+				d.renderGapRail(ctx, row, rendered.OldNumWidth, 0, mark, resolvedBg)
 			}
 			if mark, ok := newGaps[lineIdx]; ok {
-				d.renderGapRail(ctx, row, rendered.OldNumWidth+1+rendered.NewNumWidth, 0, mark)
+				d.renderGapRail(ctx, row, rendered.OldNumWidth+1+rendered.NewNumWidth, 0, mark, resolvedBg)
 			}
 		}
 		if selected && gutterCols > 0 {
@@ -1643,12 +1644,20 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 			continue
 		}
 
-		d.renderSidePairedRow(ctx, row, rowIdx, panes, sideBySide, line, wrapRow, scrollX, blankLine)
-		if mark, ok := oldGaps[rowIdx]; ok {
-			d.renderGapRail(ctx, row, panes.LeftPaneX+sideNumWidthForPane(true, sideBySide), panes.LeftPaneX, mark)
-		}
-		if mark, ok := newGaps[rowIdx]; ok {
-			d.renderGapRail(ctx, row, panes.RightPaneX+sideNumWidthForPane(false, sideBySide), panes.RightPaneX, mark)
+		rowHovered := d.renderSidePairedRow(ctx, row, rowIdx, panes, sideBySide, line, wrapRow, scrollX, blankLine)
+		if len(oldGaps) > 0 || len(newGaps) > 0 {
+			gapBg := d.commentTheme.Background
+			if d.State.LineSelected(rowIdx) {
+				gapBg = d.lineSelectionBackground(RenderedLineContext)
+			} else if rowHovered {
+				gapBg = d.gutterHoverBackground(gapBg, false)
+			}
+			if mark, ok := oldGaps[rowIdx]; ok {
+				d.renderGapRail(ctx, row, panes.LeftPaneX+sideNumWidthForPane(true, sideBySide), panes.LeftPaneX, mark, gapBg)
+			}
+			if mark, ok := newGaps[rowIdx]; ok {
+				d.renderGapRail(ctx, row, panes.RightPaneX+sideNumWidthForPane(false, sideBySide), panes.RightPaneX, mark, gapBg)
+			}
 		}
 	}
 
@@ -1788,11 +1797,12 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 	d.renderSegmentsWithSearch(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, false), d.searchSpansFor(rowIdx, "shared"))
 }
 
-func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int, blankLine string) {
+func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int, blankLine string) bool {
 	hover := d.currentHover()
 	leftAffordance := d.commentHovered(hover, rowIdx, DiffSelectionLaneLeft) && line.Left != nil && line.Left.LineNumber > 0
 	rightAffordance := d.commentHovered(hover, rowIdx, DiffSelectionLaneRight) && line.Right != nil && line.Right.LineNumber > 0
 	rowHovered := leftAffordance || rightAffordance
+	selected := d.State.LineSelected(rowIdx)
 	d.renderSideCell(
 		ctx,
 		row,
@@ -1825,10 +1835,11 @@ func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int,
 		scrollX,
 		blankLine,
 	)
-	d.renderSideDivider(ctx, row, panes, line, rowHovered)
+	d.renderSideDivider(ctx, row, panes, line, selected, rowHovered)
+	return rowHovered
 }
 
-func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePaneLayout, line SideBySideRenderedRow, rowHovered bool) {
+func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePaneLayout, line SideBySideRenderedRow, selected bool, rowHovered bool) {
 	if !shouldRenderSideDivider(line) {
 		return
 	}
@@ -1844,6 +1855,9 @@ func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePan
 	if !ok {
 		ctx.DrawText(x, row, sideDividerRune)
 		return
+	}
+	if !selected && line.Right != nil && len(d.CommentRanges) > 0 && d.hasFocusedComment("new", line.Right.LineNumber) {
+		style.BackgroundColor = d.focusedCommentGutterBackground(line.Right.Kind)
 	}
 	if rowHovered {
 		var bg t.Color
@@ -1919,6 +1933,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 
 	gutterCols := min(gutterWidth, paneWidth)
+	focusedComment := len(d.CommentRanges) > 0 && d.hasFocusedComment(sideName(isLeft), cell.LineNumber)
 	var cellBg t.Color
 	hasCellBg := false
 	var gutterBg t.Color
@@ -1931,11 +1946,9 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 			cellBg = lineStyle.BackgroundColor.ColorAt(paneWidth, 1, 0, 0)
 			hasCellBg = true
 		}
-		if len(d.CommentRanges) > 0 {
-			if bg, ok := d.commentLineBackground(sideName(isLeft), cell.LineNumber, cell.Kind); ok {
-				cellBg = bg
-				hasCellBg = true
-			}
+		if focusedComment {
+			cellBg = d.focusedCommentLineBackground(cell.Kind)
+			hasCellBg = true
 		}
 		if rowHovered {
 			cellBg = d.gutterHoverBackground(cellBg, hasCellBg)
@@ -1943,11 +1956,15 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		}
 	}
 	// As in the unified layout, a selection leaves the gutter's own colours
-	// alone and marks it with a bar instead. Hovering the gutter subtly
-	// highlights both gutter and code across the row.
+	// alone and marks it with a bar instead. A focused comment and a hovered
+	// gutter subtly highlight both gutter (including +/-) and code across the row.
 	if gutterCols > 0 {
 		if gutterStyle, ok := d.Palette.GutterStyleForKind(cell.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 			gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterCols, 1, 0, 0)
+			hasGutterBg = true
+		}
+		if !selected && focusedComment {
+			gutterBg = d.focusedCommentGutterBackground(cell.Kind)
 			hasGutterBg = true
 		}
 		if rowHovered {
@@ -1975,6 +1992,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		ctx.DrawText(paneX, row, blankLine[:min(paneWidth, len(blankLine))])
 	}
 
+	resolvedBg := d.resolvedGutterBg(gutterBg, hasGutterBg)
 	visibleWidth := paneWidth - gutterWidth
 	if visibleWidth <= 0 {
 		visibleWidth = 1
@@ -1985,7 +2003,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 	if wrapRow >= cellRows {
 		// Keep the range rail continuous through padding beneath a shorter pane.
-		d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, sideName(isLeft), cell, true)
+		d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, sideName(isLeft), cell, true, resolvedBg)
 		if selected && gutterCols > 0 {
 			d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
 		}
@@ -2023,7 +2041,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		}
 	}
 
-	d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, sideName(isLeft), cell, continuation)
+	d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, sideName(isLeft), cell, continuation, resolvedBg)
 	if selected && gutterCols > 0 {
 		d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
 	}
@@ -2074,14 +2092,18 @@ func (d DiffView) gutterHoverBackground(bg t.Color, hasBg bool) t.Color {
 	return bg.Blend(d.Palette.SelectionBackground().WithAlpha(1), gutterHoverTint)
 }
 
+func (d DiffView) resolvedGutterBg(gutterBg t.Color, hasGutterBg bool) t.Color {
+	if hasGutterBg {
+		return gutterBg
+	}
+	return d.commentTheme.Background
+}
+
 // drawSelectionBar marks a selected row at the gutter's left edge with the
 // stroke a comment box has down its own left edge, so a selection reads as
 // the start of the comment it can become.
 func (d DiffView) drawSelectionBar(ctx *t.RenderContext, x, row int, gutterBg t.Color, hasGutterBg bool) {
-	if !hasGutterBg {
-		gutterBg = d.commentTheme.Background
-	}
-	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, gutterBg)
+	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, d.resolvedGutterBg(gutterBg, hasGutterBg))
 }
 
 // currentHover is the row under the pointer, or nothing during a drag.
