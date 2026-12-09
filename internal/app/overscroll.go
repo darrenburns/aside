@@ -24,7 +24,7 @@ const (
 	overscrollBottomID = "aside-overscroll-bottom"
 
 	// Number of wheel ticks beyond a file boundary to trigger the switch.
-	overscrollSteps = 12
+	overscrollSteps = 30
 
 	// Smoothly glide each tick's progress, hold briefly so discrete mouse-wheel
 	// clicks chain cleanly, then retract back into the center when idle.
