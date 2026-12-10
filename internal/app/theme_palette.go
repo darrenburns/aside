@@ -16,11 +16,12 @@ const (
 
 // ThemePalette stores all styles needed by the diff renderer for one theme.
 type ThemePalette struct {
-	roleStyles      map[TokenRole]t.SpanStyle
-	lineStyles      map[RenderedLineKind]t.Style
-	gutterStyles    map[RenderedLineKind]t.Style
-	intralineStyles map[intralineStyleKey]t.SpanStyle
-	selectionBg     t.Color
+	roleStyles         map[TokenRole]t.SpanStyle
+	lineStyles         map[RenderedLineKind]t.Style
+	gutterStyles       map[RenderedLineKind]t.Style
+	changeBorderColors map[RenderedLineKind]t.Color
+	intralineStyles    map[intralineStyleKey]t.SpanStyle
+	selectionBg        t.Color
 }
 
 type intralineStyleKey struct {
@@ -56,7 +57,10 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 	}
 	themePaletteCacheMu.RUnlock()
 
-	const gutterDarkenAmount = 0.08
+	const (
+		gutterDarkenAmount = 0.08
+		changeBorderAlpha  = 0.42
+	)
 
 	addBg := theme.Background.Blend(theme.Success, 0.14)
 	removeBg := theme.Background.Blend(theme.Error, 0.14)
@@ -98,6 +102,10 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 			RenderedLineAdd:     {BackgroundColor: addBg.Darken(gutterDarkenAmount)},
 			RenderedLineRemove:  {BackgroundColor: removeBg.Darken(gutterDarkenAmount)},
 		},
+		changeBorderColors: map[RenderedLineKind]t.Color{
+			RenderedLineAdd:    theme.Success.WithAlpha(changeBorderAlpha),
+			RenderedLineRemove: theme.Error.WithAlpha(changeBorderAlpha),
+		},
 		intralineStyles: map[intralineStyleKey]t.SpanStyle{
 			{mark: IntralineMarkAdd, mode: IntralineStyleModeBackground}:    {Background: addIntralineBg},
 			{mark: IntralineMarkRemove, mode: IntralineStyleModeBackground}: {Background: removeIntralineBg},
@@ -134,6 +142,11 @@ func (p ThemePalette) LineStyleForKind(kind RenderedLineKind) (t.Style, bool) {
 func (p ThemePalette) GutterStyleForKind(kind RenderedLineKind) (t.Style, bool) {
 	style, ok := p.gutterStyles[kind]
 	return style, ok
+}
+
+func (p ThemePalette) ChangeBorderColorForKind(kind RenderedLineKind) (t.Color, bool) {
+	color, ok := p.changeBorderColors[kind]
+	return color, ok
 }
 
 func (p ThemePalette) IntralineOverlayStyle(mark IntralineMarkKind, mode IntralineStyleMode) (t.SpanStyle, bool) {

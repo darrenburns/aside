@@ -244,7 +244,7 @@ func TestFocusedCommentHighlightsFullGutterIncludingChangeSigns(tt *testing.T) {
 						}
 						wantGutter := view.focusedCommentGutterBackground(line.Kind).Hex()
 						wantCode := view.focusedCommentLineBackground(line.Kind).Hex()
-						for col := 0; col < gutterW; col++ {
+						for col := 1; col < gutterW; col++ {
 							cell := buf.CellAt(col, row)
 							require.Equal(tt, wantGutter, t.FromANSI(cell.Style.Bg).Hex(), "unified row %d col %d (%q) missing focused gutter highlight", row, col, cell.Content)
 						}
@@ -267,18 +267,17 @@ func TestFocusedCommentHighlightsFullGutterIncludingChangeSigns(tt *testing.T) {
 					for row, r := range split.Rows {
 						if r.Left != nil && r.Left.LineNumber == 4 {
 							wantGutter := view.focusedCommentGutterBackground(r.Left.Kind).Hex()
-							for col := panes.LeftPaneX; col < panes.LeftPaneX+panes.LeftGutterWidth; col++ {
+							for col := panes.LeftPaneX + 1; col < panes.LeftPaneX+panes.LeftGutterWidth; col++ {
 								cell := buf.CellAt(col, row)
 								require.Equal(tt, wantGutter, t.FromANSI(cell.Style.Bg).Hex(), "left split row %d col %d (%q) missing focused gutter highlight", row, col, cell.Content)
 							}
 						}
 						if r.Right != nil && r.Right.LineNumber == 4 {
 							wantGutter := view.focusedCommentGutterBackground(r.Right.Kind).Hex()
-							for col := panes.RightPaneX; col < panes.RightPaneX+panes.RightGutterWidth; col++ {
+							for col := panes.RightPaneX + 1; col < panes.RightPaneX+panes.RightGutterWidth; col++ {
 								cell := buf.CellAt(col, row)
 								require.Equal(tt, wantGutter, t.FromANSI(cell.Style.Bg).Hex(), "right split row %d col %d (%q) missing focused gutter highlight", row, col, cell.Content)
 							}
-							require.Equal(tt, wantGutter, t.FromANSI(buf.CellAt(panes.DividerX, row).Style.Bg).Hex(), "split divider should share right focused gutter highlight")
 						}
 					}
 				}

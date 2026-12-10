@@ -145,7 +145,7 @@ func drawCommentRailCell(ctx *t.RenderContext, x, row int, theme t.ThemeData, bg
 // drawFocusedRangeBar marks a row of the active comment's range at the left
 // edge of its gutter, with the same bar that marks selected lines.
 func (d DiffView) drawFocusedRangeBar(ctx *t.RenderContext, x, row int, bg t.Color) {
-	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, bg)
+	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, d.commentTheme.Background)
 }
 
 func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int, side string, number int, kind RenderedLineKind, continuation bool, bg t.Color) {
@@ -154,7 +154,11 @@ func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int
 		return
 	}
 	if anchor.Focused && !continuation {
-		ctx.DrawStyledText(x, row, lineNumberText(number, numWidth), d.focusedCommentNumberStyle(kind, bg))
+		if numWidth > 1 {
+			ctx.DrawStyledText(x+1, row, lineNumberText(number, numWidth-1), d.focusedCommentNumberStyle(kind, bg))
+		} else {
+			ctx.DrawStyledText(x, row, lineNumberText(number, numWidth), d.focusedCommentNumberStyle(kind, bg))
+		}
 	}
 	drawCommentRailCell(ctx, x+numWidth, row, d.commentTheme, bg)
 }
@@ -210,8 +214,8 @@ func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *Ren
 		}
 	}
 	if !continuation {
-		if focusedOld {
-			ctx.DrawStyledText(0, row, lineNumberText(line.OldLine, rendered.OldNumWidth), d.focusedCommentNumberStyle(line.Kind, bg))
+		if focusedOld && rendered.OldNumWidth > 1 {
+			ctx.DrawStyledText(1, row, lineNumberText(line.OldLine, rendered.OldNumWidth-1), d.focusedCommentNumberStyle(line.Kind, bg))
 		}
 		if focusedNew {
 			ctx.DrawStyledText(rendered.OldNumWidth+1, row, lineNumberText(line.NewLine, rendered.NewNumWidth), d.focusedCommentNumberStyle(line.Kind, bg))

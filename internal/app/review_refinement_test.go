@@ -59,7 +59,7 @@ func TestFocusedCommentMarksGutterEdge(tt *testing.T) {
 			for col := x; col < x+gutter; col++ {
 				require.NotEqual(tt, primary, t.FromANSI(b.CellAt(col, row).Style.Bg).Hex(), "gutter filled solid at %d", col)
 			}
-			require.NotEqual(tt, commentBoxLeftEdge, b.CellAt(x, row-1).Content, "bar stops where the range does")
+			require.NotEqual(tt, primary, t.FromANSI(b.CellAt(x, row-1).Style.Fg).Hex(), "focused bar stops where the range does")
 		})
 	}
 }

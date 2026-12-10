@@ -213,7 +213,7 @@ func TestHoveredGutterShowsCommentAffordanceAndSubtleHighlight(tt *testing.T) {
 		require.Contains(tt, after, commentAffordance)
 		require.Less(tt, strings.Index(after, commentAffordance), gutter, "drawn inside the gutter")
 		require.Equal(tt, []rune(before)[gutter:], []rune(after)[gutter:], "the code does not move")
-		require.NotEqual(tt, beforeBuf.CellAt(0, row).Style.Bg, afterBuf.CellAt(0, row).Style.Bg, "gutter is subtly highlighted")
+		require.NotEqual(tt, beforeBuf.CellAt(1, row).Style.Bg, afterBuf.CellAt(1, row).Style.Bg, "gutter is subtly highlighted")
 		require.NotEqual(tt, beforeBuf.CellAt(gutter+2, row).Style.Bg, afterBuf.CellAt(gutter+2, row).Style.Bg, "code background is subtly highlighted")
 		require.NotEqual(tt, beforeBuf.CellAt(width-1, row).Style.Bg, afterBuf.CellAt(width-1, row).Style.Bg, "highlight spans the full row width")
 
@@ -301,7 +301,7 @@ func TestHoveredGutterShowsCommentAffordanceAndSubtleHighlight(tt *testing.T) {
 		require.Equal(tt, 1, strings.Count(right, commentAffordance))
 		require.GreaterOrEqual(tt, len([]rune(right[:strings.Index(right, commentAffordance)])), panes.RightPaneX, "in the new pane's gutter")
 		require.NotEqual(tt, beforeBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg, rightBuf.CellAt(panes.LeftPaneX+20, row).Style.Bg, "left code is highlighted")
-		require.NotEqual(tt, beforeBuf.CellAt(panes.DividerX, row).Style.Bg, rightBuf.CellAt(panes.DividerX, row).Style.Bg, "divider keeps continuous highlight")
+		require.NotEqual(tt, beforeBuf.CellAt(panes.RightPaneX+1, row).Style.Bg, rightBuf.CellAt(panes.RightPaneX+1, row).Style.Bg, "right gutter is highlighted")
 		require.NotEqual(tt, beforeBuf.CellAt(panes.RightPaneX+20, row).Style.Bg, rightBuf.CellAt(panes.RightPaneX+20, row).Style.Bg, "right code is highlighted")
 
 		// Hovering the left gutter shows [+] there and highlights across both panes.

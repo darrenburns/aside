@@ -422,6 +422,60 @@ func TestThemePalette_IntralineOffHasNoOverlay(tt *testing.T) {
 	require.False(tt, ok)
 }
 
+func TestThemePalette_ChangeBorderColorsSitBetweenBackgroundAndLineNumbers(tt *testing.T) {
+	names := append(append([]string{}, t.DarkThemeNames()...), t.LightThemeNames()...)
+	for _, name := range names {
+		tt.Run(name, func(tt *testing.T) {
+			theme, ok := t.GetTheme(name)
+			require.True(tt, ok)
+
+			palette := NewThemePalette(theme)
+
+			for _, unchanged := range []RenderedLineKind{
+				RenderedLineFileHeader,
+				RenderedLineHunkHeader,
+				RenderedLineContext,
+				RenderedLineMeta,
+			} {
+				_, ok := palette.ChangeBorderColorForKind(unchanged)
+				require.False(tt, ok)
+			}
+
+			for _, tc := range []struct {
+				name   string
+				kind   RenderedLineKind
+				role   TokenRole
+				target t.Color
+			}{
+				{name: "add", kind: RenderedLineAdd, role: TokenRoleLineNumberAdd, target: theme.Success},
+				{name: "remove", kind: RenderedLineRemove, role: TokenRoleLineNumberRemove, target: theme.Error},
+			} {
+				border, ok := palette.ChangeBorderColorForKind(tc.kind)
+				require.True(tt, ok, tc.name)
+				require.True(tt, border.IsSet(), tc.name)
+
+				lineStyle, ok := palette.LineStyleForKind(tc.kind)
+				require.True(tt, ok, tc.name)
+				lineBg := lineStyle.BackgroundColor.ColorAt(1, 1, 0, 0)
+
+				gutterStyle, ok := palette.GutterStyleForKind(tc.kind)
+				require.True(tt, ok, tc.name)
+				gutterBg := gutterStyle.BackgroundColor.ColorAt(1, 1, 0, 0)
+
+				numSpan, ok := palette.StyleForRole(tc.role)
+				require.True(tt, ok, tc.name)
+				numFg := numSpan.Foreground
+
+				renderedBorder := border.BlendOver(gutterBg)
+				// More intense than both the line and gutter backgrounds, but softer than the line number foreground.
+				require.Less(tt, colorDistance(renderedBorder, tc.target), colorDistance(lineBg, tc.target), "%s border should be closer to target than line bg", tc.name)
+				require.Less(tt, colorDistance(renderedBorder, tc.target), colorDistance(gutterBg, tc.target), "%s border should be closer to target than gutter bg", tc.name)
+				require.Greater(tt, colorDistance(renderedBorder, tc.target), colorDistance(numFg, tc.target), "%s border should be softer than line number fg", tc.name)
+			}
+		})
+	}
+}
+
 func colorDistance(a t.Color, b t.Color) float64 {
 	ar, ag, ab := a.RGB()
 	br, bg, bb := b.RGB()

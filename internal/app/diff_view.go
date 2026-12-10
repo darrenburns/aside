@@ -1546,10 +1546,13 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		}
 
 		if hasGutterBg || (selected && gutterCols > 0) {
-			if hasGutterBg {
-				ctx.FillRect(0, row, gutterCols, 1, gutterBg)
-			} else {
-				ctx.DrawText(0, row, blankLine[:gutterCols])
+			if gutterCols > 0 {
+				ctx.DrawText(0, row, " ")
+			}
+			if hasGutterBg && gutterCols > 1 {
+				ctx.FillRect(1, row, gutterCols-1, 1, gutterBg)
+			} else if gutterCols > 1 {
+				ctx.DrawText(1, row, blankLine[1:gutterCols])
 			}
 			if hasRowBg {
 				if ctx.Width > gutterCols {
@@ -1571,6 +1574,9 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			gutterLine.Prefix = " "
 		}
 		d.renderGutterLine(ctx, rendered, row, gutterLine)
+		if gutterCols > 0 {
+			d.drawChangeBorder(ctx, 0, row, line.Kind, gutterBg, hasGutterBg)
+		}
 		if len(d.CommentRanges) > 0 {
 			resolvedBg := d.resolvedGutterBg(gutterBg, hasGutterBg)
 			d.renderUnifiedCommentGutter(ctx, rendered, row, line, continuation, firstBoth[lineIdx], resolvedBg)
@@ -1856,18 +1862,6 @@ func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePan
 		ctx.DrawText(x, row, sideDividerRune)
 		return
 	}
-	if !selected && line.Right != nil && len(d.CommentRanges) > 0 && d.hasFocusedComment("new", line.Right.LineNumber) {
-		style.BackgroundColor = d.focusedCommentGutterBackground(line.Right.Kind)
-	}
-	if rowHovered {
-		var bg t.Color
-		hasBg := false
-		if style.BackgroundColor != nil && style.BackgroundColor.IsSet() {
-			bg = style.BackgroundColor.ColorAt(1, 1, 0, 0)
-			hasBg = true
-		}
-		style.BackgroundColor = d.gutterHoverBackground(bg, hasBg)
-	}
 	ctx.DrawStyledText(x, row, sideDividerRune, style)
 }
 
@@ -1876,7 +1870,7 @@ func shouldRenderSideDivider(line SideBySideRenderedRow) bool {
 }
 
 func (d DiffView) sideDividerStyle(line SideBySideRenderedRow) (t.Style, bool) {
-	role, kind, ok := sideDividerLineNumberRole(line)
+	role, _, ok := sideDividerLineNumberRole(line)
 	if !ok {
 		return t.Style{}, false
 	}
@@ -1895,16 +1889,7 @@ func (d DiffView) sideDividerStyle(line SideBySideRenderedRow) (t.Style, bool) {
 	if !dragging && d.State.SideDividerHovered() {
 		fg = dividerHoverColor(d.commentTheme, fg)
 	}
-	style := t.Style{ForegroundColor: fg}
-
-	// With the new side empty, the divider sits on that side's plain background.
-	if line.Right == nil {
-		return style, true
-	}
-	if gutterStyle, ok := d.Palette.GutterStyleForKind(kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
-		style.BackgroundColor = gutterStyle.BackgroundColor
-	}
-	return style, true
+	return t.Style{ForegroundColor: fg}, true
 }
 
 func sideDividerLineNumberRole(line SideBySideRenderedRow) (TokenRole, RenderedLineKind, bool) {
@@ -1974,10 +1959,13 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 
 	if hasGutterBg || (selected && gutterCols > 0) {
-		if hasGutterBg {
-			ctx.FillRect(paneX, row, gutterCols, 1, gutterBg)
-		} else {
-			ctx.DrawText(paneX, row, blankLine[:min(gutterCols, len(blankLine))])
+		if gutterCols > 0 {
+			ctx.DrawText(paneX, row, " ")
+		}
+		if hasGutterBg && gutterCols > 1 {
+			ctx.FillRect(paneX+1, row, gutterCols-1, 1, gutterBg)
+		} else if gutterCols > 1 {
+			ctx.DrawText(paneX+1, row, blankLine[:min(gutterCols-1, len(blankLine))])
 		}
 		if rem := paneWidth - gutterCols; rem > 0 {
 			if hasCellBg {
@@ -2003,6 +1991,9 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 	if wrapRow >= cellRows {
 		// Keep the range rail continuous through padding beneath a shorter pane.
+		if gutterCols > 0 {
+			d.drawChangeBorder(ctx, paneX, row, cell.Kind, gutterBg, hasGutterBg)
+		}
 		d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, sideName(isLeft), cell, true, resolvedBg)
 		if selected && gutterCols > 0 {
 			d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
@@ -2041,6 +2032,9 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		}
 	}
 
+	if gutterCols > 0 {
+		d.drawChangeBorder(ctx, paneX, row, cell.Kind, gutterBg, hasGutterBg)
+	}
 	d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, sideName(isLeft), cell, continuation, resolvedBg)
 	if selected && gutterCols > 0 {
 		d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
@@ -2099,11 +2093,22 @@ func (d DiffView) resolvedGutterBg(gutterBg t.Color, hasGutterBg bool) t.Color {
 	return d.commentTheme.Background
 }
 
+// drawChangeBorder draws a subtle coloured stroke along the left edge of added
+// and removed lines, aligned flush with the comment box edge and selection bar.
+func (d DiffView) drawChangeBorder(ctx *t.RenderContext, x, row int, kind RenderedLineKind, gutterBg t.Color, hasGutterBg bool) {
+	borderColor, ok := d.Palette.ChangeBorderColorForKind(kind)
+	if !ok {
+		return
+	}
+	stroke := borderColor.BlendOver(d.resolvedGutterBg(gutterBg, hasGutterBg))
+	drawCommentBoxEdge(ctx, x, row, stroke, d.commentTheme.Background)
+}
+
 // drawSelectionBar marks a selected row at the gutter's left edge with the
 // stroke a comment box has down its own left edge, so a selection reads as
 // the start of the comment it can become.
 func (d DiffView) drawSelectionBar(ctx *t.RenderContext, x, row int, gutterBg t.Color, hasGutterBg bool) {
-	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, d.resolvedGutterBg(gutterBg, hasGutterBg))
+	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, d.commentTheme.Background)
 }
 
 // currentHover is the row under the pointer, or nothing during a drag.

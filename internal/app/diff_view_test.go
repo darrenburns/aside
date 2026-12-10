@@ -815,3 +815,144 @@ func TestApplyIntralineOverlay_ReadabilityFilterPreservesReadableForeground(tt *
 	require.NotNil(tt, style.ForegroundColor)
 	require.Equal(tt, base.ForegroundColor.ColorAt(1, 1, 0, 0), style.ForegroundColor.ColorAt(1, 1, 0, 0))
 }
+
+func TestDiffView_ChangeBorderRenderedOnChangedLines(tt *testing.T) {
+	theme, ok := t.GetTheme(themeLantern)
+	require.True(tt, ok)
+	palette := NewThemePalette(theme)
+
+	addGutter := palette.gutterStyles[RenderedLineAdd].BackgroundColor.ColorAt(1, 1, 0, 0)
+	removeGutter := palette.gutterStyles[RenderedLineRemove].BackgroundColor.ColorAt(1, 1, 0, 0)
+	addBorder, ok := palette.ChangeBorderColorForKind(RenderedLineAdd)
+	require.True(tt, ok)
+	removeBorder, ok := palette.ChangeBorderColorForKind(RenderedLineRemove)
+	require.True(tt, ok)
+	wantAddBorder := addBorder.BlendOver(addGutter).Hex()
+	wantRemoveBorder := removeBorder.BlendOver(removeGutter).Hex()
+
+	diff := &DiffFile{
+		DisplayPath: "sample.go",
+		Hunks: []DiffHunk{{
+			Header: "@@ -1,4 +1,4 @@",
+			Lines: []DiffLine{
+				{Kind: DiffLineContext, OldLine: 1, NewLine: 1, Content: "package sample"},
+				{Kind: DiffLineRemove, OldLine: 2, Content: "old := 1"},
+				{Kind: DiffLineAdd, NewLine: 2, Content: "new := 2"},
+				{Kind: DiffLineRemove, OldLine: 3, Content: "deletedOnly := true"},
+				{Kind: DiffLineContext, OldLine: 4, NewLine: 3, Content: "keep()"},
+				{Kind: DiffLineAdd, NewLine: 4, Content: "insertedOnly := true"},
+			},
+		}},
+	}
+	rendered, sideBySide := buildRenderedPair(diff, false)
+
+	tt.Run("unified", func(tt *testing.T) {
+		state := NewDiffViewState(rendered)
+		view := DiffView{State: state, LayoutMode: DiffLayoutUnified, Palette: palette, commentTheme: theme}
+		buf := uv.NewBuffer(60, 10)
+		view.Render(t.NewRenderContext(buf, 60, 10, nil, nil, t.BuildContext{}, nil))
+
+		for row, line := range rendered.Lines {
+			cell := buf.CellAt(0, row)
+			switch line.Kind {
+			case RenderedLineAdd:
+				require.Equal(tt, commentBoxLeftEdge, cell.Content, "row %d", row)
+				require.NotZero(tt, cell.Style.Attrs&uv.AttrReverse, "row %d drawn reversed flush with comment box edge", row)
+				require.Equal(tt, wantAddBorder, t.FromANSI(cell.Style.Fg).Hex(), "row %d", row)
+				require.Equal(tt, theme.Background.Hex(), t.FromANSI(cell.Style.Bg).Hex(), "row %d outer margin uses plain bg", row)
+				require.Equal(tt, addGutter.Hex(), t.FromANSI(buf.CellAt(1, row).Style.Bg).Hex(), "row %d gutter starts at col 1", row)
+			case RenderedLineRemove:
+				require.Equal(tt, commentBoxLeftEdge, cell.Content, "row %d", row)
+				require.NotZero(tt, cell.Style.Attrs&uv.AttrReverse, "row %d drawn reversed flush with comment box edge", row)
+				require.Equal(tt, wantRemoveBorder, t.FromANSI(cell.Style.Fg).Hex(), "row %d", row)
+				require.Equal(tt, theme.Background.Hex(), t.FromANSI(cell.Style.Bg).Hex(), "row %d outer margin uses plain bg", row)
+				require.Equal(tt, removeGutter.Hex(), t.FromANSI(buf.CellAt(1, row).Style.Bg).Hex(), "row %d gutter starts at col 1", row)
+			default:
+				require.NotEqual(tt, commentBoxLeftEdge, cell.Content, "row %d", row)
+			}
+		}
+
+		// Selecting an added line replaces the subtle change border with the Primary selection bar on the same rail.
+		addRow := 3
+		require.Equal(tt, RenderedLineAdd, rendered.Lines[addRow].Kind)
+		state.SelectLines(addRow, addRow)
+		buf = uv.NewBuffer(60, 10)
+		view.Render(t.NewRenderContext(buf, 60, 10, nil, nil, t.BuildContext{}, nil))
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(0, addRow).Content)
+		require.Equal(tt, theme.Primary.Hex(), t.FromANSI(buf.CellAt(0, addRow).Style.Fg).Hex())
+		require.Equal(tt, theme.Background.Hex(), t.FromANSI(buf.CellAt(0, addRow).Style.Bg).Hex())
+	})
+
+	tt.Run("split", func(tt *testing.T) {
+		state := NewDiffViewState(rendered)
+		state.SetRenderedPair(rendered, sideBySide)
+		view := DiffView{State: state, LayoutMode: DiffLayoutSideBySide, Palette: palette, commentTheme: theme}
+		const width, height = 80, 10
+		panes := sideBySidePaneLayout(width, sideBySide, false, state.SideBySideSplitRatio())
+		buf := uv.NewBuffer(width, height)
+		view.Render(t.NewRenderContext(buf, width, height, nil, nil, t.BuildContext{}, nil))
+
+		for rowIdx, row := range sideBySide.Rows {
+			if row.Shared != nil {
+				continue
+			}
+			leftEdge := buf.CellAt(panes.LeftPaneX, rowIdx)
+			if row.Left != nil && row.Left.Kind == RenderedLineRemove {
+				require.Equal(tt, commentBoxLeftEdge, leftEdge.Content, "row %d left", rowIdx)
+				require.NotZero(tt, leftEdge.Style.Attrs&uv.AttrReverse, "row %d left", rowIdx)
+				require.Equal(tt, wantRemoveBorder, t.FromANSI(leftEdge.Style.Fg).Hex(), "row %d left", rowIdx)
+				require.Equal(tt, theme.Background.Hex(), t.FromANSI(leftEdge.Style.Bg).Hex(), "row %d left outer margin", rowIdx)
+			} else {
+				require.NotEqual(tt, commentBoxLeftEdge, leftEdge.Content, "row %d left", rowIdx)
+			}
+
+			dividerCell := buf.CellAt(panes.DividerX, rowIdx)
+			require.Equal(tt, sideDividerRune, dividerCell.Content, "row %d divider stays uniform hairline", rowIdx)
+
+			rightEdge := buf.CellAt(panes.RightPaneX, rowIdx)
+			if row.Right != nil && row.Right.Kind == RenderedLineAdd {
+				require.Equal(tt, commentBoxLeftEdge, rightEdge.Content, "row %d right", rowIdx)
+				require.NotZero(tt, rightEdge.Style.Attrs&uv.AttrReverse, "row %d right", rowIdx)
+				require.Equal(tt, wantAddBorder, t.FromANSI(rightEdge.Style.Fg).Hex(), "row %d right", rowIdx)
+				require.Equal(tt, theme.Background.Hex(), t.FromANSI(rightEdge.Style.Bg).Hex(), "row %d right outer margin", rowIdx)
+				require.Equal(tt, addGutter.Hex(), t.FromANSI(buf.CellAt(panes.RightPaneX+1, rowIdx).Style.Bg).Hex(), "row %d right gutter starts at RightPaneX+1", rowIdx)
+			} else {
+				require.NotEqual(tt, commentBoxLeftEdge, rightEdge.Content, "row %d right", rowIdx)
+			}
+		}
+	})
+
+	tt.Run("wrapped-continuation", func(tt *testing.T) {
+		longDiff := &DiffFile{
+			DisplayPath: "long.go",
+			Hunks: []DiffHunk{{
+				Header: "@@ -1,1 +1,1 @@",
+				Lines: []DiffLine{
+					{Kind: DiffLineRemove, OldLine: 1, Content: "removedLine := \"this line is definitely long enough to wrap\""},
+					{Kind: DiffLineAdd, NewLine: 1, Content: "addedLine := \"this line is definitely long enough to wrap\""},
+				},
+			}},
+		}
+		longRendered, longSplit := buildRenderedPair(longDiff, false)
+		state := NewDiffViewState(longRendered)
+		state.SetRenderedPair(longRendered, longSplit)
+
+		// Unified wrapped
+		view := DiffView{State: state, LayoutMode: DiffLayoutUnified, HardWrap: true, Palette: palette, commentTheme: theme}
+		buf := uv.NewBuffer(30, 12)
+		view.Render(t.NewRenderContext(buf, 30, 12, nil, nil, t.BuildContext{}, nil))
+		// Row 0 is hunk header; rows 1..N are wrapped remove, followed by wrapped add.
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(0, 1).Content)
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(0, 2).Content, "wrapped continuation keeps border")
+
+		// Split wrapped
+		view.LayoutMode = DiffLayoutSideBySide
+		panes := sideBySidePaneLayout(48, longSplit, false, state.SideBySideSplitRatio())
+		buf = uv.NewBuffer(48, 12)
+		view.Render(t.NewRenderContext(buf, 48, 12, nil, nil, t.BuildContext{}, nil))
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.LeftPaneX, 1).Content)
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.LeftPaneX, 2).Content, "split left wrapped continuation keeps border")
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.RightPaneX, 1).Content)
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.RightPaneX, 2).Content, "split right wrapped continuation keeps border")
+	})
+}
