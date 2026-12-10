@@ -907,19 +907,28 @@ func TestDiffView_ChangeBorderRenderedOnChangedLines(tt *testing.T) {
 			}
 
 			dividerCell := buf.CellAt(panes.DividerX, rowIdx)
-			require.Equal(tt, sideDividerRune, dividerCell.Content, "row %d divider stays uniform hairline", rowIdx)
-
-			rightEdge := buf.CellAt(panes.RightPaneX, rowIdx)
+			require.Equal(tt, commentBoxLeftEdge, dividerCell.Content, "row %d divider uses shared edge rail", rowIdx)
+			require.NotZero(tt, dividerCell.Style.Attrs&uv.AttrReverse, "row %d divider", rowIdx)
+			require.Equal(tt, theme.Background.Hex(), t.FromANSI(dividerCell.Style.Bg).Hex(), "row %d divider outer margin", rowIdx)
 			if row.Right != nil && row.Right.Kind == RenderedLineAdd {
-				require.Equal(tt, commentBoxLeftEdge, rightEdge.Content, "row %d right", rowIdx)
-				require.NotZero(tt, rightEdge.Style.Attrs&uv.AttrReverse, "row %d right", rowIdx)
-				require.Equal(tt, wantAddBorder, t.FromANSI(rightEdge.Style.Fg).Hex(), "row %d right", rowIdx)
-				require.Equal(tt, theme.Background.Hex(), t.FromANSI(rightEdge.Style.Bg).Hex(), "row %d right outer margin", rowIdx)
-				require.Equal(tt, addGutter.Hex(), t.FromANSI(buf.CellAt(panes.RightPaneX+1, rowIdx).Style.Bg).Hex(), "row %d right gutter starts at RightPaneX+1", rowIdx)
+				require.Equal(tt, wantAddBorder, t.FromANSI(dividerCell.Style.Fg).Hex(), "row %d right add border on divider", rowIdx)
+				require.Equal(tt, addGutter.Hex(), t.FromANSI(buf.CellAt(panes.RightPaneX, rowIdx).Style.Bg).Hex(), "row %d right gutter starts right after divider", rowIdx)
 			} else {
-				require.NotEqual(tt, commentBoxLeftEdge, rightEdge.Content, "row %d right", rowIdx)
+				require.NotEqual(tt, wantAddBorder, t.FromANSI(dividerCell.Style.Fg).Hex(), "row %d non-add divider stays subtle", rowIdx)
 			}
 		}
+
+		// Dragging the unified divider emphasizes the stroke on every row.
+		state.StartSideDividerDrag(panes.DividerX, panes.DividerX)
+		dragBuf := uv.NewBuffer(width, height)
+		view.Render(t.NewRenderContext(dragBuf, width, height, nil, nil, t.BuildContext{}, nil))
+		for rowIdx, row := range sideBySide.Rows {
+			if row.Shared != nil || row.Right == nil || row.Right.Kind != RenderedLineAdd {
+				continue
+			}
+			require.NotEqual(tt, wantAddBorder, t.FromANSI(dragBuf.CellAt(panes.DividerX, rowIdx).Style.Fg).Hex(), "row %d drag overrides change border", rowIdx)
+		}
+		state.StopSideDividerDrag()
 	})
 
 	tt.Run("wrapped-continuation", func(tt *testing.T) {
@@ -952,7 +961,8 @@ func TestDiffView_ChangeBorderRenderedOnChangedLines(tt *testing.T) {
 		view.Render(t.NewRenderContext(buf, 48, 12, nil, nil, t.BuildContext{}, nil))
 		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.LeftPaneX, 1).Content)
 		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.LeftPaneX, 2).Content, "split left wrapped continuation keeps border")
-		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.RightPaneX, 1).Content)
-		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.RightPaneX, 2).Content, "split right wrapped continuation keeps border")
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.DividerX, 1).Content)
+		require.Equal(tt, commentBoxLeftEdge, buf.CellAt(panes.DividerX, 2).Content, "split right wrapped continuation keeps border")
+		require.Equal(tt, wantAddBorder, t.FromANSI(buf.CellAt(panes.DividerX, 2).Style.Fg).Hex())
 	})
 }

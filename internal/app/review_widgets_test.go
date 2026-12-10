@@ -172,6 +172,16 @@ func TestExpandedResolvedCardCollapsesByHeaderButtonAndKeyboard(tt *testing.T) {
 	require.Equal(tt, "resolved", a.review.Threads[0].Status)
 	require.True(tt, a.isThreadCollapsed(a.review.Threads[0]))
 
+	// The collapsed bar's left border uses the same reversed edge rail as code
+	// borders and expanded comment cards so it aligns flush vertically.
+	barBounds, ok := p.Bounds("collapsed-" + id)
+	require.True(tt, ok)
+	edgeCell := p.Buffer().CellAt(barBounds.X, barBounds.Y)
+	require.Equal(tt, commentBoxLeftEdge, edgeCell.Content)
+	require.NotZero(tt, edgeCell.Style.Attrs&uv.AttrReverse)
+	theme, _ := t.GetTheme(t.CurrentThemeName())
+	require.Equal(tt, theme.Background.Hex(), t.FromANSI(edgeCell.Style.Bg).Hex())
+
 	p.Hover("anchor-" + id)
 	require.Equal(tt, t.PointerPointer, p.PointerShape())
 

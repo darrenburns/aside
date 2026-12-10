@@ -1102,7 +1102,7 @@ func sideBySideMetrics(rows []SideBySideRenderedRow) (leftNumWidth int, rightNum
 	}
 
 	leftNumWidth = gutterLeadWidth + len(strconv.Itoa(maxLeftLine))
-	rightNumWidth = gutterLeadWidth + len(strconv.Itoa(maxRightLine))
+	rightNumWidth = len(strconv.Itoa(maxRightLine))
 	return leftNumWidth, rightNumWidth, leftMax, rightMax
 }
 

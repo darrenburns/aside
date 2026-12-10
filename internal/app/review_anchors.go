@@ -148,13 +148,13 @@ func (d DiffView) drawFocusedRangeBar(ctx *t.RenderContext, x, row int, bg t.Col
 	drawCommentBoxEdge(ctx, x, row, d.commentTheme.Primary, d.commentTheme.Background)
 }
 
-func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int, side string, number int, kind RenderedLineKind, continuation bool, bg t.Color) {
+func (d DiffView) renderCommentGutter(ctx *t.RenderContext, row, x, numWidth int, hasLead bool, side string, number int, kind RenderedLineKind, continuation bool, bg t.Color) {
 	anchor, ok := d.commentRange(side, number)
 	if !ok {
 		return
 	}
 	if anchor.Focused && !continuation {
-		if numWidth > 1 {
+		if hasLead && numWidth > 1 {
 			ctx.DrawStyledText(x+1, row, lineNumberText(number, numWidth-1), d.focusedCommentNumberStyle(kind, bg))
 		} else {
 			ctx.DrawStyledText(x, row, lineNumberText(number, numWidth), d.focusedCommentNumberStyle(kind, bg))
@@ -237,13 +237,13 @@ func (d DiffView) renderUnifiedCommentGutter(ctx *t.RenderContext, rendered *Ren
 		d.drawFocusedRangeBar(ctx, 0, row, bg)
 	}
 }
-func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth, gutterWidth int, side string, cell *RenderedSideCell, continuation bool, bg t.Color) {
+func (d DiffView) renderSideCommentGutter(ctx *t.RenderContext, row, x, numWidth, gutterWidth int, isLeft bool, side string, cell *RenderedSideCell, continuation bool, bg t.Color) {
 	anchor, ok := d.commentRange(side, cell.LineNumber)
 	if !ok {
 		return
 	}
-	d.renderCommentGutter(ctx, row, x, numWidth, side, cell.LineNumber, cell.Kind, continuation, bg)
-	if anchor.Focused && gutterWidth > 0 {
+	d.renderCommentGutter(ctx, row, x, numWidth, isLeft, side, cell.LineNumber, cell.Kind, continuation, bg)
+	if isLeft && anchor.Focused && gutterWidth > 0 {
 		d.drawFocusedRangeBar(ctx, x, row, bg)
 	}
 }

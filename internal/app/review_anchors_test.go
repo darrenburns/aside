@@ -274,7 +274,7 @@ func TestFocusedCommentHighlightsFullGutterIncludingChangeSigns(tt *testing.T) {
 						}
 						if r.Right != nil && r.Right.LineNumber == 4 {
 							wantGutter := view.focusedCommentGutterBackground(r.Right.Kind).Hex()
-							for col := panes.RightPaneX + 1; col < panes.RightPaneX+panes.RightGutterWidth; col++ {
+							for col := panes.RightPaneX; col < panes.RightPaneX+panes.RightGutterWidth; col++ {
 								cell := buf.CellAt(col, row)
 								require.Equal(tt, wantGutter, t.FromANSI(cell.Style.Bg).Hex(), "right split row %d col %d (%q) missing focused gutter highlight", row, col, cell.Content)
 							}

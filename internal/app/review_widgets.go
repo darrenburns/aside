@@ -840,7 +840,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 			Click: expand,
 			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: barBg, Pointer: t.PointerPointer},
 			Children: []t.Widget{
-				t.Text{Content: "▎", Click: expand, Style: t.Style{ForegroundColor: border, BackgroundColor: barBg}},
+				t.Text{Content: commentBoxLeftEdge, Click: expand, Style: t.Style{ForegroundColor: border, BackgroundColor: theme.Background, Reverse: true}},
 				t.Spacer{Width: t.Cells(1)},
 				ellipsisText{Text: t.Text{ID: "anchor-" + thread.ID, Spans: spans, Click: expand, Style: t.Style{Width: t.Flex(1)}}},
 				t.Spacer{Width: t.Cells(1)},

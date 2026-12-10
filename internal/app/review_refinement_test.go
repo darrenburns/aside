@@ -43,7 +43,7 @@ func TestFocusedCommentMarksGutterEdge(tt *testing.T) {
 			} else {
 				split := a.view.SideBySide.Peek()
 				panes := sideBySidePaneLayout(100, split, false, .5)
-				x, gutter = panes.RightPaneX, panes.RightGutterWidth
+				x, gutter = panes.DividerX, panes.RightGutterWidth
 				for i, r := range split.Rows {
 					if r.Right != nil && r.Right.LineNumber == 4 {
 						row = i

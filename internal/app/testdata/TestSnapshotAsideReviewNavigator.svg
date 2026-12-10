@@ -1180,7 +1180,6 @@
   <rect x="234.8" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="243.2" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="251.6" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
-  <rect x="260.0" y="184.4" width="8.4" height="19.6" fill="#1D3448"/>
   <rect x="268.4" y="184.4" width="8.4" height="19.6" fill="#1D3448"/>
   <rect x="276.8" y="184.4" width="8.4" height="19.6" fill="#1D3448"/>
   <rect x="285.2" y="184.4" width="8.4" height="19.6" fill="#1D3448"/>
@@ -1271,7 +1270,8 @@
   <rect x="999.2" y="184.4" width="8.4" height="19.6" fill="#0B111A"/>
   <rect x="1007.6" y="184.4" width="8.4" height="19.6" fill="#1D3448"/>
   <rect x="251.60" y="184.40" width="1.05" height="19.60" fill="#385A79"/>
-  <rect x="260.00" y="184.40" width="2.10" height="19.60" fill="#5CC8FF"/>
+  <rect x="260.00" y="184.40" width="8.40" height="19.60" fill="#5CC8FF"/>
+  <rect x="260.00" y="184.40" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="276.8" y="194.2" class="bold" fill="#5CC8FF">▸</text>
   <text x="293.6" y="194.2" class="bold" fill="#F5F5F6">Explanation</text>
   <text x="394.4" y="194.2" fill="#5CC8FF">·</text>
