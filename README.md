@@ -67,7 +67,7 @@ Comments stay private until submitted, render Markdown with highlighted code blo
 
 Settings live in `aside/config.yaml` under the XDG config directory (`~/Library/Application Support` on macOS unless `XDG_CONFIG_HOME` is set). Flags override the file; `--no-config` ignores it.
 
-- **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, …), `intraline-style` (`background`, `underline`, `off`), `nerd-fonts` (`auto`, `true`, `false`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
+- **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, `patina`, `washi`, `alpenglow`, `dotonbori`, `night-city`, `skyline`, …), `intraline-style` (`background`, `underline`, `off`), `nerd-fonts` (`auto`, `true`, `false`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
 - **Store**: reviews live under `aside/reviews` in the XDG data directory. `ASIDE_DATA_DIR` overrides the location for the UI, CLI, and MCP server.
 
 Run `aside --help` for every flag.

@@ -3,12 +3,18 @@ package app
 import t "github.com/darrenburns/terma"
 
 const (
-	themeMoonstone = "moonstone"
-	themeBonsai    = "bonsai"
-	themeGarnet    = "garnet"
-	themeKintsugi  = "kintsugi"
-	themeAmethyst  = "amethyst"
-	themeLantern   = "lantern"
+	themeMoonstone  = "moonstone"
+	themeBonsai     = "bonsai"
+	themeGarnet     = "garnet"
+	themeKintsugi   = "kintsugi"
+	themeAmethyst   = "amethyst"
+	themeLantern    = "lantern"
+	themePatina    = "patina"
+	themeWashi     = "washi"
+	themeAlpenglow = "alpenglow"
+	themeDotonbori = "dotonbori"
+	themeNightCity = "night-city"
+	themeSkyline   = "skyline"
 
 	// defaultThemeName applies when neither --theme nor the config names one.
 	defaultThemeName = themeLantern
@@ -77,6 +83,67 @@ var asideThemes = []t.ThemeData{
 		Border: t.Hex("#48426a"),
 		Error:  t.Hex("#f07a82"), Warning: t.Hex("#f3d27c"), Success: t.Hex("#b3d68a"), Info: t.Hex("#b7a3f0"),
 	},
+	{
+		Name: themePatina,
+		// Oxidized verdigris slate, patinated turquoise, burnished copper and tarnished wisteria.
+		Primary: t.Hex("#6fd4c5"), Secondary: t.Hex("#e8a77d"), Accent: t.Hex("#cba5f2"),
+		Background: t.Hex("#131e21"), Surface: t.Hex("#1b292d"), SurfaceHover: t.Hex("#273a40"),
+		Surface2: t.Hex("#223338"), Surface3: t.Hex("#2b3f45"),
+		Text: t.Hex("#c9d8dc"), TextMuted: t.Hex("#8ea6ad"), TextDisabled: t.Hex("#5d767e"),
+		Border: t.Hex("#405860"),
+		Error:  t.Hex("#f0878e"), Warning: t.Hex("#e6ca7a"), Success: t.Hex("#9fd490"), Info: t.Hex("#88c2f0"),
+	},
+	{
+		Name:    themeWashi,
+		IsLight: true,
+		// Handmade mulberry paper, sumi ink, vermilion hanko seal, aizome indigo and plum.
+		Primary: t.Hex("#b54228"), Secondary: t.Hex("#265a8e"), Accent: t.Hex("#7d387a"),
+		Background: t.Hex("#f5f0e6"), Surface: t.Hex("#ede6d8"), SurfaceHover: t.Hex("#e0d7c5"),
+		Surface2: t.Hex("#e4dccb"), Surface3: t.Hex("#d8cebc"),
+		Text: t.Hex("#302a24"), TextMuted: t.Hex("#544c42"), TextDisabled: t.Hex("#847a6c"),
+		Border: t.Hex("#bdb19d"),
+		Error:  t.Hex("#b52f46"), Warning: t.Hex("#8f5a0d"), Success: t.Hex("#1d7a42"), Info: t.Hex("#196f75"),
+	},
+	{
+		Name: themeAlpenglow,
+		// Polar midnight snow-shadow, sunset horizon coral, glacier cyan and twilight violet.
+		Primary: t.Hex("#f49675"), Secondary: t.Hex("#7cd0ec"), Accent: t.Hex("#d89ee8"),
+		Background: t.Hex("#121928"), Surface: t.Hex("#1a2336"), SurfaceHover: t.Hex("#26334c"),
+		Surface2: t.Hex("#212c42"), Surface3: t.Hex("#293650"),
+		Text: t.Hex("#cfd9e8"), TextMuted: t.Hex("#93a6c4"), TextDisabled: t.Hex("#607496"),
+		Border: t.Hex("#3f5070"),
+		Error:  t.Hex("#f27b8e"), Warning: t.Hex("#efd07e"), Success: t.Hex("#95d6a4"), Info: t.Hex("#99b8f8"),
+	},
+	{
+		Name: themeDotonbori,
+		// Wet Osaka night street, signboard yuzu gold, chochin coral pink and canal neon turquoise.
+		Primary: t.Hex("#f6cf5e"), Secondary: t.Hex("#fa859c"), Accent: t.Hex("#5ce0ce"),
+		Background: t.Hex("#17141c"), Surface: t.Hex("#211d28"), SurfaceHover: t.Hex("#312b3b"),
+		Surface2: t.Hex("#292432"), Surface3: t.Hex("#332d3d"),
+		Text: t.Hex("#dad4e0"), TextMuted: t.Hex("#a49ab2"), TextDisabled: t.Hex("#726882"),
+		Border: t.Hex("#4e455c"),
+		Error:  t.Hex("#f56e7e"), Warning: t.Hex("#f5a262"), Success: t.Hex("#93de7c"), Info: t.Hex("#7bbef7"),
+	},
+	{
+		Name: themeNightCity,
+		// Rain-slicked midnight asphalt, holosign magenta, cyber cyan and headlight acid gold.
+		Primary: t.Hex("#ff6eb8"), Secondary: t.Hex("#4ce2f0"), Accent: t.Hex("#f2e063"),
+		Background: t.Hex("#10111c"), Surface: t.Hex("#181a2b"), SurfaceHover: t.Hex("#252942"),
+		Surface2: t.Hex("#1f2238"), Surface3: t.Hex("#282c47"),
+		Text: t.Hex("#d0d6e8"), TextMuted: t.Hex("#959ebb"), TextDisabled: t.Hex("#626b8c"),
+		Border: t.Hex("#444970"),
+		Error:  t.Hex("#ff667d"), Warning: t.Hex("#fa9a57"), Success: t.Hex("#74e39c"), Info: t.Hex("#b096ff"),
+	},
+	{
+		Name: themeSkyline,
+		// Metropolitan steel-graphite night, glass-tower ice blue, lit office-window gold and spire beacon rose.
+		Primary: t.Hex("#7ec0f2"), Secondary: t.Hex("#efd07e"), Accent: t.Hex("#f08d9e"),
+		Background: t.Hex("#13171e"), Surface: t.Hex("#1c222c"), SurfaceHover: t.Hex("#29313f"),
+		Surface2: t.Hex("#232a36"), Surface3: t.Hex("#2c3442"),
+		Text: t.Hex("#d2d8e0"), TextMuted: t.Hex("#96a1b2"), TextDisabled: t.Hex("#657082"),
+		Border: t.Hex("#455063"),
+		Error:  t.Hex("#f27986"), Warning: t.Hex("#f0a86e"), Success: t.Hex("#86d4a4"), Info: t.Hex("#b3a8f0"),
+	},
 }
 
 func init() {
@@ -90,11 +157,16 @@ func init() {
 		theme.TextOnInfo = theme.Info.AutoText()
 		theme.FocusRing = theme.Primary
 		theme.ActiveCursor = theme.Primary
-		theme.Selection = theme.Primary.WithAlpha(t.DefaultSelectionAlpha)
+		if theme.IsLight {
+			theme.Selection = theme.Primary.WithAlpha(0.14)
+			theme.Overlay = theme.Text.WithAlpha(0.5)
+		} else {
+			theme.Selection = theme.Primary.WithAlpha(t.DefaultSelectionAlpha)
+			theme.Overlay = theme.Background.WithAlpha(.85)
+		}
 		theme.SelectionText = theme.TextOnPrimary
 		theme.ScrollbarTrack = theme.Surface
 		theme.ScrollbarThumb = theme.Border
-		theme.Overlay = theme.Background.WithAlpha(.85)
 		theme.Placeholder = theme.TextMuted
 		theme.Cursor = theme.Primary
 		theme.Link = theme.Primary

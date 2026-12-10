@@ -193,7 +193,10 @@ func TestCommentArrivalReplyFadesOnlyNewMessage(tt *testing.T) {
 }
 
 func TestCommentArrivalProvidersReturnRestingAtBoundariesAcrossThemes(tt *testing.T) {
-	themeNames := []string{themeLantern, themeMoonstone, themeBonsai, themeGarnet, themeKintsugi, themeAmethyst}
+	themeNames := make([]string, 0, len(asideThemes)+1)
+	for _, theme := range asideThemes {
+		themeNames = append(themeNames, theme.Name)
+	}
 	if light := t.LightThemeNames(); len(light) > 0 {
 		themeNames = append(themeNames, light[0])
 	}

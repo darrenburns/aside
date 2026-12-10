@@ -65,6 +65,12 @@ func TestSnapshotAsideGarnet(tt *testing.T)    { snapshotAsideTheme(tt, themeGar
 func TestSnapshotAsideKintsugi(tt *testing.T)  { snapshotAsideTheme(tt, themeKintsugi) }
 func TestSnapshotAsideAmethyst(tt *testing.T)  { snapshotAsideTheme(tt, themeAmethyst) }
 func TestSnapshotAsideLantern(tt *testing.T)   { snapshotAsideTheme(tt, themeLantern) }
+func TestSnapshotAsidePatina(tt *testing.T)    { snapshotAsideTheme(tt, themePatina) }
+func TestSnapshotAsideWashi(tt *testing.T)     { snapshotAsideTheme(tt, themeWashi) }
+func TestSnapshotAsideAlpenglow(tt *testing.T) { snapshotAsideTheme(tt, themeAlpenglow) }
+func TestSnapshotAsideDotonbori(tt *testing.T) { snapshotAsideTheme(tt, themeDotonbori) }
+func TestSnapshotAsideNightCity(tt *testing.T) { snapshotAsideTheme(tt, themeNightCity) }
+func TestSnapshotAsideSkyline(tt *testing.T)   { snapshotAsideTheme(tt, themeSkyline) }
 
 func TestScrollbarThumbColorsStayChromeAndDifferentiateFocus(tt *testing.T) {
 	names := append(append([]string{}, t.DarkThemeNames()...), t.LightThemeNames()...)
