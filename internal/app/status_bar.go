@@ -8,238 +8,488 @@ import (
 	t "github.com/darrenburns/terma"
 )
 
-// A single, width-aware status strip. Review context has a stable position;
-// short action messages share the remaining space instead of adding a row.
-type asideStatusBar struct {
-	t.Text
-	app   *Aside
-	theme t.ThemeData
-	// composerBlurred is set while a composer is open but focus is elsewhere.
-	composerBlurred bool
+type footerLeftKind int
+
+const (
+	footerLeftNone footerLeftKind = iota
+	footerLeftJump
+	footerLeftDraftOpen
+	footerLeftAnchor
+	footerLeftInfo
+)
+
+type footerLeftState struct {
+	kind   footerLeftKind
+	text   string
+	action func()
 }
 
-func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
-	s.theme = ctx.Theme()
-	s.composerBlurred = s.app.editing.Get() && !composerHasFocus(ctx)
-	s.Text = t.Text{Content: " ", Style: t.Style{Width: t.Flex(1), Height: t.Cells(1), BackgroundColor: s.theme.Surface}}
-	return s
+type footerHint struct {
+	key    string
+	label  string
+	action func()
 }
-func anchorSummary(anchor ReviewAnchor) string {
+
+func footerKey(key string) string {
+	if strings.EqualFold(key, "ctrl+enter") {
+		return "^Enter"
+	}
+	if strings.HasPrefix(strings.ToLower(key), "ctrl+") {
+		return t.FormatKeyCaret(key)
+	}
+	return key
+}
+
+func formatSelectionAnchor(anchor ReviewAnchor) string {
+	if anchor.IsFile() {
+		return "FILE"
+	}
 	if anchor.Side == "both" {
 		return anchor.Label()
 	}
+	side := strings.ToUpper(anchor.Side)
 	if anchor.Start == anchor.End {
-		return fmt.Sprintf("%s · line %d", strings.ToUpper(anchor.Side), anchor.Start)
+		return fmt.Sprintf("%s L%d · 1 line", side, anchor.Start)
 	}
-	return fmt.Sprintf("%s · lines %d–%d", strings.ToUpper(anchor.Side), anchor.Start, anchor.End)
+	count := anchor.End - anchor.Start + 1
+	return fmt.Sprintf("%s L%d–%d · %d lines", side, anchor.Start, anchor.End, count)
 }
-func (s asideStatusBar) Render(ctx *t.RenderContext) {
-	a, theme := s.app, s.theme
-	badge, context := "BROWSE", a.status.Get()
-	reviewing, draft, outdated := false, false, false
-	inWalkthrough, untouchedGuide := false, false
-	outdatedShown := false
-	if a.activeThread != "" {
-		if thread, ok := a.threadData(a.activeThread); ok {
-			reviewing, draft = true, !thread.Submitted
-			outdated = thread.Anchor.Snapshot != a.review.Current
-			outdatedShown = outdated && a.shownOutdated[thread.ID]
-			untouchedGuide = isUntouchedGuideThread(a.review, thread)
-			if stepIdx, stepTotal, step, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok && a.navTab == navTabWalkthrough {
-				inWalkthrough = true
-				badge = fmt.Sprintf("GUIDE %d/%d", stepIdx+1, stepTotal)
-				if context == "" {
-					if title := strings.TrimSpace(step.Title); title != "" {
-						context = singleLine(title) + " · " + anchorSummary(thread.Anchor)
-					} else {
-						context = anchorSummary(thread.Anchor)
-					}
-				}
-				if outdated && (context == anchorSummary(thread.Anchor) || strings.HasSuffix(context, " · "+anchorSummary(thread.Anchor))) {
-					context = "Outdated · press O for original code"
-				}
-			} else {
-				pos, total := 0, len(a.review.Threads)
-				if nav := a.commentThreads(); len(nav) > 0 {
-					for i, t := range nav {
-						if t.ID == thread.ID {
-							pos, total = i+1, len(nav)
-							break
-						}
-					}
-				}
-				if pos == 0 {
-					for i, t := range a.review.Threads {
-						if t.ID == thread.ID {
-							pos = i + 1
-							break
-						}
-					}
-				}
-				badge = fmt.Sprintf("REVIEW %d/%d", pos, total)
-				if context == "" {
-					context = anchorSummary(thread.Anchor)
-				}
-				if outdated && context == anchorSummary(thread.Anchor) {
-					context = "Outdated · press O for original code"
-				}
-			}
-		}
-	}
-	if a.standby() {
-		badge = "REVIEWS"
-		if context == "" {
-			switch {
-			case !a.worktreesLoaded:
-				context = "Scanning saved reviews and known repositories…"
-			case len(a.worktrees) > 0:
-				context = "Pick a PR, branch, or worktree"
-			default:
-				context = "Run aside inside a git repo or with --pr <url>"
-			}
-		}
-	} else if a.searching.Get() {
-		badge = "FIND"
-		if len(a.searchMatches) > 0 {
-			context = fmt.Sprintf("Match %d of %d · Enter next · Shift+Enter prev · Esc close", a.searchIndex+1, len(a.searchMatches))
-		} else if a.diffSearch.GetText() != "" {
-			context = "No matches in this file · Esc closes search"
-		} else {
-			context = "Type to search in the active file · Esc closes"
-		}
-	} else if a.jumping.Get() {
-		badge = "GO TO LINE"
-		context = "Enter a new line number or old:N · Esc cancels"
-	} else if a.editing.Get() {
-		switch a.compose {
-		case composeReply:
-			badge = "REPLY"
-		case composeEdit:
-			badge = "EDIT"
-		default:
-			badge = "COMMENT"
-		}
-		// Validation messages matter most while the editor is open.
-		if context == "" {
-			context = anchorSummary(a.pending) + " · Ctrl+U/D scrolls diff"
-		}
-		if s.composerBlurred && a.status.Get() == "" {
-			context = "Comment still open · Esc returns to it · Ctrl+S saves it"
-		}
-	}
-	if !a.standby() && !reviewing && !a.editing.Get() && !a.searching.Get() && !a.jumping.Get() && a.showingOverview() {
-		if a.activeDir != "" {
-			badge = "DIRECTORY"
-			if context == "" {
-				context = "Enter open first file · m toggle dir seen · y copy path"
-			}
-		} else {
-			badge = "OVERVIEW"
-			if context == "" {
-				if len(a.paths) > 0 {
-					context = "Enter start reviewing · / filter · Ctrl+R switch"
-				} else {
-					context = "Press a to browse all files, r to refresh, or Ctrl+R to switch"
-				}
-			}
-		}
-	}
-	if context == "" {
-		context = "j/k hunks · Enter lines · select, then c to comment"
-	}
+
+// asideStatusBar is a single-line footer with contextual caret-shorthand hints
+// on the left and docked action CTAs (^r Refresh / shimmering Refreshing,
+// f Submit (N), and permanent ^p Commands) flush on the right.
+type asideStatusBar struct {
+	app *Aside
+}
+
+func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
+	a := s.app
+	theme := ctx.Theme()
+	composerBlurred := a.editing.Get() && !composerHasFocus(ctx)
 	jumpActive := a.jump != nil && a.jump.IsActive()
+	paletteDimmed := a.editing.Get() || jumpActive
+
+	leftState, hints := a.footerContent(jumpActive, composerBlurred)
+
+	var rightWidgets []t.Widget
+	if a.isRefreshingActive() && !a.standby() {
+		rightWidgets = append(rightWidgets, t.Text{
+			ID:      "aside-refreshing",
+			Content: "Refreshing",
+			Style: t.Style{
+				Padding:         t.EdgeInsetsXY(1, 0),
+				BackgroundColor: theme.InfoBg,
+				ForegroundColor: t.Shimmer{
+					State:     a.refreshShimmer,
+					Base:      theme.InfoText.Blend(theme.InfoBg, .35),
+					Highlight: theme.Text,
+					BandWidth: 5,
+				},
+				Bold: true,
+			},
+		})
+	} else if a.activeStale() && !a.standby() && !a.editing.Get() {
+		refreshBtn := t.Label(footerKey("ctrl+r")+" Refresh", t.LabelInfo, theme)
+		refreshBtn.ID = "aside-stale"
+		refreshBtn.Style.Bold = true
+		refreshBtn.Style.Pointer = t.PointerPointer
+		refreshBtn.Click = func(t.MouseEvent) { a.refresh() }
+		rightWidgets = append(rightWidgets, refreshBtn)
+	}
+
+	if pending := pendingSubmitCount(a.review); pending > 0 && !a.editing.Get() && !a.standby() {
+		submitBtn := t.Label(fmt.Sprintf("f Submit (%d)", pending), t.LabelWarning, theme)
+		submitBtn.ID = "aside-submit-cta"
+		submitBtn.Style.Bold = true
+		submitBtn.Style.Pointer = t.PointerPointer
+		submitBtn.Click = func(t.MouseEvent) { a.exportFeedback() }
+		rightWidgets = append(rightWidgets, submitBtn)
+	}
+
+	palKeyColor, palTextColor := theme.Primary, theme.Text
+	if paletteDimmed {
+		palKeyColor, palTextColor = theme.TextDisabled, theme.TextDisabled
+	}
+	palSpans := []t.Span{t.StyledSpan(footerKey("ctrl+p"), t.SpanStyle{Foreground: palKeyColor, Bold: true})}
+	if tw := a.termWidth.Get(); tw == 0 || tw >= 58 {
+		palSpans = append(palSpans, t.ColorSpan(" Commands", palTextColor))
+	}
+	palBtn := t.Text{
+		ID:    "aside-footer-palette",
+		Spans: palSpans,
+		Style: t.Style{Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface3},
+	}
+	if !paletteDimmed {
+		palBtn.Click = func(t.MouseEvent) { a.openPalette() }
+		palBtn.Style.Pointer = t.PointerPointer
+	}
+	rightWidgets = append(rightWidgets, palBtn)
+
+	slot := footerHintsSlot{
+		Text: t.Text{
+			Content: " ",
+			Style:   t.Style{Width: t.Flex(1), Height: t.Cells(1), BackgroundColor: theme.Surface2},
+		},
+		theme:     theme,
+		leftState: leftState,
+		hints:     hints,
+	}
+	slot.Text.Click = slot.handleClick
+	children := make([]t.Widget, 0, 1+len(rightWidgets))
+	children = append(children, slot)
+	children = append(children, rightWidgets...)
+	return t.Row{
+		ID:       "aside-footer",
+		Style:    t.Style{Width: t.Flex(1), Height: t.Cells(1), BackgroundColor: theme.Surface2},
+		Children: children,
+	}
+}
+
+func (a *Aside) footerContent(jumpActive, composerBlurred bool) (footerLeftState, []footerHint) {
 	if jumpActive {
-		badge = "JUMP"
+		label := "Jump"
 		if typed := a.jump.Typed(); typed != "" {
-			context = fmt.Sprintf("Jump %q · Backspace undoes · Esc cancels", typed)
-		} else {
-			context = "Type a label to jump · Esc or Ctrl+O cancels"
+			label = "Jump · " + typed
+		}
+		return footerLeftState{kind: footerLeftJump, text: label}, []footerHint{
+			{key: "a–z / 0–9", label: "jump"},
+			{key: "Backspace", label: "undo"},
+			{key: "Esc", label: "cancel", action: a.deactivateJump},
 		}
 	}
-	hints := []struct{ key, label string }{{"c", "comment"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
+
+	if a.editing.Get() {
+		if composerBlurred {
+			return footerLeftState{kind: footerLeftDraftOpen, text: "Draft open", action: a.refocusComposer}, []footerHint{
+				{key: "Esc", label: "return to draft", action: a.refocusComposer},
+				{key: footerKey("ctrl+s"), label: "save draft", action: a.saveComment},
+			}
+		}
+		return footerLeftState{}, []footerHint{
+			{key: footerKey("ctrl+s"), label: "save draft", action: a.saveComment},
+			{key: footerKey("ctrl+enter"), label: "add & submit", action: a.saveAndSubmitComment},
+			{key: "^u/^d", label: "scroll diff"},
+			{key: "Esc", label: "cancel", action: a.cancelComment},
+		}
+	}
+
 	if a.standby() {
 		if len(a.worktrees) > 0 {
-			hints = []struct{ key, label string }{{"Ctrl+R", "reviews"}, {"Ctrl+P", "commands"}, {"q", "quit"}}
-		} else {
-			hints = []struct{ key, label string }{{"Ctrl+P", "commands"}, {"q", "quit"}}
-		}
-	} else if reviewing {
-		if inWalkthrough {
-			doneLabel := "resolve"
-			if untouchedGuide {
-				doneLabel = "done"
+			return footerLeftState{}, []footerHint{
+				{key: footerKey("ctrl+t"), label: "open review", action: a.openSwitcher},
+				{key: "q", label: "quit", action: t.Quit},
 			}
-			hints = []struct{ key, label string }{{"[/]", "steps"}, {"e", "reply"}, {"x", doneLabel}, {"Ctrl+P", "commands"}}
-		} else {
-			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "reply"}, {"Ctrl+P", "commands"}}
 		}
-		if draft {
-			hints = []struct{ key, label string }{{"[/]", "comments"}, {"e", "edit"}, {"x", "discard"}, {"Ctrl+P", "commands"}}
-		}
-		if outdated {
-			lbl := "old code"
-			if outdatedShown {
-				lbl = "hide old"
-			}
-			hints = append(hints[:len(hints)-1], struct{ key, label string }{"O", lbl}, hints[len(hints)-1])
+		return footerLeftState{}, []footerHint{
+			{key: "q", label: "quit", action: t.Quit},
 		}
 	}
-	if !a.standby() && !reviewing && a.showingOverview() {
+
+	if a.searching.Get() {
+		var left footerLeftState
+		if len(a.searchMatches) > 0 {
+			left = footerLeftState{kind: footerLeftInfo, text: fmt.Sprintf("Match %d/%d", a.searchIndex+1, len(a.searchMatches))}
+		} else if a.diffSearch.GetText() != "" {
+			left = footerLeftState{kind: footerLeftInfo, text: "No matches"}
+		}
+		return left, []footerHint{
+			{key: "Enter", label: "next"},
+			{key: "Shift+Enter", label: "prev"},
+			{key: "Esc", label: "close", action: a.closeDiffSearch},
+		}
+	}
+
+	if a.jumping.Get() {
+		return footerLeftState{kind: footerLeftInfo, text: "line or old:N"}, []footerHint{
+			{key: "Enter", label: "jump"},
+			{key: "Esc", label: "cancel", action: a.closeJumpToLine},
+		}
+	}
+
+	if a.discarding != "" {
+		return footerLeftState{}, []footerHint{
+			{key: "x", label: "confirm discard", action: a.discardDraft},
+			{key: "Esc", label: "keep", action: func() { a.cancelDiscard() }},
+		}
+	}
+
+	if !a.showingOverview() && a.active != "" && a.view != nil {
+		if anchor, err := a.selectionAnchor(); err == nil {
+			left := footerLeftState{kind: footerLeftAnchor, text: formatSelectionAnchor(anchor), action: a.beginComment}
+			if a.cursorValid() && a.lineCursor {
+				return left, []footerHint{
+					{key: "c", label: "comment", action: a.beginComment},
+					{key: "Shift+↑/↓", label: "extend"},
+					{key: "Enter", label: "hunks", action: a.toggleCursorMode},
+					{key: "y", label: "copy", action: a.copySelectionOrPath},
+					{key: "Esc", label: "clear", action: a.escape},
+				}
+			}
+			if a.cursorValid() {
+				return left, []footerHint{
+					{key: "c", label: "comment", action: a.beginComment},
+					{key: "Enter", label: "lines", action: a.toggleCursorMode},
+					{key: "y", label: "copy", action: a.copySelectionOrPath},
+					{key: "Esc", label: "clear", action: a.escape},
+				}
+			}
+			return left, []footerHint{
+				{key: "c", label: "comment", action: a.beginComment},
+				{key: "y", label: "copy", action: a.copySelectionOrPath},
+				{key: "Esc", label: "clear", action: a.escape},
+			}
+		}
+	}
+
+	unread, _ := a.unreadElsewhere()
+
+	if a.activeThread != "" {
+		if thread, ok := a.threadData(a.activeThread); ok {
+			draft := !thread.Submitted
+			outdated := thread.Anchor.Snapshot != a.review.Current
+			outdatedShown := outdated && a.shownOutdated[thread.ID]
+			untouchedGuide := isUntouchedGuideThread(a.review, thread)
+			if stepIdx, stepTotal, _, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok && a.navTab == navTabWalkthrough {
+				editLabel, doneLabel := "reply", "resolve"
+				if untouchedGuide {
+					doneLabel = "done"
+				}
+				if draft {
+					editLabel, doneLabel = "edit", "discard"
+				}
+				hints := []footerHint{
+					{key: "[/]", label: fmt.Sprintf("step %d/%d", stepIdx+1, stepTotal), action: func() { a.nextThread(1) }},
+					{key: "e", label: editLabel, action: a.replyOrEdit},
+					{key: "x", label: doneLabel, action: a.resolveOrDiscard},
+				}
+				if outdated && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
+					lbl := "old code"
+					if outdatedShown {
+						lbl = "hide old"
+					}
+					hints = append(hints, footerHint{key: "O", label: lbl, action: a.toggleOutdatedCode})
+				}
+				hints = append(hints, footerHint{key: "T", label: "comments", action: a.toggleNavTab})
+				return footerLeftState{}, hints
+			}
+
+			pos, total := a.threadPosition(thread.ID)
+			editLabel, actionLabel := "reply", "resolve"
+			if draft {
+				editLabel, actionLabel = "edit", "discard"
+			} else if thread.Status == "resolved" && !thread.PendingReopen {
+				actionLabel = "reopen"
+			}
+			hints := []footerHint{
+				{key: "[/]", label: fmt.Sprintf("threads (%d/%d)", pos, total), action: func() { a.nextThread(1) }},
+				{key: "e", label: editLabel, action: a.replyOrEdit},
+				{key: "x", label: actionLabel, action: a.resolveOrDiscard},
+			}
+			if outdated && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
+				lbl := "old code"
+				if outdatedShown {
+					lbl = "hide old"
+				}
+				hints = append(hints, footerHint{key: "O", label: lbl, action: a.toggleOutdatedCode})
+			}
+			if unread > 0 {
+				hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
+			}
+			return footerLeftState{}, hints
+		}
+	}
+
+	if a.showingOverview() {
 		if a.activeDir != "" {
-			hints = []struct{ key, label string }{{"Enter", "open"}, {"m", "seen"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
-		} else if len(a.paths) > 0 {
-			hints = []struct{ key, label string }{{"Enter", "review"}, {"/", "filter"}, {"Ctrl+P", "commands"}}
-		} else {
-			hints = []struct{ key, label string }{{"a", "all files"}, {"r", "refresh"}, {"Ctrl+P", "commands"}}
+			hints := []footerHint{
+				{key: "Enter", label: "open", action: func() { a.openDirFirstFile(a.activeDir) }},
+				{key: "m", label: "seen", action: a.markSeen},
+				{key: "/", label: "filter", action: a.openFilter},
+				{key: "y", label: "copy path", action: a.copySelectionOrPath},
+			}
+			if unread > 0 || len(a.worktrees) > 1 {
+				hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
+			}
+			return footerLeftState{}, hints
+		}
+		if len(a.paths) > 0 {
+			hints := []footerHint{
+				{key: "Enter", label: "review", action: func() { a.nextFile(1) }},
+				{key: "/", label: "filter", action: a.openFilter},
+			}
+			if a.reviewList.ItemCount() > 0 {
+				hints = append(hints, footerHint{key: "o", label: "comments", action: a.focusReviewNavigator})
+			}
+			if unread > 0 || len(a.worktrees) > 1 {
+				hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
+			}
+			return footerLeftState{}, hints
+		}
+		hints := []footerHint{
+			{key: "a", label: "all files", action: a.toggleAllFiles},
+		}
+		if !a.activeStale() && !a.isRefreshingActive() {
+			hints = append(hints, footerHint{key: footerKey("ctrl+r"), label: "refresh", action: a.refresh})
+		}
+		if unread > 0 || len(a.worktrees) > 1 {
+			hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
+		}
+		return footerLeftState{}, hints
+	}
+
+	hints := []footerHint{
+		{key: "j/k", label: "hunks"},
+		{key: "c", label: "comment", action: a.beginComment},
+		{key: "C", label: "file", action: a.beginFileComment},
+		{key: "/", label: "filter", action: a.openFilter},
+	}
+	if a.reviewList.ItemCount() > 0 {
+		hints = append(hints, footerHint{key: "o", label: "comments", action: a.focusReviewNavigator})
+	}
+	if unread > 0 || len(a.worktrees) > 1 {
+		hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
+	}
+	return footerLeftState{}, hints
+}
+
+func (a *Aside) threadPosition(id string) (pos, total int) {
+	total = len(a.review.Threads)
+	if nav := a.commentThreads(); len(nav) > 0 {
+		for i, th := range nav {
+			if th.ID == id {
+				return i + 1, len(nav)
+			}
 		}
 	}
-	if !reviewing && a.reviewList.ItemCount() > 0 {
-		hints = append(hints[:1], append([]struct{ key, label string }{{"o", "reviews"}}, hints[1:]...)...)
-	}
-	// The header flags these; the keys that act on them live here.
-	if !a.standby() {
-		if threads, _ := a.unreadElsewhere(); threads > 0 {
-			hints = append(hints[:len(hints)-1], struct{ key, label string }{"Ctrl+R", "switch"}, hints[len(hints)-1])
+	for i, th := range a.review.Threads {
+		if th.ID == id {
+			return i + 1, total
 		}
 	}
-	if a.activeStale() {
-		hints = append([]struct{ key, label string }{{"r", "refresh"}}, hints...)
+	return 0, total
+}
+
+type footerHitRegion struct {
+	start, end int
+	action     func()
+}
+
+type footerHintsSlot struct {
+	t.Text
+	theme     t.ThemeData
+	leftState footerLeftState
+	hints     []footerHint
+}
+
+func (f footerHintsSlot) Build(t.BuildContext) t.Widget {
+	return f
+}
+
+func (f footerHintsSlot) leftStateStart() int {
+	switch f.leftState.kind {
+	case footerLeftJump, footerLeftDraftOpen:
+		return 0
+	default:
+		return 1
 	}
-	if pending := pendingSubmitCount(a.review); pending > 0 {
-		hints = append([]struct{ key, label string }{{"f", fmt.Sprintf("submit (%d)", pending)}}, hints...)
-	}
-	if a.editing.Get() || a.searching.Get() || a.jumping.Get() || jumpActive {
-		hints = nil
-	} // Editing/prompt/jump shortcuts are already inside the controls.
-	hintWidth := func() int {
-		n := 0
-		for _, hint := range hints {
-			n += ansi.StringWidth(hint.key) + ansi.StringWidth(hint.label) + 3
+}
+
+func (f footerHintsSlot) hitRegions(maxWidth int) []footerHitRegion {
+	var regions []footerHitRegion
+	x := f.leftStateStart()
+	if f.leftState.kind != footerLeftNone {
+		switch f.leftState.kind {
+		case footerLeftJump, footerLeftDraftOpen:
+			w := ansi.StringWidth(f.leftState.text) + 2
+			if maxWidth > 0 && w > maxWidth {
+				w = maxWidth
+			}
+			if f.leftState.action != nil && w > 0 {
+				regions = append(regions, footerHitRegion{start: x, end: x + w, action: f.leftState.action})
+			}
+			x += w + 2
+		case footerLeftAnchor, footerLeftInfo:
+			w := ansi.StringWidth(f.leftState.text)
+			if maxWidth > 0 && x+w > maxWidth {
+				w = max(0, maxWidth-x)
+			}
+			if f.leftState.action != nil && w > 0 {
+				regions = append(regions, footerHitRegion{start: x, end: x + w, action: f.leftState.action})
+			}
+			x += w + 3 // " │ "
 		}
-		return max(0, n-2)
 	}
-	badgeWidth := ansi.StringWidth(badge) + 2
-	// The command palette reaches everything, so its hint goes last.
-	for len(hints) > 0 && badgeWidth+hintWidth()+24 > ctx.Width {
-		hints = append(hints[:max(0, len(hints)-2)], hints[len(hints)-1:]...)
-		if len(hints) == 1 && badgeWidth+hintWidth()+24 > ctx.Width {
-			hints = nil
+	for _, h := range f.hints {
+		w := ansi.StringWidth(h.key) + 1 + ansi.StringWidth(h.label)
+		if maxWidth > 0 && x+w > maxWidth-1 {
+			break
+		}
+		if h.action != nil {
+			regions = append(regions, footerHitRegion{start: x, end: x + w, action: h.action})
+		}
+		x += w + 2
+	}
+	return regions
+}
+
+func (f footerHintsSlot) handleClick(ev t.MouseEvent) {
+	for _, r := range f.hitRegions(0) {
+		if ev.LocalX >= r.start && ev.LocalX < r.end {
+			r.action()
+			return
 		}
 	}
-	if ctx.Width < badgeWidth+6 {
-		badge = ansi.Truncate(badge, max(0, ctx.Width-3), "")
-		badgeWidth = ansi.StringWidth(badge) + 2
+}
+
+func (f footerHintsSlot) Render(ctx *t.RenderContext) {
+	theme := f.theme
+	ctx.FillRect(0, 0, ctx.Width, 1, theme.Surface2)
+	if ctx.Width <= 0 {
+		return
 	}
-	ctx.FillRect(0, 0, ctx.Width, 1, theme.Surface)
-	ctx.DrawStyledText(0, 0, " "+badge+" ", t.Style{ForegroundColor: theme.PrimaryText, BackgroundColor: theme.PrimaryBg, Bold: true})
-	hintX := ctx.Width - hintWidth() - 1
-	available := max(0, hintX-badgeWidth-2)
-	ctx.DrawStyledText(badgeWidth+1, 0, ansi.Truncate(singleLine(context), available, "…"), t.Style{ForegroundColor: theme.TextMuted})
-	x := hintX
-	for _, hint := range hints {
-		ctx.DrawStyledText(x, 0, hint.key, t.Style{ForegroundColor: theme.Primary, Bold: true})
-		x += ansi.StringWidth(hint.key)
-		ctx.DrawStyledText(x, 0, " "+hint.label+"  ", t.Style{ForegroundColor: theme.TextMuted})
-		x += ansi.StringWidth(hint.label) + 3
+	x := f.leftStateStart()
+	switch f.leftState.kind {
+	case footerLeftJump:
+		pill := " " + singleLine(f.leftState.text) + " "
+		if ansi.StringWidth(pill) > ctx.Width {
+			pill = ansi.Truncate(pill, ctx.Width, "…")
+		}
+		ctx.DrawStyledText(x, 0, pill, t.Style{ForegroundColor: theme.TextOnAccent, BackgroundColor: theme.Accent, Bold: true})
+		x += ansi.StringWidth(pill) + 2
+	case footerLeftDraftOpen:
+		pill := " " + singleLine(f.leftState.text) + " "
+		if ansi.StringWidth(pill) > ctx.Width {
+			pill = ansi.Truncate(pill, ctx.Width, "…")
+		}
+		ctx.DrawStyledText(x, 0, pill, t.Style{ForegroundColor: theme.WarningText, BackgroundColor: theme.WarningBg, Bold: true})
+		x += ansi.StringWidth(pill) + 2
+	case footerLeftAnchor, footerLeftInfo:
+		avail := max(0, ctx.Width-x-1)
+		if avail > 0 {
+			txt := ansi.Truncate(singleLine(f.leftState.text), avail, "…")
+			style := t.Style{ForegroundColor: theme.TextMuted}
+			if f.leftState.kind == footerLeftAnchor {
+				style = t.Style{ForegroundColor: theme.Secondary, Bold: true}
+			}
+			ctx.DrawStyledText(x, 0, txt, style)
+			x += ansi.StringWidth(txt)
+			if len(f.hints) > 0 && x+3 < ctx.Width {
+				ctx.DrawStyledText(x, 0, " │ ", t.Style{ForegroundColor: theme.TextDisabled})
+				x += 3
+			}
+		}
+	}
+
+	for _, h := range f.hints {
+		kw := ansi.StringWidth(h.key)
+		lw := ansi.StringWidth(h.label)
+		total := kw + 1 + lw
+		if x+total > ctx.Width-1 {
+			break
+		}
+		ctx.DrawStyledText(x, 0, h.key, t.Style{ForegroundColor: theme.Primary, Bold: true})
+		x += kw
+		ctx.DrawStyledText(x, 0, " "+h.label, t.Style{ForegroundColor: theme.TextMuted})
+		x += 1 + lw + 2
 	}
 }

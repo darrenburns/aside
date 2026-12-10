@@ -485,8 +485,8 @@ func (a *Aside) buildReviewStatsSection(b *overviewBuild) []t.Widget {
 				OnPress: a.refresh,
 				Style:   t.Style{ForegroundColor: theme.Warning, BackgroundColor: btnBg},
 			},
-			Shortcut: "r",
-			Key:      "r",
+			Shortcut: "Ctrl+R",
+			Key:      "ctrl+r",
 		})
 	}
 	if a.filter.GetText() != "" {
@@ -574,14 +574,14 @@ func (a *Aside) buildEmptyReasonSection(b *overviewBuild) []t.Widget {
 		})
 		actions = append(actions, shortcutButton{
 			Button:   t.Button{ID: "empty-refresh", Label: "Refresh", OnPress: a.refresh, Style: t.Style{ForegroundColor: theme.Text, BackgroundColor: btnBg}},
-			Shortcut: "r",
-			Key:      "r",
+			Shortcut: "Ctrl+R",
+			Key:      "ctrl+r",
 		})
 		if len(a.worktrees) > 1 {
 			actions = append(actions, shortcutButton{
 				Button:   t.Button{ID: "empty-switch", Label: "Switch review", OnPress: a.openSwitcher, Style: t.Style{ForegroundColor: theme.Text, BackgroundColor: btnBg}},
-				Shortcut: "Ctrl+R",
-				Key:      "ctrl+r",
+				Shortcut: "Ctrl+T",
+				Key:      "ctrl+t",
 			})
 		}
 	default:
@@ -589,8 +589,8 @@ func (a *Aside) buildEmptyReasonSection(b *overviewBuild) []t.Widget {
 		detail = "Refresh the snapshot or switch to another review."
 		actions = append(actions, shortcutButton{
 			Button:   t.Button{ID: "empty-refresh", Label: "Refresh", Variant: t.ButtonPrimary, OnPress: a.refresh},
-			Shortcut: "r",
-			Key:      "r",
+			Shortcut: "Ctrl+R",
+			Key:      "ctrl+r",
 		})
 	}
 
@@ -614,16 +614,16 @@ func (a *Aside) buildOverviewKeyHints(theme t.ThemeData, wide bool, hasFiles boo
 			{"n / u", "Next / unseen file"},
 			{"/", "Filter files"},
 			{"a", "All / changed files"},
-			{"Ctrl+R", "Switch review"},
+			{"Ctrl+T", "Switch review"},
 			{"t", "Switch theme"},
 			{"Ctrl+P", "Command palette"},
 		}
 	} else {
 		pairs = []overviewHint{
 			{"a", "Browse all files"},
-			{"r", "Refresh snapshot"},
+			{"Ctrl+R", "Refresh snapshot"},
 			{"/", "Filter files"},
-			{"Ctrl+R", "Switch review"},
+			{"Ctrl+T", "Switch review"},
 			{"t", "Switch theme"},
 			{"Ctrl+P", "Command palette"},
 		}
@@ -1131,7 +1131,7 @@ func (a *Aside) toggleDirSeen(dirPath string) {
 			delete(a.seen, p)
 		}
 		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
-		a.status.Set(fmt.Sprintf("Cleared seen marks in %s/", dirPath))
+		a.notifyInfo(fmt.Sprintf("Cleared seen marks in %s/", dirPath))
 	} else {
 		for _, p := range paths {
 			if file := a.files[p]; file != nil {
@@ -1139,7 +1139,7 @@ func (a *Aside) toggleDirSeen(dirPath string) {
 			}
 		}
 		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
-		a.status.Set(fmt.Sprintf("Marked %d %s in %s/ seen", len(paths), pluralize(len(paths), "file", "files"), dirPath))
+		a.notifySuccess(fmt.Sprintf("Marked %d %s in %s/ seen", len(paths), pluralize(len(paths), "file", "files"), dirPath))
 	}
 	a.bump()
 }

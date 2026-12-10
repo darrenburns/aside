@@ -65,6 +65,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		items = append(items, t.CommandPaletteItem{Label: label, Hint: key, Action: a.paletteAction(action)})
 	}
 	add("Comment on selected code", "c", a.beginComment)
+	add("Comment on whole file", "C", a.beginFileComment)
 	add("Submit review", "f", a.exportFeedback)
 	add("Copy code or file path", "y", a.copySelectionOrPath)
 	if len(a.review.Threads) > 0 {
@@ -104,7 +105,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 			add("Edit pending comment", "e", a.beginEditDraft)
 			add("Discard pending comment", "x", a.discardDraft)
 		}
-		if thread.Anchor.Snapshot != a.review.Current {
+		if thread.Anchor.Snapshot != a.review.Current && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
 			if a.shownOutdated[thread.ID] {
 				add("Hide original code", "O", a.toggleOutdatedCode)
 			} else {
@@ -112,7 +113,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 			}
 		}
 	}
-	add("Refresh review", "r", a.refresh)
+	add("Refresh review", "Ctrl+R", a.refresh)
 	items = append(items, t.CommandPaletteItem{Divider: "Context and snapshots"})
 	if a.wholeFile[a.active] {
 		add("Show only the changes", "z", a.toggleWholeFile)
@@ -133,10 +134,10 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	if len(a.incoming) == 1 {
 		add("Open queued "+a.incoming[0].Label, "", a.openQueuedIncoming)
 	} else if len(a.incoming) > 1 {
-		add("Open queued PRs…", "Ctrl+R", a.openSwitcher)
+		add("Open queued PRs…", "Ctrl+T", a.openSwitcher)
 	}
 	if len(a.worktrees) > 0 {
-		add("Switch review", "Ctrl+R", a.openSwitcher)
+		add("Switch review", "Ctrl+T", a.openSwitcher)
 	}
 	if a.host != nil {
 		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
@@ -202,6 +203,19 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		add("Ignore whitespace changes (-w)", "W", a.toggleIgnoreWhitespace)
 	}
 	add("Toggle +/- symbols", "", func() { a.hideSigns.Update(func(v bool) bool { return !v }) })
+	if t.NerdFontsEnabled() {
+		add("Disable Nerd Font icons", "", func() {
+			t.SetNerdFontsEnabled(false)
+			a.notifyInfo("Nerd Font icons disabled")
+			a.bump()
+		})
+	} else {
+		add("Enable Nerd Font icons", "", func() {
+			t.SetNerdFontsEnabled(true)
+			a.notifyInfo("Nerd Font icons enabled")
+			a.bump()
+		})
+	}
 	add("Cycle intraline style", "i", a.cycleIntraline)
 	items = append(items, t.CommandPaletteItem{Label: "Theme", Hint: "t", Action: a.openThemes})
 	add("Save view settings as defaults", "", a.saveCurrentDefaults)
@@ -253,7 +267,7 @@ func (a *Aside) dismissPalette() {
 func (a *Aside) openPairPicker() {
 	if a.host == nil {
 		a.palette.Close()
-		a.status.Set(`Cannot pair: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
+		a.notifyError(`Cannot pair: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
 		return
 	}
 	hostName := a.host.Name()
@@ -262,19 +276,19 @@ func (a *Aside) openPairPicker() {
 		switch hostName {
 		case "none":
 			a.palette.Close()
-			a.status.Set(`Cannot pair: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
+			a.notifyError(`Cannot pair: active host is "none" — run inside Herder or set launcher: hc/custom in ~/.config/aside/config.yaml`)
 			return
 		case "hc":
 			a.palette.Close()
-			a.status.Set(`Cannot pair (host: hc): HC_TERMINAL_ID is not set in this pane`)
+			a.notifyError(`Cannot pair (host: hc): HC_TERMINAL_ID is not set in this pane`)
 			return
 		case "custom":
 			a.palette.Close()
-			a.status.Set(`Cannot pair (host: custom): ASIDE_ENDPOINT is not set (also configure siblings-command in ~/.config/aside/config.yaml)`)
+			a.notifyError(`Cannot pair (host: custom): ASIDE_ENDPOINT is not set (also configure siblings-command in ~/.config/aside/config.yaml)`)
 			return
 		default:
 			a.palette.Close()
-			a.status.Set(fmt.Sprintf("Cannot pair (host: %s): no current terminal endpoint detected", hostName))
+			a.notifyError(fmt.Sprintf("Cannot pair (host: %s): no current terminal endpoint detected", hostName))
 			return
 		}
 	}
@@ -286,14 +300,14 @@ func (a *Aside) openPairPicker() {
 		options, err = dh.DetailedSiblings(ctx, self)
 		if err != nil {
 			a.palette.Close()
-			a.status.Set(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
+			a.notifyError(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
 			return
 		}
 	} else {
 		siblings, err := a.host.Siblings(ctx, self)
 		if err != nil {
 			a.palette.Close()
-			a.status.Set(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
+			a.notifyError(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
 			return
 		}
 		for _, ep := range siblings {
@@ -323,13 +337,13 @@ func (a *Aside) openPairPicker() {
 					_ = a.store.SaveReviewOwner(a.review.ID, hostName, target)
 				}
 				a.syncControlInfo()
-				a.status.Set(fmt.Sprintf("Paired with %s:%s", hostName, target))
+				a.notifySuccess(fmt.Sprintf("Paired with %s:%s", hostName, target))
 			}),
 		})
 	}
 	if len(items) == 0 {
 		a.palette.Close()
-		a.status.Set(fmt.Sprintf("No other terminals in this tab (host: %s, only %s found)", hostName, self))
+		a.notifyInfo(fmt.Sprintf("No other terminals in this tab (host: %s, only %s found)", hostName, self))
 		return
 	}
 	a.palette.PushLevel("Pair with agent", items)

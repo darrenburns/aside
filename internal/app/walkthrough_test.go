@@ -460,14 +460,14 @@ func TestWalkthroughOverviewAndCardsRender(tt *testing.T) {
 	require.Contains(tt, overview, "Beta size constant")
 	require.Contains(tt, overview, "Alpha rename defect")
 
-	// Start walkthrough lands on Step 1 in beta.go with Step 1/3 card header and GUIDE 1/3 status badge.
+	// Start walkthrough lands on Step 1 in beta.go with Step 1/3 card header and [/] step 1/3 in footer.
 	a.startWalkthrough()
 	require.Equal(tt, "beta.go", a.active)
 	require.Equal(tt, r.Threads[0].ID, a.activeThread)
 	diffScreen := t.RenderToPlainString(a, 120, 36)
 	require.Contains(tt, diffScreen, "Step 1/3")
 	require.Contains(tt, diffScreen, "Beta size constant")
-	require.Contains(tt, diffScreen, "GUIDE 1/3")
+	require.Contains(tt, diffScreen, "[/] step 1/3")
 	require.Contains(tt, diffScreen, "Mark done")
 
 	// Step 2 (finding) shows Finding badge and Resolve action.
@@ -475,7 +475,7 @@ func TestWalkthroughOverviewAndCardsRender(tt *testing.T) {
 	findingScreen := t.RenderToPlainString(a, 120, 36)
 	require.Contains(tt, findingScreen, "Step 2/3")
 	require.Contains(tt, findingScreen, "Finding")
-	require.Contains(tt, findingScreen, "GUIDE 2/3")
+	require.Contains(tt, findingScreen, "[/] step 2/3")
 
 	// Narrow width compacts both tabs gracefully so neither gets clipped off.
 	narrowScreen := t.RenderToPlainString(a, 65, 24)

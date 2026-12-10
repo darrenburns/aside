@@ -72,7 +72,8 @@ func TestComposerHintsAndEscFollowFocus(tt *testing.T) {
 	screen := p.ScreenText()
 	require.NotContains(tt, screen, "Cancel  Esc", "Esc does not cancel from outside the composer, so it must not say so")
 	require.Contains(tt, screen, "Esc to edit")
-	require.Contains(tt, screen, "Comment still open")
+	require.Contains(tt, screen, "Draft open")
+	require.Contains(tt, screen, "Esc return to draft")
 
 	p.Press("escape")
 	require.True(tt, a.editing.Peek(), "the first Esc only returns to the composer")

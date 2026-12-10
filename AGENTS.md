@@ -5,7 +5,7 @@ Aside is a read-only repository browser with local inline conversations. The com
 Preserve these invariants:
 
 - Aside never stages, commits, pushes, checks out, or publishes GitHub comments. Its writes go to the local review store.
-- Anchors name an immutable snapshot, exact path, and source line ranges on the old side, the new side, or both sides of one hunk. One-sided anchors keep the `side`/`start`/`end` form so earlier builds can read them. Rendered rows and current working files are not anchor identities.
+- Anchors name an immutable snapshot, exact path, and either source line ranges (old side, new side, or both sides of one hunk) or a whole file (`side: "file"` with no line coordinates). One-sided anchors keep the `side`/`start`/`end` form so earlier builds can read them. Rendered rows and current working files are not anchor identities.
 - Comments and composers are real Terma widgets interleaved with code sections. Replies stay inside their thread; new editors stay beneath the selected lines. Keep review text out of the source renderer and selection model.
 - Draft threads stay outside agent-facing responses. Incoming updates preserve active selections and compositions. Store mutations must retain validation, atomic replacement, and concurrent writer protection.
 - Reactive updates happen in handlers, setup, or layout callbacks, never in `Build()`.

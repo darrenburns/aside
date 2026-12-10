@@ -39,7 +39,7 @@ func (v reviewViewport) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 			t.Dispatch(func() {
 				a.renderActive(true)
 				if wantFallback {
-					a.status.Set("Narrow · unified (<80c)")
+					a.notifyInfo("Split view needs 80+ cols · showing unified")
 				}
 				a.bump()
 			})
@@ -89,6 +89,9 @@ func (a *Aside) revealPendingComment() {
 }
 
 func (a *Aside) sourceRangeBounds(anchor ReviewAnchor) (t.Rect, bool) {
+	if anchor.IsFile() {
+		return t.Rect{}, false
+	}
 	anchor, placed := a.displayAnchor(anchor)
 	if !placed || anchor.Path != a.active {
 		return t.Rect{}, false

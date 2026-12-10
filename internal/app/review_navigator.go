@@ -99,6 +99,9 @@ func (a *Aside) commentThreads() []ReviewThread {
 		threads = append(threads, thread)
 	}
 	line := func(anchor ReviewAnchor) int {
+		if anchor.IsFile() {
+			return 0
+		}
 		old, new := anchor.Ranges()
 		if new.valid() {
 			return new.Start
@@ -193,10 +196,10 @@ func (a *Aside) focusReviewNavigator() {
 	}
 	if len(a.review.Threads) > 0 {
 		a.sidebarVisible.Set(true)
-		a.status.Set("No open comments · press H to show resolved")
+		a.notifyInfo("No open comments · press H to show resolved")
 		return
 	}
-	a.status.Set("No comments in this review")
+	a.notifyInfo("No comments in this review")
 }
 
 func (a *Aside) resizeReviewNavigator() {
@@ -448,27 +451,32 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			)
 
 			return reviewEntryItem{
-				Column: t.Column{
-					ID: "review-entry-" + thread.ID, Click: selectEntry,
-					Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}, BackgroundColor: bg},
-					Children: []t.Widget{
+				Column: buildArrivalEntryColumn(
+					"review-entry-"+thread.ID,
+					t.EdgeInsets{Left: 1, Right: 1},
+					[]t.Widget{
 						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: topChildren},
 						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2}}, Children: locChildren},
 					},
-				},
+					theme, bg, cursor && focused, a.arrivalFor(thread.ID), selectEntry,
+				),
 				app:    a,
 				thread: thread,
 			}
 		}
 	} else {
 		// Comments are grouped by file: the first comment of each file carries a
-		// header naming it, emphasised for the file on screen.
-		firstOfFile, perFile := map[string]bool{}, map[string]int{}
-		for _, thread := range items {
+		// header naming it, emphasised for the file on screen, with a blank row
+		// separating each file section.
+		firstOfFile, lastBeforeNextFile, perFile := map[string]bool{}, map[string]bool{}, map[string]int{}
+		for i, thread := range items {
 			if perFile[thread.Anchor.Path] == 0 {
 				firstOfFile[thread.ID] = true
 			}
 			perFile[thread.Anchor.Path]++
+			if i+1 < len(items) && items[i+1].Anchor.Path != thread.Anchor.Path {
+				lastBeforeNextFile[thread.ID] = true
+			}
 		}
 		// Entries lead with the comment summary and status dot, with the latest
 		// reply (or quiet line/kind metadata for single-message threads) beneath.
@@ -579,31 +587,46 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			}
 
 			entry := reviewEntryItem{
-				Column: t.Column{
-					ID: "review-entry-" + thread.ID, Click: selectEntry,
-					Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2, Right: 1}, BackgroundColor: bg},
-					Children: []t.Widget{
+				Column: buildArrivalEntryColumn(
+					"review-entry-"+thread.ID,
+					t.EdgeInsets{Left: 2, Right: 1},
+					[]t.Widget{
 						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1)}, Children: topChildren},
 						t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 2}}, Children: subChildren},
 					},
-				},
+					theme, bg, selected, a.arrivalFor(thread.ID), selectEntry,
+				),
 				app:    a,
 				thread: thread,
 			}
-			if !firstOfFile[thread.ID] {
+			var children []t.Widget
+			if firstOfFile[thread.ID] {
+				path := singleLine(thread.Anchor.Path)
+				activeFile := thread.Anchor.Path == a.active
+				fileColor := theme.TextMuted
+				headerPad := t.EdgeInsets{Left: 1, Right: 1}
+				headerChildren := make([]t.Widget, 0, 4)
+				if activeFile {
+					fileColor = theme.Text
+					headerPad = t.EdgeInsets{Left: 0, Right: 1}
+					headerChildren = append(headerChildren, t.Text{Content: "▎", Click: selectEntry, Style: t.Style{ForegroundColor: theme.Primary}})
+				}
+				headerChildren = append(headerChildren,
+					viewerPathText{Text: t.Text{Content: path, Click: selectEntry, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: fileColor}}, FullPath: path, EllipsisColor: theme.TextMuted},
+					t.Spacer{Width: t.Cells(1)},
+					t.Text{Content: fmt.Sprint(perFile[thread.Anchor.Path]), Click: selectEntry, Style: t.Style{ForegroundColor: theme.TextMuted}},
+				)
+				header := t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: headerPad}, Children: headerChildren}
+				children = append(children, header)
+			}
+			children = append(children, entry)
+			if lastBeforeNextFile[thread.ID] {
+				children = append(children, t.Spacer{Height: t.Cells(1)})
+			}
+			if len(children) == 1 {
 				return entry
 			}
-			path := singleLine(thread.Anchor.Path)
-			fileColor := theme.TextMuted
-			if thread.Anchor.Path == a.active {
-				fileColor = theme.Text
-			}
-			header := t.Row{Click: selectEntry, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}}, Children: []t.Widget{
-				viewerPathText{Text: t.Text{Content: path, Click: selectEntry, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: fileColor}}, FullPath: path, EllipsisColor: theme.TextMuted},
-				t.Spacer{Width: t.Cells(1)},
-				t.Text{Content: fmt.Sprint(perFile[thread.Anchor.Path]), Style: t.Style{ForegroundColor: theme.TextMuted}},
-			}}
-			return t.Column{Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{header, entry}}
+			return t.Column{Style: t.Style{Width: t.Flex(1)}, Children: children}
 		}
 	}
 
@@ -799,8 +822,11 @@ func (a *Aside) buildNavigatorTabBar(theme t.ThemeData, showingWalkthrough bool,
 }
 
 // shortStepAnchorLabel formats an anchor concisely for narrow sidebar rows
-// (e.g. "L18–26" for new or two-sided hunks, "old L4" for deletions).
+// (e.g. "L18–26" for new or two-sided hunks, "old L4" for deletions, "file" for whole-file comments).
 func shortStepAnchorLabel(a ReviewAnchor) string {
+	if a.IsFile() {
+		return "file"
+	}
 	formatRange := func(start, end int) string {
 		if start == end {
 			return fmt.Sprintf("L%d", start)

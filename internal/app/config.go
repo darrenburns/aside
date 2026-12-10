@@ -19,6 +19,7 @@ const (
 	flagNameIntralineStyle = "intraline-style"
 	flagNameLauncher       = "launcher"
 	flagNameReuseScope     = "reuse-scope"
+	flagNameNerdFonts      = "nerd-fonts"
 )
 
 type startupConfig struct {
@@ -29,6 +30,7 @@ type startupConfig struct {
 	View             *string `yaml:"view,omitempty"`
 	Theme            *string `yaml:"theme,omitempty"`
 	IntralineStyle   *string `yaml:"intraline-style,omitempty"`
+	NerdFonts        *string `yaml:"nerd-fonts,omitempty"`
 	OpenUnread       *bool   `yaml:"open-unread,omitempty"`
 	Launcher         *string `yaml:"launcher,omitempty"`
 	OpenCommand      *string `yaml:"open-command,omitempty"`
@@ -84,6 +86,7 @@ type startupFlagValues struct {
 	ViewMode                          string
 	ThemeName                         string
 	IntralineStyle                    string
+	NerdFonts                         string
 }
 
 type resolvedConfigPath struct {
@@ -164,6 +167,12 @@ func validateStartupConfig(path string, cfg startupConfig) error {
 		}
 	}
 
+	if cfg.NerdFonts != nil {
+		if _, err := parseNerdFontsMode(*cfg.NerdFonts); err != nil {
+			return fmt.Errorf("invalid config value for key %q in %q: %w", flagNameNerdFonts, path, err)
+		}
+	}
+
 	if cfg.Launcher != nil {
 		switch normalizeCLIValue(*cfg.Launcher) {
 		case "", "auto", "hc", "custom", "none":
@@ -208,6 +217,9 @@ func applyStartupConfig(values startupFlagValues, cfg startupConfig, explicitlyS
 	}
 	if cfg.IntralineStyle != nil && !explicitlySet[flagNameIntralineStyle] {
 		values.IntralineStyle = *cfg.IntralineStyle
+	}
+	if cfg.NerdFonts != nil && !explicitlySet[flagNameNerdFonts] {
+		values.NerdFonts = *cfg.NerdFonts
 	}
 
 	return values

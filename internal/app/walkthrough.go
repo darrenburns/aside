@@ -566,18 +566,14 @@ func (a *Aside) setNavTab(tab navTabKind) {
 
 func (a *Aside) toggleNavTab() {
 	if !a.hasWalkthroughs() {
-		a.status.Set("No walkthrough in this review")
+		a.notifyInfo("No walkthrough in this review")
 		return
 	}
 	if a.navTab == navTabWalkthrough && !a.walkthroughHidden {
 		a.setNavTab(navTabComments)
-		a.status.Set("Comments tab")
 		return
 	}
 	a.setNavTab(navTabWalkthrough)
-	if w := a.activeWalkthrough(); w != nil {
-		a.status.Set("Walkthrough · " + walkthroughDisplayTitle(a.review, *w))
-	}
 }
 
 func (a *Aside) hideWalkthrough() {
@@ -595,7 +591,7 @@ func (a *Aside) hideWalkthrough() {
 	a.navTab = navTabComments
 	a.persistWalkthroughState()
 	a.refreshDiffForWalkthroughChange()
-	a.status.Set("Walkthrough hidden · T or Walkthrough tab restores it")
+	a.notifyInfo("Walkthrough hidden · T restores it")
 }
 
 func (a *Aside) showWalkthrough() {
@@ -603,9 +599,6 @@ func (a *Aside) showWalkthrough() {
 		return
 	}
 	a.setNavTab(navTabWalkthrough)
-	if w := a.activeWalkthrough(); w != nil {
-		a.status.Set("Showing walkthrough · " + walkthroughDisplayTitle(a.review, *w))
-	}
 }
 
 func (a *Aside) selectWalkthrough(id string) {
@@ -633,7 +626,7 @@ func (a *Aside) startWalkthrough() {
 	}
 	w := a.activeWalkthrough()
 	if w == nil {
-		a.status.Set("No walkthrough in this review")
+		a.notifyInfo("No walkthrough in this review")
 		return
 	}
 	if a.walkthroughHidden || a.navTab != navTabWalkthrough {
@@ -661,7 +654,7 @@ func (a *Aside) toggleWalkthroughStepDone(thread ReviewThread) {
 	if w == nil {
 		return
 	}
-	idx, _, ok := walkthroughStepForThread(w, thread.ID)
+	_, _, ok := walkthroughStepForThread(w, thread.ID)
 	if !ok {
 		return
 	}
@@ -680,7 +673,6 @@ func (a *Aside) toggleWalkthroughStepDone(thread ReviewThread) {
 		a.persistWalkthroughState()
 		a.syncReviewNavigator()
 		a.bump()
-		a.status.Set(fmt.Sprintf("Step %d/%d marked unread", idx+1, len(w.Steps)))
 		return
 	}
 	a.walkthroughDone[w.ID][thread.ID] = true
@@ -688,11 +680,6 @@ func (a *Aside) toggleWalkthroughStepDone(thread ReviewThread) {
 	a.persistWalkthroughState()
 	a.syncReviewNavigator()
 	a.bump()
-	if idx+1 < len(w.Steps) {
-		a.status.Set(fmt.Sprintf("Step %d/%d marked done · ] next step", idx+1, len(w.Steps)))
-	} else {
-		a.status.Set(fmt.Sprintf("Step %d/%d marked done · walkthrough complete", idx+1, len(w.Steps)))
-	}
 }
 
 func (a *Aside) walkthroughItems() []t.CommandPaletteItem {
@@ -730,7 +717,7 @@ func (a *Aside) walkthroughItems() []t.CommandPaletteItem {
 func (a *Aside) openWalkthroughPicker() {
 	items := a.walkthroughItems()
 	if len(items) == 0 {
-		a.status.Set("No walkthroughs in this review")
+		a.notifyInfo("No walkthroughs in this review")
 		return
 	}
 	if !a.palette.Visible.Peek() {

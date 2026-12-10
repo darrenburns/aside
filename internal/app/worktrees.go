@@ -763,10 +763,10 @@ func (a *Aside) archiveCurrentReview() {
 	a.worktrees = kept
 	if next != nil {
 		a.switchWorktree(*next)
-		a.status.Set("Review archived")
+		a.notifyInfo("Review archived")
 		return
 	}
-	a.status.Set("Review archived · hidden from Ctrl+R switcher")
+	a.notifyInfo("Review archived · hidden from ^t switcher")
 	a.bump()
 }
 
@@ -783,7 +783,7 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 	if e.IsPR() {
 		r, err := a.store.Read(e.ReviewID)
 		if err != nil {
-			a.status.Set(err.Error())
+			a.notifyError(err.Error())
 			return
 		}
 		w := a.newWorkspace(r)
@@ -795,7 +795,7 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 	if e.Removed {
 		r, err := a.store.Read(e.ReviewID)
 		if err != nil {
-			a.status.Set(e.Name() + " was removed before Aside captured it")
+			a.notifyWarning(e.Name() + " was removed before Aside captured it")
 			return
 		}
 		w := a.newWorkspace(r)
@@ -804,7 +804,6 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 		return
 	}
 	a.loading = e.ReviewID
-	a.status.Set("Capturing " + e.Project + " / " + e.Name() + "…")
 	store := a.store
 	go func() {
 		r, fingerprint, err := openLiveReviewWithFingerprint(store, e.Path, e.Source)
@@ -817,7 +816,7 @@ func (a *Aside) finishSwitch(e worktreeEntry, fingerprint string, r *Review, err
 	}
 	a.loading = ""
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return
 	}
 	w := a.newWorkspace(r)

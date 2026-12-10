@@ -37,21 +37,21 @@ func (a *Aside) toggleWholeFile() {
 			if err != nil {
 				reason = strings.TrimPrefix(err.Error(), "full text unavailable: ")
 				if a.review.Source == "worktree" && strings.Contains(reason, "predates") {
-					reason += " · r recaptures"
+					reason += " · ^r recaptures"
 				}
 			} else if file.Note != "" {
 				reason = file.Note
 			}
-			a.status.Set("Whole file unavailable · " + reason)
+			a.notifyWarning("Whole file unavailable · " + reason)
 			return
 		}
 		a.wholeFile[a.active] = true
 		a.showLargeDiff(a.active)
-		a.status.Set("Showing the whole file · z shows only the changes")
+		a.notifyInfo("Showing the whole file · z shows only the changes")
 	} else {
 		delete(a.wholeFile, a.active)
 		delete(a.openGaps, a.viewKey(a.active))
-		a.status.Set("Showing the changes · z shows the whole file")
+		a.notifyInfo("Showing the changes · z shows the whole file")
 		a.resetScroll()
 	}
 	a.renderActive(true)
@@ -89,13 +89,12 @@ func (a *Aside) toggleCompare() {
 		a.compareFrom = ""
 		a.resetScroll()
 		a.rebuildFiles()
-		a.status.Set("Showing the whole review again")
 		a.bump()
 		return
 	}
 	previous := a.turnBaselineSnapshot()
 	if previous == "" {
-		a.status.Set("No earlier snapshot yet · press r after changes to capture one")
+		a.notifyInfo("No earlier snapshot yet · press ^r after changes to capture one")
 		return
 	}
 	a.compareWith(previous)
@@ -155,7 +154,6 @@ func (a *Aside) compareWith(id string) {
 	review := a.review
 	current := review.Current
 	store := a.store
-	a.status.Set("Comparing with " + shortID(id) + "…")
 	go func() {
 		doc, err := compareSnapshots(store, review, id, current)
 		t.Dispatch(func() {
@@ -169,7 +167,7 @@ func (a *Aside) finishCompare(seq uint64, reviewID, id, current string, doc *Dif
 		return
 	}
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return
 	}
 	a.comparisons[id+">"+current] = doc
@@ -183,14 +181,8 @@ func (a *Aside) applyCompare(id string) {
 	if a.compareFrom == "" {
 		return // rebuildFiles reported why the comparison failed
 	}
-	count := len(a.paths)
-	files := fmt.Sprintf("%d changed files", count)
-	if count == 1 {
-		files = "1 changed file"
-	}
-	a.status.Set(fmt.Sprintf("Changes since %s · %s · s returns to the review", snapshotLabel(a.review.Snapshots[id]), files))
-	if count == 0 {
-		a.status.Set(fmt.Sprintf("No changes since %s · s returns to the review", snapshotLabel(a.review.Snapshots[id])))
+	if len(a.paths) == 0 {
+		a.notifyInfo(fmt.Sprintf("No changes since %s · s returns to the review", snapshotLabel(a.review.Snapshots[id])))
 	}
 	a.bump()
 }

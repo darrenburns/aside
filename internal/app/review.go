@@ -53,8 +53,9 @@ func (r LineRange) label(side string) string {
 }
 
 // A one-sided anchor keeps the original side/start/end form, so reviews that
-// never use two-sided comments stay readable by earlier versions. A "both"
-// anchor names one range on each side of a single hunk: the change itself.
+// never use two-sided or file comments stay readable by earlier versions. A
+// "both" anchor names one range on each side of a single hunk: the change
+// itself. A "file" anchor names an entire file with no line coordinates.
 type ReviewAnchor struct {
 	ID       string    `json:"id"`
 	Snapshot string    `json:"snapshot"`
@@ -67,6 +68,9 @@ type ReviewAnchor struct {
 	Quote    string    `json:"quote"`
 }
 
+// IsFile reports whether the anchor targets a whole file rather than specific lines.
+func (a ReviewAnchor) IsFile() bool { return a.Side == "file" }
+
 // Ranges returns the anchored lines on each side; a zero range is absent.
 func (a ReviewAnchor) Ranges() (old, new LineRange) {
 	switch a.Side {
@@ -74,6 +78,8 @@ func (a ReviewAnchor) Ranges() (old, new LineRange) {
 		return LineRange{a.Start, a.End}, LineRange{}
 	case "new":
 		return LineRange{}, LineRange{a.Start, a.End}
+	case "file":
+		return LineRange{}, LineRange{}
 	}
 	return a.Old, a.New
 }
@@ -87,8 +93,11 @@ func (a ReviewAnchor) Covers(side string, number int) bool {
 	return new.contains(number)
 }
 
-// Label names the anchored lines for people, e.g. "NEW 6–7" or "OLD 4 → NEW 4–5".
+// Label names the anchored lines for people, e.g. "NEW 6–7", "OLD 4 → NEW 4–5", or "FILE".
 func (a ReviewAnchor) Label() string {
+	if a.IsFile() {
+		return "FILE"
+	}
 	old, new := a.Ranges()
 	switch {
 	case old.valid() && new.valid():
@@ -105,6 +114,8 @@ func (a ReviewAnchor) wellFormed() bool {
 		return a.Start >= 1 && a.End >= a.Start && a.Old == (LineRange{}) && a.New == (LineRange{})
 	case "both":
 		return a.Start == 0 && a.End == 0 && a.Old.valid() && a.New.valid()
+	case "file":
+		return a.Start == 0 && a.End == 0 && a.Old == (LineRange{}) && a.New == (LineRange{})
 	}
 	return false
 }
@@ -570,6 +581,42 @@ func snapshotDocument(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	return parseUnifiedDiff(snapshot.Diff)
 }
 
+// anchorForFile anchors a comment to a whole file in a snapshot (changed,
+// unchanged, deleted, or binary) without line coordinates or quoted text.
+func anchorForFile(snapshot ReviewSnapshot, path string, fileExists func() (bool, error)) (ReviewAnchor, error) {
+	doc, err := snapshotDocument(snapshot)
+	if err != nil {
+		return ReviewAnchor{}, err
+	}
+	return anchorForFileDoc(snapshot.ID, doc, path, fileExists)
+}
+
+func anchorForFileDoc(snapshotID string, doc *DiffDocument, path string, fileExists func() (bool, error)) (ReviewAnchor, error) {
+	if strings.TrimSpace(path) == "" || strings.ContainsAny(path, "\r\n\x1b") {
+		return ReviewAnchor{}, errors.New("invalid file path")
+	}
+	found := false
+	for _, file := range doc.Files {
+		if file.DisplayPath == path {
+			found = true
+			break
+		}
+	}
+	if !found && fileExists != nil {
+		var err error
+		found, err = fileExists()
+		if err != nil {
+			return ReviewAnchor{}, err
+		}
+	}
+	if !found {
+		return ReviewAnchor{}, fmt.Errorf("%s is not in this snapshot", path)
+	}
+	a := ReviewAnchor{Snapshot: snapshotID, Path: path, Side: "file"}
+	a.ID = digest(fmt.Sprintf("%s\x00%s\x00file", a.Snapshot, path))
+	return a, nil
+}
+
 // anchorFor quotes source lines from the diff, or from the file's full text
 // (fullText) for lines outside it, such as expanded context or unchanged files.
 func anchorFor(snapshot ReviewSnapshot, path, side string, start, end int, fullText func() ([]string, error)) (ReviewAnchor, error) {
@@ -744,20 +791,27 @@ type AnnotationInput struct {
 	Key      string `json:"key"`
 	Snapshot string `json:"snapshot"`
 	Path     string `json:"path"`
-	// Either side/start/end for one side, or old and/or new ranges. Giving both
-	// old and new anchors the change across both sides of one hunk.
-	Side  string     `json:"side,omitempty"`
+	// Either side/start/end for one side, old and/or new ranges to anchor a
+	// change across both sides of one hunk, or side "file" (with no line
+	// coordinates) to comment on a whole file.
+	Side  string     `json:"side,omitempty" jsonschema:"\"old\", \"new\", or \"file\" (whole-file comment with no start/end/old/new)"`
 	Start int        `json:"start,omitempty"`
 	End   int        `json:"end,omitempty"`
 	Old   *LineRange `json:"old,omitempty"`
 	New   *LineRange `json:"new,omitempty"`
-	Kind string `json:"kind"`
+	Kind  string     `json:"kind"`
 	// Title is an optional short heading for a walkthrough step.
 	Title string `json:"title,omitempty" jsonschema:"optional short one-line step title shown in Aside's Walkthrough tab"`
 	Body  string `json:"body"`
 }
 
-func (in AnnotationInput) anchor(snapshot ReviewSnapshot, text fileText) (ReviewAnchor, error) {
+func (in AnnotationInput) anchor(snapshot ReviewSnapshot, text fileText, fileExists func() (bool, error)) (ReviewAnchor, error) {
+	if in.Side == "file" {
+		if in.Start != 0 || in.End != 0 || in.Old != nil || in.New != nil {
+			return ReviewAnchor{}, errors.New("file comments cannot include line ranges")
+		}
+		return anchorForFile(snapshot, in.Path, fileExists)
+	}
 	if in.Old == nil && in.New == nil {
 		return anchorFor(snapshot, in.Path, in.Side, in.Start, in.End, text.side(in.Side))
 	}
@@ -777,6 +831,10 @@ func (in AnnotationInput) anchor(snapshot ReviewSnapshot, text fileText) (Review
 // annotationFor describes an existing anchor in the input form that recreates it.
 func annotationFor(anchor ReviewAnchor) AnnotationInput {
 	in := AnnotationInput{Snapshot: anchor.Snapshot, Path: anchor.Path}
+	if anchor.IsFile() {
+		in.Side = "file"
+		return in
+	}
 	if anchor.Side == "both" {
 		old, new := anchor.Old, anchor.New
 		in.Old, in.New = &old, &new
@@ -841,6 +899,8 @@ func (s ReviewStore) PublishWalkthrough(id, author string, wt *WalkthroughInput,
 			}
 			anchor, err := input.anchor(snap, func(side string) ([]string, error) {
 				return s.FileLines(r, snap.ID, input.Path, side)
+			}, func() (bool, error) {
+				return s.FileExists(r, snap.ID, input.Path)
 			})
 			if err != nil {
 				return err
@@ -1128,12 +1188,18 @@ func feedbackMarkdownFor(r *Review, threads []ReviewThread) string {
 			outdated = " — OUTDATED; inspect original snapshot"
 		}
 		lines := fmt.Sprintf("%s lines %d–%d", a.Side, a.Start, a.End)
-		if a.Side == "both" {
+		switch a.Side {
+		case "both":
 			lines = fmt.Sprintf("old lines %d–%d → new lines %d–%d (the change across both sides)", a.Old.Start, a.Old.End, a.New.Start, a.New.End)
+		case "file":
+			lines = "whole file"
 		}
-		fmt.Fprintf(&b, "\n## %s — %s [%s]%s\n\nThread: %s\nSnapshot: %s\n\n", a.Path, lines, thread.Status, outdated, thread.ID, a.Snapshot)
-		for _, line := range strings.Split(a.Quote, "\n") {
-			fmt.Fprintf(&b, "    %s\n", line)
+		fmt.Fprintf(&b, "\n## %s — %s [%s]%s\n\nThread: %s\nSnapshot: %s\n", a.Path, lines, thread.Status, outdated, thread.ID, a.Snapshot)
+		if a.Quote != "" {
+			fmt.Fprint(&b, "\n")
+			for _, line := range strings.Split(a.Quote, "\n") {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
 		}
 		for _, message := range thread.Messages {
 			fmt.Fprintf(&b, "\n%s: %s\n", message.Author, message.Body)

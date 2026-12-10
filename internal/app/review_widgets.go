@@ -24,6 +24,9 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		count = len(split.Rows)
 	}
 	positionFor := func(anchor ReviewAnchor) int {
+		if anchor.IsFile() {
+			return 0
+		}
 		anchor, ok := place(anchor)
 		if !ok {
 			return count
@@ -100,6 +103,9 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		after[position] = group
 	}
 	sections := []reviewSection{}
+	if len(after[0]) > 0 {
+		sections = append(sections, after[0]...)
+	}
 	start := 0
 	for end := 1; end <= count; end++ {
 		if len(after[end]) == 0 && end != count {
@@ -257,7 +263,7 @@ func (a *Aside) diffPressed(state *DiffViewState) {
 func (a *Aside) commentOnGutterSelection() {
 	if a.editing.Peek() && strings.TrimSpace(a.editor.GetText()) != "" {
 		a.clearSelection()
-		a.status.Set("Add or cancel the open comment before starting another")
+		a.notifyWarning("Add or cancel the open comment before starting another")
 		return
 	}
 	a.beginComment()
@@ -399,8 +405,11 @@ func (b jumpableCollapsedBar) Jump() {
 }
 
 // compactAnchorLabel formats a thread's code coordinates concisely for the
-// comment box border header (e.g. "L4", "L4–5", "old L3", "old L4 → L4–5").
+// comment box border header (e.g. "L4", "L4–5", "old L3", "old L4 → L4–5", "file").
 func compactAnchorLabel(a ReviewAnchor) string {
+	if a.IsFile() {
+		return "file"
+	}
 	formatRange := func(start, end int) string {
 		if start == end {
 			return fmt.Sprintf("L%d", start)
@@ -615,7 +624,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 
 	children := []t.Widget{}
 	// Original outdated code stays completely hidden until toggled with O.
-	if outdated && c.app.shownOutdated[thread.ID] {
+	if outdated && !a.IsFile() && a.Quote != "" && c.app.shownOutdated[thread.ID] {
 		origLabel := "Original code · snapshot " + shortID(a.Snapshot)
 		if c.app.review.IsPR() {
 			origLabel = fmt.Sprintf("Original code · Round %d", snapshotRound(c.app.review, a.Snapshot))
@@ -632,9 +641,16 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		// The editor replaces the draft text it is revising.
 		messages = messages[:len(messages)-1]
 	}
+	arrival := c.app.arrivalFor(thread.ID)
+	fadeReplyOnly := arrival != nil && !arrival.fadeDone && arrival.firstNewMessage > 0 && arrival.firstNewMessage < len(messages)
+	var newReplyChildren []t.Widget
 	for i, message := range messages {
+		target := &children
+		if fadeReplyOnly && i >= arrival.firstNewMessage {
+			target = &newReplyChildren
+		}
 		if i > 0 {
-			children = append(children, messageDivider{theme: theme, click: focusClick})
+			*target = append(*target, messageDivider{theme: theme, click: focusClick})
 		}
 		authorColor := messageAuthorColor(theme, message.Author)
 		authorLine := t.Text{Content: safeText(message.Author), Click: focusClick, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: authorColor}}
@@ -644,10 +660,13 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 				t.ColorSpan("  pending", theme.Warning),
 			}, Click: focusClick, Style: t.Style{Width: t.Flex(1)}}
 		}
-		children = append(children,
+		*target = append(*target,
 			authorLine,
 			withCardClick(markdownBody(message.Body, theme), focusClick),
 		)
+	}
+	if len(newReplyChildren) > 0 {
+		children = append(children, wrapArrivalCardContent(newReplyChildren, arrival, theme.Surface, focusClick)...)
 	}
 	if awaitingAgent(thread) {
 		// Stands where the agent's reply will appear.
@@ -747,11 +766,15 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			children = append(children, t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		}
 	}
+	if arrival != nil && !arrival.fadeDone && arrival.firstNewMessage == 0 {
+		children = wrapArrivalCardContent(children, arrival, theme.Surface, focusClick)
+	}
+	borderColor := arrivalBorderColor(theme, border, arrival)
 	var cardBorder t.Border
 	if rightTitle != "" {
-		cardBorder = t.TallBorder(border, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
+		cardBorder = t.TallBorder(borderColor, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
 	} else {
-		cardBorder = t.TallBorder(border, t.BorderTitleMarkup(leftTitle))
+		cardBorder = t.TallBorder(borderColor, t.BorderTitleMarkup(leftTitle))
 	}
 	cardBody := reviewCardBody{
 		Column: t.Column{
@@ -997,7 +1020,7 @@ func (c reviewCard) Keybinds() []t.Keybind {
 		{Key: "e", Hidden: true, Action: activate(c.app.replyOrEdit)},
 		{Key: "x", Hidden: true, Action: activate(c.app.resolveOrDiscard)},
 	}
-	if c.thread.Anchor.Snapshot != c.app.review.Current {
+	if c.thread.Anchor.Snapshot != c.app.review.Current && !c.thread.Anchor.IsFile() && c.thread.Anchor.Quote != "" {
 		keys = append(keys, t.Keybind{Key: "O", Hidden: true, Action: activate(c.app.toggleOutdatedCode)})
 	}
 	if c.app.discarding == c.thread.ID {

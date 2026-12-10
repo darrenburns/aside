@@ -9,10 +9,9 @@ import (
 
 const switcherID = "aside-switcher"
 
-// The worktree switcher follows editors' Open Recent (Ctrl+R): an empty query
-// lists what needs you first, newest message first, then other worktrees by
-// recency, so Ctrl+R Enter goes straight to the next worktree with agent
-// activity. Your branches without a worktree follow, newest started first.
+// The worktree switcher lists what needs you first, newest message first, then
+// other worktrees by recency, so Ctrl+T Enter goes straight to the next worktree
+// with agent activity. Your branches without a worktree follow, newest started first.
 func (a *Aside) openSwitcher() {
 	if a.palette.Visible.Peek() {
 		return
@@ -23,7 +22,7 @@ func (a *Aside) openSwitcher() {
 		return
 	}
 	if len(a.worktrees) == 0 {
-		a.status.Set("No saved reviews or known repos yet — run aside in a repo or with --pr <url>")
+		a.notifyInfo("No saved reviews or known repos yet — run aside in a repo or with --pr <url>")
 		return
 	}
 	a.switcher.SetItems(a.switcherItems())

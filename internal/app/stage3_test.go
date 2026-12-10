@@ -75,10 +75,10 @@ func TestBatchedRepliesReopensStayHiddenUntilSubmit(t *testing.T) {
 		t.Fatalf("submittedReview exposed pending reopen: status=%q", sub.Threads[1].Status)
 	}
 
-	// UI shows pending tags, reopen · pending, and f submit (3) in the status bar.
+	// UI shows pending tags, reopen · pending, and f Submit (3) in the footer.
 	rendered := terma.RenderToPlainString(a, 120, 35)
-	if !strings.Contains(rendered, "pending") || !strings.Contains(rendered, "submit (3)") {
-		t.Fatalf("expected pending and submit (3) in UI, got:\n%s", rendered)
+	if !strings.Contains(rendered, "pending") || !strings.Contains(rendered, "f Submit (3)") {
+		t.Fatalf("expected pending and f Submit (3) in UI, got:\n%s", rendered)
 	}
 
 	// Now press f: all 3 items release atomically in ONE revision!
@@ -165,18 +165,29 @@ func TestPinnedTurnBaselineRoundBannerAndPerThreadUnread(t *testing.T) {
 		t.Fatalf("expected thread 1 to remain unread until visited")
 	}
 
-	// Pressing s compares Round 1 -> Round 3 (skipping intermediate Round 2!) and header says "since Round 1".
+	// Pressing s compares Round 1 -> Round 3 (skipping intermediate Round 2!);
+	// sidebar owns "Since Round 1" while open, header takes over only when sidebar is hidden.
 	a.toggleCompare()
 	if a.compareFrom != snap1ID {
 		t.Fatalf("expected s compare baseline to be pinned Round 1 (%s), got %s", snap1ID, a.compareFrom)
 	}
 	rendered := terma.RenderToPlainString(a, 120, 28)
-	if !strings.Contains(rendered, "Updated to Round 3") || !strings.Contains(rendered, "since Round 1") {
-		t.Fatalf("expected Round 3 banner and 'since Round 1' header, got:\n%s", rendered)
+	if !strings.Contains(rendered, "Updated to Round 3") || !strings.Contains(rendered, "Since Round 1") {
+		t.Fatalf("expected Round 3 banner and 'Since Round 1' sidebar strip, got:\n%s", rendered)
+	}
+	headerWithSidebar := strings.Split(rendered, "\n")[0]
+	if strings.Contains(headerWithSidebar, "Since Round 1") {
+		t.Fatalf("expected header not to duplicate 'Since Round 1' while sidebar is visible, got:\n%s", headerWithSidebar)
 	}
 	if !strings.Contains(rendered, "● new") {
 		t.Fatalf("expected ● new badge on unvisited thread 1, got:\n%s", rendered)
 	}
+	a.toggleSidebar()
+	headerWithoutSidebar := strings.Split(terma.RenderToPlainString(a, 120, 28), "\n")[0]
+	if !strings.Contains(headerWithoutSidebar, "Δ Since Round 1") {
+		t.Fatalf("expected header to take over 'Δ Since Round 1' when sidebar is hidden, got:\n%s", headerWithoutSidebar)
+	}
+	a.toggleSidebar()
 	_ = terma.RenderToPlainString(a, 100, 20)
 }
 

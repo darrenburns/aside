@@ -53,7 +53,7 @@ func (a *Aside) openDiffSearch() {
 		return
 	}
 	if a.showingOverview() {
-		a.status.Set("Open a file first to search in diff")
+		a.notifyInfo("Open a file first to search in diff")
 		return
 	}
 	a.jumping.Set(false)
@@ -88,7 +88,7 @@ func (a *Aside) openJumpToLine() {
 		return
 	}
 	if a.showingOverview() {
-		a.status.Set("Open a file first to jump to a line")
+		a.notifyInfo("Open a file first to jump to a line")
 		return
 	}
 	a.searching.Set(false)
@@ -439,7 +439,7 @@ func parseJumpTarget(raw string) (side string, line int, err error) {
 func (a *Aside) executeJumpToLine(raw string) {
 	side, target, err := parseJumpTarget(raw)
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return
 	}
 	file := a.files[a.active]
@@ -464,7 +464,7 @@ func (a *Aside) executeJumpToLine(raw string) {
 		}
 	}
 	if row < 0 {
-		a.status.Set(fmt.Sprintf("No %s lines available in %s", side, a.active))
+		a.notifyWarning(fmt.Sprintf("No %s lines available in %s", side, a.active))
 		a.closeJumpToLine()
 		return
 	}
@@ -472,10 +472,8 @@ func (a *Aside) executeJumpToLine(raw string) {
 	a.lineCursor = true
 	a.setCursor(row, row)
 	a.pendingAnchorScroll = &sourceScrollTarget{Side: side, Line: target}
-	if exact {
-		a.status.Set(fmt.Sprintf("Jumped to %s line %d", side, target))
-	} else {
-		a.status.Set(fmt.Sprintf("Line %d not in %s side · jumped to nearest line", target, side))
+	if !exact {
+		a.notifyInfo(fmt.Sprintf("Line %d not in %s side · jumped to nearest line", target, side))
 	}
 	a.bump()
 	t.RequestFocus(viewerScrollID)

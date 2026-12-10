@@ -205,6 +205,9 @@ func saveStartupConfig(path string, cfg startupConfig) error {
 		if cfg.OpenUnread == nil && existing.OpenUnread != nil {
 			cfg.OpenUnread = existing.OpenUnread
 		}
+		if cfg.NerdFonts == nil && existing.NerdFonts != nil {
+			cfg.NerdFonts = existing.NerdFonts
+		}
 		if cfg.Launcher == nil && existing.Launcher != nil {
 			cfg.Launcher = existing.Launcher
 		}

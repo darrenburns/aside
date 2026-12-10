@@ -22,7 +22,7 @@ cd /path/to/project && aside
 
 Then:
 
-1. Select lines (or click/drag the gutter) and press `c` to comment. `Ctrl+S` saves a pending draft; `Ctrl+Enter` adds and submits.
+1. Select lines (or click/drag the gutter) and press `c` to comment — or press `C` to comment on the whole file. `Ctrl+S` saves a pending draft; `Ctrl+Enter` adds and submits.
 2. Press `f` to submit your pending comments (or copy them as Markdown when no agent is paired).
 3. Tell the agent: “Address my Aside feedback.” It reads your comments, updates the code, and replies inline.
 4. Press `r` to recapture, then `s` to compare against the previous snapshot.
@@ -39,7 +39,7 @@ aside --pr 123                      # GitHub PR via authenticated gh (no checkou
 aside --review REVIEW_ID            # a saved review
 ```
 
-A main checkout shows working changes (staged, unstaged, untracked); a linked worktree shows all branch changes since the default branch. Press `Ctrl+R` to switch across projects, worktrees, branches, and PRs, with unread agent replies first.
+A main checkout shows working changes (staged, unstaged, untracked); a linked worktree shows all branch changes since the default branch. Press `Ctrl+T` to switch across projects, worktrees, branches, and PRs, with unread agent replies first.
 
 ## Keys
 
@@ -49,11 +49,11 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 | --- | --- |
 | `j` / `k`, `Enter` / `Esc` | Next/prev hunk; toggle line cursor (`Shift+↑/↓` extends selection) |
 | `n` / `p` / `u`, `/`, `a` | Next/prev/unseen file, filter files, toggle all/changed files |
-| `c`, `[` / `]`, `T`, `e`, `x` | Comment, prev/next thread or step, Walkthrough/Comments tab, reply/edit, resolve/done/discard |
-| `f`, `r`, `s` | Submit feedback, recapture changes, compare with previous snapshot |
+| `c` / `C`, `[` / `]`, `T`, `e`, `x` | Comment on lines / whole file, prev/next thread or step, Walkthrough/Comments tab, reply/edit, resolve/done/discard |
+| `f`, `Ctrl+R`, `s` | Submit feedback, recapture changes, compare with previous snapshot |
 | `v`, `z`, `w` / `W` | Split/unified, whole file, wrap / ignore whitespace |
 | `m` / `M`, `y`, `t`, `G` | Mark seen / clear, copy selection or path, themes, open PR in GitHub |
-| `Ctrl+O`, `Ctrl+F` / `Ctrl+G`, `Ctrl+R`, `q` | Jump mode, find / go to line, switch reviews, quit |
+| `Ctrl+O`, `Ctrl+F` / `Ctrl+G`, `Ctrl+T`, `q` | Jump mode, find / go to line, switch reviews, quit |
 
 Comments stay private until submitted, render Markdown with highlighted code blocks, and keep their original quote if later snapshots make them outdated. Agents mark threads addressed; only you resolve them.
 
@@ -67,7 +67,7 @@ Comments stay private until submitted, render Markdown with highlighted code blo
 
 Settings live in `aside/config.yaml` under the XDG config directory (`~/Library/Application Support` on macOS unless `XDG_CONFIG_HOME` is set). Flags override the file; `--no-config` ignores it.
 
-- **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, …), `intraline-style` (`background`, `underline`, `off`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
+- **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, …), `intraline-style` (`background`, `underline`, `off`), `nerd-fonts` (`auto`, `true`, `false`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
 - **Store**: reviews live under `aside/reviews` in the XDG data directory. `ASIDE_DATA_DIR` overrides the location for the UI, CLI, and MCP server.
 
 Run `aside --help` for every flag.

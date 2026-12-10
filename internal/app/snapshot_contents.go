@@ -389,6 +389,61 @@ func (s ReviewStore) FileLines(r *Review, snapshotID, path, side string) ([]stri
 	return lines, err
 }
 
+// FileExists reports whether path exists in snapshot (in its stored contents,
+// file list, or commit tree). Unlike FileLines, it also accepts binary and
+// large files because whole-file comments do not quote file text.
+func (s ReviewStore) FileExists(r *Review, snapshotID, path string) (bool, error) {
+	if strings.TrimSpace(path) == "" || strings.ContainsAny(path, "\r\n\x1b") {
+		return false, nil
+	}
+	snap, ok := r.Snapshots[snapshotID]
+	if !ok {
+		return false, errors.New("unknown snapshot")
+	}
+	for _, entry := range snap.Contents {
+		if entry.Path == path {
+			return true, nil
+		}
+	}
+	if files, err := s.snapshotFiles(snap); err == nil {
+		for _, f := range files {
+			if f == path {
+				return true, nil
+			}
+		}
+	}
+	if r.Repo == "" {
+		return false, nil
+	}
+	if _, err := os.Stat(r.Repo); err != nil {
+		return false, nil
+	}
+	var specs []string
+	tree := snapshotTree(snap)
+	if tree != "" {
+		specs = append(specs, tree+":"+path)
+	}
+	if snap.Base != "" && snap.Base != tree {
+		specs = append(specs, snap.Base+":"+path)
+	}
+	if len(specs) == 0 {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := gitBatch(ctx, r.Repo, "--batch-check", specs)
+	if err != nil {
+		return false, fmt.Errorf("could not check %s in Git: %w", path, err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[1] == "blob" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // snapshotText reports whether the file exists on that side, and whether it
 // is one of the snapshot's changed files.
 func (s ReviewStore) snapshotText(r *Review, snapshotID, path, side string) (lines []string, exists, inDiff bool, err error) {

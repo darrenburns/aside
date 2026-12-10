@@ -357,7 +357,7 @@ printf '{"number":42,"baseRefOid":"%s","headRefOid":"%s","baseRefName":"main","h
 	a.switchWorktree(entries[0])
 	require.Equal(tt, prReview.ID, a.review.ID)
 	header := strings.Split(t.RenderToPlainString(a, 120, 20), "\n")[0]
-	require.Contains(tt, header, "aside ▸ #42 Fix login  fix/login → main")
+	require.Contains(tt, header, "aside ▸ #42 Fix login")
 
 	// Open switcher with another PR having unread comments to verify switcher row rendering.
 	pr2, err := store.OpenPR("", "Improve parser", PRMeta{

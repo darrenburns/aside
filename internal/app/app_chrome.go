@@ -159,8 +159,10 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		}
 	}
 	switcherWidth := 76
+	toastWidth := 44
 	if tw := a.termWidth.Get(); tw > 0 {
 		switcherWidth = min(76, max(32, tw-4))
+		toastWidth = min(44, max(24, tw-4))
 	}
 	var jumpState *t.JumpState
 	if !a.palette.Visible.Get() && !a.switcher.Visible.Get() {
@@ -174,6 +176,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		LabelStyle: t.Style{Bold: true},
 		Child: asideRoot{Stack: t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
 			t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
+			t.Toasts{ID: "aside-toasts", State: a.toasts, Position: t.FloatPositionBottomRight, Width: toastWidth},
 			t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
 			t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch PR, branch, or worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
 		}}, app: a},
@@ -203,7 +206,7 @@ func (a *Aside) jumpTargets() []t.JumpTarget {
 	if len(a.incoming) > 0 {
 		targets = append(targets, t.JumpTarget{Key: "4", ID: "aside-incoming", Action: a.openQueuedIncoming})
 	}
-	if a.activeStale() {
+	if a.activeStale() && !a.isRefreshingActive() && !a.editing.Get() {
 		targets = append(targets, t.JumpTarget{Key: "5", ID: "aside-stale", Action: a.refresh})
 	}
 	if threads, _ := a.unreadElsewhere(); threads > 0 {
@@ -237,49 +240,83 @@ func (a *Aside) jumpTargets() []t.JumpTarget {
 	return targets
 }
 
-// The header says where you are and flags what needs you elsewhere; keys and
-// the current mode live in the status bar.
+func (a *Aside) compareSinceLabel() string {
+	if a.review != nil && a.review.IsPR() {
+		return fmt.Sprintf("Round %d", snapshotRound(a.review, a.compareFrom))
+	}
+	return shortID(a.compareFrom)
+}
+
+func (a *Aside) compareSinceShortLabel() string {
+	if a.review != nil && a.review.IsPR() {
+		return fmt.Sprintf("R%d", snapshotRound(a.review, a.compareFrom))
+	}
+	return shortID(a.compareFrom)
+}
+
+// The header says where you are and docks active cross-review alerts flush-right;
+// actions and contextual shortcuts live in the footer.
 func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
+	tw := a.termWidth.Get()
+	narrow := tw > 0 && tw < 76
 	var alerts []t.Widget
+	// Compare scope lives in the sidebar while visible, and hands off to the
+	// header only when the sidebar is collapsed.
+	if a.compareFrom != "" && !a.sidebarVisible.Get() && !a.standby() {
+		label := "Δ Since " + a.compareSinceLabel()
+		if narrow {
+			label = "Δ " + a.compareSinceShortLabel()
+		}
+		chip := t.Label(label, t.LabelWarning, theme)
+		chip.ID = "aside-compare-chip"
+		chip.Style.Bold = true
+		chip.Style.Pointer = t.PointerPointer
+		chip.Click = func(t.MouseEvent) { a.toggleCompare() }
+		alerts = append(alerts, chip)
+	}
 	if len(a.incoming) > 0 {
-		label := fmt.Sprintf("▸ %s ready", a.incoming[0].Label)
-		if len(a.incoming) > 1 {
-			label = fmt.Sprintf("▸ %d PRs ready", len(a.incoming))
+		var label string
+		if len(a.incoming) == 1 {
+			short := strings.TrimPrefix(a.incoming[0].Label, "PR ")
+			label = t.NerdFontSymbol(nfGitPR+" "+short, fmt.Sprintf("▸ %s ready", a.incoming[0].Label))
+		} else {
+			label = t.NerdFontSymbol(fmt.Sprintf("%s %d", nfGitPR, len(a.incoming)), fmt.Sprintf("▸ %d PRs ready", len(a.incoming)))
 		}
-		alerts = append(alerts, t.Text{ID: "aside-incoming", Content: label, Click: func(t.MouseEvent) { a.openQueuedIncoming() }, Style: t.Style{ForegroundColor: theme.Primary}})
+		inc := t.Label(label, t.LabelPrimary, theme)
+		inc.ID = "aside-incoming"
+		inc.Style.Bold = true
+		inc.Style.Pointer = t.PointerPointer
+		inc.Click = func(t.MouseEvent) { a.openQueuedIncoming() }
+		alerts = append(alerts, inc)
 	}
-	if a.activeStale() {
-		alerts = append(alerts, t.Text{ID: "aside-stale", Content: "◌ Out of date", Click: func(t.MouseEvent) { a.refresh() }, Style: t.Style{ForegroundColor: theme.Warning}})
-	}
-	if threads, others := a.unreadElsewhere(); threads > 0 {
-		noun := "worktrees"
-		for _, e := range a.worktrees {
-			if e.ReviewID != a.review.ID && e.Unread > 0 && e.IsPR() {
-				noun = "reviews"
-				break
-			}
-		}
-		label := fmt.Sprintf("● %d new in %d %s", threads, others, noun)
-		if others == 1 {
-			label = fmt.Sprintf("● %d new elsewhere", threads)
-		}
-		alerts = append(alerts, t.Text{ID: "aside-worktrees", Content: label, Click: func(t.MouseEvent) { a.openSwitcher() }, Style: t.Style{ForegroundColor: theme.Accent}})
+	if threads, _ := a.unreadElsewhere(); threads > 0 {
+		label := t.NerdFontSymbol(fmt.Sprintf("%s %d", nfMail, threads), fmt.Sprintf("● %d new", threads))
+		unread := t.Label(label, t.LabelAccent, theme)
+		unread.ID = "aside-worktrees"
+		unread.Style.Bold = true
+		unread.Style.Pointer = t.PointerPointer
+		unread.Click = func(t.MouseEvent) { a.openSwitcher() }
+		alerts = append(alerts, unread)
 	}
 	brand := t.Label("Aside", t.LabelPrimary, theme)
 	brand.ID = "aside-brand"
+	brand.Style.Bold = true
 	if !a.standby() {
 		brand.Click = func(t.MouseEvent) { a.toggleSidebar() }
 		brand.Style.Pointer = t.PointerPointer
 	}
-	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}, BackgroundColor: theme.Surface}, Spacing: 1, Children: []t.Widget{
-		brand, a.headerLocation(theme), t.Row{Spacing: 2, Children: alerts},
-	}}
+	children := []t.Widget{brand, a.headerLocation(theme, narrow, len(alerts) == 0)}
+	if len(alerts) > 0 {
+		children = append(children, t.Row{Spacing: 0, Children: alerts})
+	}
+	return t.Row{Style: t.Style{Width: t.Flex(1), BackgroundColor: theme.Surface2}, Spacing: 1, Children: children}
 }
 
-// headerLocation names where you are: project ▸ worktree, its branch, and what
-// the diff compares against. PR reviews show project ▸ #number title and refs.
-func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
+// headerLocation names where you are: project ▸ worktree/branch and base ref,
+// or project ▸ #number title for PR reviews. Clicking opens the Reviews switcher.
+func (a *Aside) headerLocation(theme t.ThemeData, narrow bool, padRight bool) t.Widget {
 	var spans []t.Span
+	clickable := len(a.worktrees) > 1 || (a.standby() && len(a.worktrees) > 0)
 	e, ok := a.currentWorktree()
 	switch {
 	case a.review.IsPR() && a.review.PR != nil:
@@ -288,47 +325,61 @@ func (a *Aside) headerLocation(theme t.ThemeData) t.Widget {
 		if project == "" && a.review.Repo != "" {
 			project = filepath.Base(a.review.Repo)
 		}
-		if project != "" {
+		if project != "" && !narrow {
 			spans = append(spans, t.ColorSpan(singleLine(project), theme.TextMuted), t.ColorSpan(" ▸ ", theme.TextDisabled))
 		}
+		if icon := t.NerdFontSymbol(nfGitPR+" ", ""); icon != "" {
+			spans = append(spans, t.ColorSpan(icon, theme.Primary))
+		}
 		if pr.Number > 0 {
-			spans = append(spans, t.ColorSpan(fmt.Sprintf("#%d ", pr.Number), theme.Primary))
+			spans = append(spans, t.StyledSpan(fmt.Sprintf("#%d ", pr.Number), t.SpanStyle{Foreground: theme.Primary, Bold: true}))
 		}
-		spans = append(spans, t.ColorSpan(singleLine(a.review.Title), theme.Text))
+		spans = append(spans, t.StyledSpan(singleLine(a.review.Title), t.SpanStyle{Foreground: theme.Text, Bold: true}))
 		if pr.Draft {
-			spans = append(spans, t.ColorSpan("  draft", theme.TextMuted))
-		}
-		if pr.HeadRef != "" && pr.BaseRef != "" {
-			spans = append(spans, t.ColorSpan("  "+singleLine(pr.HeadRef), theme.Secondary), t.ColorSpan(" → ", theme.TextDisabled), t.ColorSpan(singleLine(pr.BaseRef), theme.TextMuted))
+			spans = append(spans, t.PlainSpan(" "), t.StyledSpan(" draft ", t.SpanStyle{Foreground: theme.TextMuted, Background: theme.Surface3}))
 		}
 	case !ok || e.ReviewID != a.review.ID:
-		spans = []t.Span{t.ColorSpan(singleLine(a.review.Title), theme.Text)}
+		spans = []t.Span{t.StyledSpan(singleLine(a.review.Title), t.SpanStyle{Foreground: theme.Text, Bold: true})}
 	default:
-		spans = []t.Span{t.ColorSpan(singleLine(e.Project), theme.TextMuted)}
-		if !e.Main {
-			spans = append(spans, t.ColorSpan(" ▸ ", theme.TextDisabled), t.ColorSpan(singleLine(e.Name()), theme.Text))
-		}
-		if e.Branch != "" && e.Branch != e.Name() {
-			spans = append(spans, t.ColorSpan("  "+singleLine(e.Branch), theme.Secondary))
-		}
-		if base := liveSourceBase(a.review.Source); base != "" {
-			compare := base
-			if snapshot, ok := a.review.Snapshots[a.review.Current]; ok && len(snapshot.Base) >= 7 {
-				compare += "@" + snapshot.Base[:7]
+		if e.Main {
+			if e.Branch != "" {
+				if !narrow && e.Project != "" {
+					spans = append(spans, t.ColorSpan(singleLine(e.Project), theme.TextMuted), t.ColorSpan(" ▸ ", theme.TextDisabled))
+				}
+				if icon := t.NerdFontSymbol(nfGitBranch+" ", ""); icon != "" {
+					spans = append(spans, t.ColorSpan(icon, theme.Secondary))
+				}
+				spans = append(spans, t.StyledSpan(singleLine(e.Branch), t.SpanStyle{Foreground: theme.Text, Bold: true}))
+			} else {
+				spans = []t.Span{t.StyledSpan(singleLine(e.Project), t.SpanStyle{Foreground: theme.Text, Bold: true})}
 			}
-			spans = append(spans, t.ColorSpan(" → ", theme.TextDisabled), t.ColorSpan(singleLine(compare), theme.TextMuted))
+		} else {
+			if !narrow && e.Project != "" {
+				spans = append(spans, t.ColorSpan(singleLine(e.Project), theme.TextMuted), t.ColorSpan(" ▸ ", theme.TextDisabled))
+			}
+			if icon := t.NerdFontSymbol(nfGitBranch+" ", ""); icon != "" {
+				spans = append(spans, t.ColorSpan(icon, theme.Secondary))
+			}
+			spans = append(spans, t.StyledSpan(singleLine(e.Name()), t.SpanStyle{Foreground: theme.Text, Bold: true}))
+			if e.Branch != "" && e.Branch != e.Name() && !narrow {
+				spans = append(spans, t.ColorSpan("  "+singleLine(e.Branch), theme.Secondary))
+			}
+		}
+		if base := liveSourceBase(a.review.Source); base != "" && !narrow {
+			spans = append(spans, t.ColorSpan(" → ", theme.TextDisabled), t.ColorSpan(singleLine(base), theme.TextMuted))
 		}
 	}
-	if a.compareFrom != "" {
-		since := shortID(a.compareFrom)
-		if a.review.IsPR() {
-			since = fmt.Sprintf("Round %d", snapshotRound(a.review, a.compareFrom))
-		}
-		spans = append(spans, t.ColorSpan("  since "+since, theme.Warning))
+	if clickable {
+		spans = append(spans, t.ColorSpan(" ▾", theme.TextDisabled))
 	}
-	location := ellipsisText{Text: t.Text{Spans: spans, Style: t.Style{Width: t.Flex(1)}}}
-	if len(a.worktrees) > 1 || (a.standby() && len(a.worktrees) > 0) {
+	style := t.Style{Width: t.Flex(1)}
+	if padRight {
+		style.Padding = t.EdgeInsets{Right: 1}
+	}
+	location := ellipsisText{Text: t.Text{ID: "aside-header-location", Spans: spans, Style: style}}
+	if clickable {
 		location.Click = func(t.MouseEvent) { a.openSwitcher() }
+		location.Style.Pointer = t.PointerPointer
 	}
 	return location
 }
@@ -347,7 +398,7 @@ func (a *Aside) buildStandbyBody(theme t.ThemeData) t.Widget {
 			t.Text{Content: "Pick a PR, branch, or worktree from your saved reviews.", Wrap: t.WrapSoft, Style: t.Style{ForegroundColor: theme.TextMuted}},
 			t.Spacer{Height: t.Cells(1)},
 			t.Row{Spacing: 2, Children: []t.Widget{
-				shortcutButton{Button: t.Button{ID: "aside-standby-switcher", Label: "Open Reviews", OnPress: a.openSwitcher, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+R", Key: "ctrl+r"},
+				shortcutButton{Button: t.Button{ID: "aside-standby-switcher", Label: "Open Reviews", OnPress: a.openSwitcher, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+T", Key: "ctrl+t"},
 			}},
 		}
 	default:
@@ -547,23 +598,34 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		add += a.files[p].Additions
 		del += a.files[p].Deletions
 	}
-	mode := "Changes"
-	if a.allFiles.Get() {
-		mode = "Files"
-	}
+	var top []t.Widget
 	if a.compareFrom != "" {
-		if a.review.IsPR() {
-			mode = fmt.Sprintf("Since Round %d", snapshotRound(a.review, a.compareFrom))
-		} else {
-			mode = "Since " + shortID(a.compareFrom)
+		label := fmt.Sprintf("Since %s · %d", a.compareSinceLabel(), len(a.paths))
+		if a.ignoreWhitespace.Get() {
+			label += " (-w)"
 		}
+		top = append(top, t.Row{
+			ID:    "aside-sidebar-compare",
+			Click: func(t.MouseEvent) { a.toggleCompare() },
+			Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.WarningBg, Pointer: t.PointerPointer},
+			Children: []t.Widget{
+				ellipsisText{Text: t.Text{Spans: []t.Span{t.StyledSpan(label, t.SpanStyle{Foreground: theme.WarningText, Bold: true})}, Style: t.Style{Width: t.Flex(1)}}},
+				t.Spacer{Width: t.Cells(1)},
+				t.Text{Spans: []t.Span{t.StyledSpan("s", t.SpanStyle{Foreground: theme.Primary, Bold: true}), t.ColorSpan(" full", theme.WarningText)}},
+			},
+		})
+	} else {
+		mode := "Changes"
+		if a.allFiles.Get() {
+			mode = "Files"
+		}
+		if a.ignoreWhitespace.Get() {
+			mode += " (-w)"
+		}
+		top = append(top, t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
+			ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(fmt.Sprintf("%s · %d", mode, len(a.paths)), theme.TextMuted)}, Style: t.Style{Width: t.Flex(1)}}}, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: changeStatSpans(add, del, theme)},
+		}})
 	}
-	if a.ignoreWhitespace.Get() {
-		mode += " (-w)"
-	}
-	top := []t.Widget{t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
-		ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(fmt.Sprintf("%s · %d", mode, len(a.paths)), theme.TextMuted)}, Style: t.Style{Width: t.Flex(1)}}}, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: changeStatSpans(add, del, theme)},
-	}}}
 	if seen, total := a.seenProgress(); seen > 0 {
 		top = append(top, t.Text{Content: fmt.Sprintf(" %d/%d seen · %d%%", seen, total, 100*seen/max(1, total)), Style: t.Style{ForegroundColor: theme.Success}})
 	}
@@ -585,9 +647,11 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 	bg := t.ColorProvider(theme.Surface)
 	meta := []t.Span{}
 	title := singleLine(a.active)
+	seen := false
 	switch {
 	case a.active != "" && a.files[a.active] != nil:
 		if a.isSeen(a.active) {
+			seen = true
 			bg = t.NewGradient(theme.SuccessBg, theme.Background).WithAngle(90)
 		}
 		file := a.files[a.active]
@@ -600,8 +664,9 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 		}
 	case a.activeDir != "":
 		title = singleLine(a.activeDir) + "/"
-		seen, total := a.dirSeenProgress(a.activeDir)
-		if seen > 0 && seen == total {
+		dirSeen, total := a.dirSeenProgress(a.activeDir)
+		if dirSeen > 0 && dirSeen == total {
+			seen = true
 			bg = t.NewGradient(theme.SuccessBg, theme.Background).WithAngle(90)
 		}
 		add, del := 0, 0
@@ -638,10 +703,15 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 			meta = append(meta, t.ColorSpan(fmt.Sprintf("%d %s", len(a.paths), pluralize(len(a.paths), "file", "files")), theme.TextMuted))
 		}
 	}
-	children := []t.Widget{
-		viewerPathText{Text: t.Text{Content: title, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: title, EllipsisColor: theme.TextMuted},
+	var children []t.Widget
+	if seen {
+		children = append(children, t.Text{Content: "✓ ", Style: t.Style{ForegroundColor: theme.Success, Bold: true}})
 	}
-	children = append(children, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: meta})
+	children = append(children,
+		viewerPathText{Text: t.Text{Content: title, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: title, EllipsisColor: theme.TextMuted},
+		t.Spacer{Width: t.Cells(1)},
+		t.Text{Spans: meta},
+	)
 	return t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: bg}, Children: children}
 }
 

@@ -81,6 +81,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	view := flags.String("view", "unified", "unified or split")
 	intraline := flags.String("intraline-style", "background", "background, underline, or off")
 	theme := flags.String("theme", defaultThemeName, "theme name")
+	nerdFonts := flags.String("nerd-fonts", "auto", "nerd font icons: auto, true, or false")
 	config := flags.String("config", "", "configuration file")
 	noConfig := flags.Bool("no-config", false, "ignore configuration")
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
@@ -90,7 +91,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	ownerHost := flags.String("owner-host", "", "terminal host name for --owner")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+r switch, ctrl+o jump, t themes, j/k hunks, enter line cursor, c comment,\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      r refresh, z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+t switch, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -113,11 +114,16 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	explicit := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	ignoreWS := *ignoreWhitespace || *ignoreWhitespaceLong
-	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread}, cfg, explicit)
+	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, NerdFonts: *nerdFonts, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread}, cfg, explicit)
 	initial, err := startupInitialStateFromFlags(values.ViewMode, values.ThemeName, values.IntralineStyle)
 	if err != nil {
 		return err
 	}
+	nfMode, err := parseNerdFontsMode(values.NerdFonts)
+	if err != nil {
+		return err
+	}
+	initial.NerdFontsMode = nfMode
 	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap, initial.IgnoreWhitespace = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap, values.IgnoreWhitespace
 	var review *Review
 	fingerprint, jumped := "", ""
@@ -163,6 +169,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		return err
 	}
 	t.SetTheme(initial.ThemeName)
+	t.SetNerdFontsEnabled(resolveNerdFontsEnabled(initial.NerdFontsMode, os.Getenv))
 	app := NewAside(store, review, initial)
 	if resolvedCfg := resolveStartupConfigPath(xdg.ConfigHome, *config, false); resolvedCfg.Path != "" {
 		app.configPath = resolvedCfg.Path
@@ -177,7 +184,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		app.revealUnread(store.SeenRevisions()[review.ID])
 		app.markRead()
 		if jumped != "" {
-			app.status.Set(jumped)
+			app.notifyInfo(jumped)
 		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

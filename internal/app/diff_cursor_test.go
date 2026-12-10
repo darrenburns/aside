@@ -68,7 +68,10 @@ func TestHunkNavigationSelectsWholeHunks(tt *testing.T) {
 	anchor, err = a.selectionAnchor()
 	require.NoError(tt, err)
 	require.Equal(tt, "OLD 20–24 → NEW 20–25", anchor.Label())
-	require.Contains(tt, a.status.Peek(), "Hunk 2 of 2")
+	footer := strings.Split(t.RenderToPlainString(a, 120, 24), "\n")[23]
+	require.Contains(tt, footer, "OLD 20–24 → NEW 20–25")
+	require.Contains(tt, footer, "c comment")
+	require.Contains(tt, footer, "Enter lines")
 
 	a.moveCursor(1, false)
 	start, _ = selectedFileRows(tt, a)

@@ -37,7 +37,7 @@ func commentAnchorColor(theme t.ThemeData, focused bool) t.Color {
 func (a *Aside) commentRanges() []DiffCommentRange {
 	var ranges []DiffCommentRange
 	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path != a.active || !a.isThreadVisibleInDiff(thread) {
+		if thread.Anchor.Path != a.active || thread.Anchor.IsFile() || !a.isThreadVisibleInDiff(thread) {
 			continue
 		}
 		if anchor, ok := a.displayAnchor(thread.Anchor); ok {
@@ -45,7 +45,7 @@ func (a *Aside) commentRanges() []DiffCommentRange {
 			ranges = append(ranges, DiffCommentRange{old, new, thread.ID == a.activeThread && !(a.editing.Get() && a.compose == composeNew)})
 		}
 	}
-	if a.editing.Get() && a.compose == composeNew {
+	if a.editing.Get() && a.compose == composeNew && !a.pending.IsFile() {
 		old, new := a.pending.Ranges()
 		ranges = append(ranges, DiffCommentRange{old, new, true})
 	}
@@ -315,7 +315,7 @@ func (a *Aside) focusComment(id string) {
 		}
 		a.activeThread = id
 		a.markThreadRead(id)
-		if a.showLargeDiff(thread.Anchor.Path) {
+		if !thread.Anchor.IsFile() && a.showLargeDiff(thread.Anchor.Path) {
 			a.renderActive(true) // A comment's code should be on screen with it.
 		} else {
 			a.resectionActive(true)
@@ -328,6 +328,9 @@ func (a *Aside) focusComment(id string) {
 }
 
 func (a *Aside) sectionEndsAt(section reviewSection, anchor ReviewAnchor) bool {
+	if anchor.IsFile() {
+		return false
+	}
 	anchor, placed := a.displayAnchor(anchor)
 	if section.Code == nil || !placed || anchor.Path != a.active {
 		return false

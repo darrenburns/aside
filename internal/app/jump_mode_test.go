@@ -92,8 +92,8 @@ func TestJumpModeToggleExitAndStaticTargets(tt *testing.T) {
 	// Enter jump mode with Ctrl+O.
 	p.Press("ctrl+o")
 	require.True(tt, a.jump.IsActive())
-	require.Contains(tt, p.ScreenText(), "JUMP")
-	require.Contains(tt, p.ScreenText(), "Type a label to jump")
+	require.Contains(tt, p.ScreenText(), "Jump")
+	require.Contains(tt, p.ScreenText(), "a–z / 0–9 jump")
 
 	// Escape leaves jump mode without altering focus or opening anything.
 	p.Press("escape")
@@ -466,7 +466,7 @@ func TestJumpModeMultiCharHintsNarrowingAndBackspace(tt *testing.T) {
 	p.Press(twoCharHint[:1])
 	require.True(tt, a.jump.IsActive())
 	require.Equal(tt, twoCharHint[:1], a.jump.Typed())
-	require.Contains(tt, p.ScreenText(), fmt.Sprintf("Jump %q", twoCharHint[:1]))
+	require.Contains(tt, p.ScreenText(), fmt.Sprintf("Jump · %s", twoCharHint[:1]))
 
 	p.Press("backspace")
 	require.Equal(tt, "", a.jump.Typed())

@@ -1,8 +1,6 @@
 package app
 
 import (
-	"fmt"
-
 	t "github.com/darrenburns/terma"
 )
 
@@ -113,7 +111,7 @@ func (a *Aside) moveCursor(delta int, extend bool) {
 	rows := a.diffRows()
 	hunks := diffHunks(rows)
 	if len(hunks) == 0 {
-		a.status.Set("No changes to navigate in this file")
+		a.notifyInfo("No changes to navigate in this file")
 		return
 	}
 	anchor, head, ok := a.cursorRows()
@@ -130,7 +128,6 @@ func (a *Aside) moveCursor(delta int, extend bool) {
 			}
 		}
 		a.setCursor(hunks[target][0], hunks[target][1])
-		a.status.Set(fmt.Sprintf("Hunk %d of %d · Enter for lines · c to comment", target+1, len(hunks)))
 		return
 	}
 	if !ok {
@@ -150,7 +147,6 @@ func (a *Aside) moveCursor(delta int, extend bool) {
 	} else {
 		a.setCursor(next, next)
 	}
-	a.status.Set("Line cursor · Shift+↑/↓ extends · Enter for hunks")
 }
 
 func (a *Aside) toggleCursorMode() {
@@ -166,7 +162,7 @@ func (a *Aside) toggleCursorMode() {
 	rows := a.diffRows()
 	hunks := diffHunks(rows)
 	if len(hunks) == 0 {
-		a.status.Set("No changes to navigate in this file")
+		a.notifyInfo("No changes to navigate in this file")
 		return
 	}
 	anchor, head, ok := a.cursorRows()
@@ -178,11 +174,9 @@ func (a *Aside) toggleCursorMode() {
 	if a.lineCursor {
 		row := firstChangedRow(rows, hunks[h])
 		a.setCursor(row, row)
-		a.status.Set("Line cursor · ↑/↓ move · Shift+↑/↓ extends · Enter for hunks")
 		return
 	}
 	a.setCursor(hunks[h][0], hunks[h][1])
-	a.status.Set(fmt.Sprintf("Hunk %d of %d · Enter for lines · c to comment", h+1, len(hunks)))
 }
 
 // cursorEscape steps out of the line cursor first, then clears the cursor.

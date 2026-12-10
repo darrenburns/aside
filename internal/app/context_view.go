@@ -88,7 +88,7 @@ func (a *Aside) viewFile(file *DiffFile) (*DiffFile, []string) {
 		return nil, []string{file.Note}
 	}
 	if file.IsBinary {
-		return nil, []string{"Binary file changed. Line comments are unavailable."}
+		return nil, []string{"Binary file changed. Press C to comment on this file."}
 	}
 	if a.largeDiffHidden(file) {
 		return nil, []string{fmt.Sprintf("Large diff not shown · %d changed lines (+%d −%d)", file.Additions+file.Deletions, file.Additions, file.Deletions)}
@@ -136,7 +136,6 @@ func (a *Aside) revealLargeDiff() bool {
 		return false
 	}
 	a.renderActive(true)
-	a.status.Set("Showing the large diff · Enter for hunks and lines")
 	a.bump()
 	return true
 }
@@ -146,14 +145,14 @@ func (a *Aside) revealLargeDiff() bool {
 func (a *Aside) keptLines(path string) func(DiffLine) bool {
 	var ranges []ReviewAnchor
 	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path != path || !a.isThreadVisibleInDiff(thread) {
+		if thread.Anchor.Path != path || thread.Anchor.IsFile() || !a.isThreadVisibleInDiff(thread) {
 			continue
 		}
 		if anchor, ok := a.cardAnchor(thread.Anchor); ok {
 			ranges = append(ranges, anchor)
 		}
 	}
-	if a.editing.Peek() && a.compose == composeNew && a.pending.Path == path {
+	if a.editing.Peek() && a.compose == composeNew && a.pending.Path == path && !a.pending.IsFile() {
 		ranges = append(ranges, a.pending)
 	}
 	near := func(r LineRange, number int) bool {

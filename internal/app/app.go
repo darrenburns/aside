@@ -29,6 +29,7 @@ type AsideInitialState struct {
 	NoWrap           bool
 	HideChangeSigns  bool
 	IgnoreWhitespace bool
+	NerdFontsMode    nerdFontsMode
 }
 
 func DefaultAsideInitialState() AsideInitialState {
@@ -98,16 +99,18 @@ type Aside struct {
 	version             t.Signal[int]
 	mode                t.Signal[DiffLayoutMode]
 	status              t.Signal[string]
+	toasts              *t.ToastState
 	intra               IntralineStyleMode
 	copyFeedback        func(string) error
 	openURL             func(string) error
 
 	worktrees           []worktreeEntry // Latest discovery results, most urgent first.
 	worktreesLoaded     bool            // True after the initial worktree/review scan finishes.
-	openSwitcherOnReady bool            // Open Ctrl+R automatically after the initial scan (repo-less launch).
+	openSwitcherOnReady bool            // Open Ctrl+T automatically after the initial scan (repo-less launch).
 	loading             string          // Review ID being captured for a switch.
-	refreshingPR string          // PR review ID currently refreshing in the background.
-	watchedID    atomic.Pointer[string]
+	refreshingPR        string          // PR review ID currently refreshing in the background.
+	refreshingLocal     string          // Local review ID currently refreshing asynchronously.
+	watchedID           atomic.Pointer[string]
 	watchedRev   atomic.Int64
 	async        bool // Run Git refresh/comparison off the UI loop when t.Run is active.
 	refreshID    uint64
@@ -134,7 +137,9 @@ type Aside struct {
 	lastSavedPrefs       uiPrefs
 	reviewViewportWidth  int
 	// awaitingShimmer animates "awaiting agent" labels; see syncAwaitingShimmer.
-	awaitingShimmer      *t.ShimmerState
+	awaitingShimmer *t.ShimmerState
+	// refreshShimmer animates the footer "Refreshing" pill; see syncRefreshShimmer.
+	refreshShimmer       *t.ShimmerState
 	overscroll           *fileOverscroll
 	reviewViewportHeight int
 }
@@ -153,7 +158,8 @@ type workspace struct {
 	review        *Review
 	meta          worktreeEntry // Zero for PR, range, and saved reviews.
 	roundBanner   *roundUpdateBanner
-	unreadThreads map[string]int // Per-thread unread agent revisions until visited/resolved.
+	unreadThreads map[string]int            // Per-thread unread agent revisions until visited/resolved.
+	arrivals      map[string]*threadArrival // Active arrival ripple & fade-in animations per thread.
 	tree         *t.TreeState[DiffTreeNodeData]
 	treeScroll   *t.ScrollState
 	scroll       *t.ScrollState
@@ -262,7 +268,9 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
 	a.overview = newOverviewLists()
+	a.toasts = t.NewToastState(t.ToastOptions{MaxVisible: 3, Timeout: 4 * time.Second})
 	a.awaitingShimmer = t.NewShimmerState(2 * time.Second)
+	a.refreshShimmer = t.NewShimmerState(1400 * time.Millisecond)
 	a.overscroll = newFileOverscroll()
 	a.reviewSplit = t.NewSplitPaneState(reviewRatio)
 	a.reviewDividerActive = t.NewSignal(false)
@@ -289,6 +297,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.reviewListScroll = t.NewScrollState()
 	w.positions, w.seen = map[browsePositionKey]browsePosition{}, a.store.SeenFiles(r.ID)
 	w.unreadThreads = map[string]int{}
+	w.arrivals = map[string]*threadArrival{}
 	st := a.store.LoadReviewUIState(r.ID)
 	if len(st.UnreadThreads) > 0 {
 		for tid, rev := range st.UnreadThreads {
@@ -595,6 +604,40 @@ func (a *Aside) openReviewInPlace(r *Review) {
 	a.show(w)
 }
 
+func (a *Aside) notify(severity t.ToastSeverity, msg string) {
+	msg = strings.TrimSpace(msg)
+	a.status.Set(msg)
+	if msg == "" || a.toasts == nil {
+		return
+	}
+	a.toasts.Notify(t.Toast{Message: msg, Severity: severity})
+}
+
+func (a *Aside) notifyInfo(msg string)    { a.notify(t.ToastInfo, msg) }
+func (a *Aside) notifySuccess(msg string) { a.notify(t.ToastSuccess, msg) }
+func (a *Aside) notifyWarning(msg string) { a.notify(t.ToastWarning, msg) }
+func (a *Aside) notifyError(msg string)   { a.notify(t.ToastError, msg) }
+
+func (a *Aside) isRefreshingActive() bool {
+	if a.review == nil || a.review.ID == "" {
+		return false
+	}
+	return a.refreshingPR == a.review.ID || a.refreshingLocal == a.review.ID
+}
+
+func (a *Aside) syncRefreshShimmer() {
+	if a.refreshShimmer == nil {
+		return
+	}
+	active := a.isRefreshingActive()
+	switch {
+	case active && !a.refreshShimmer.IsRunning():
+		a.refreshShimmer.Start()
+	case !active && a.refreshShimmer.IsRunning():
+		a.refreshShimmer.Stop()
+	}
+}
+
 func (a *Aside) openQueuedIncoming() {
 	if len(a.incoming) == 0 {
 		return
@@ -607,7 +650,7 @@ func (a *Aside) openQueuedIncoming() {
 	a.removeIncoming(next.ReviewID)
 	r, err := a.store.Read(next.ReviewID)
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		a.bump()
 		return
 	}
@@ -674,7 +717,7 @@ func (a *Aside) keptLinesSignature(path string) string {
 	}
 	var b strings.Builder
 	for _, thread := range a.review.Threads {
-		if thread.Anchor.Path != path || !a.isThreadVisibleInDiff(thread) {
+		if thread.Anchor.Path != path || thread.Anchor.IsFile() || !a.isThreadVisibleInDiff(thread) {
 			continue
 		}
 		if anchor, ok := a.cardAnchor(thread.Anchor); ok {
@@ -704,14 +747,14 @@ func (a *Aside) rebuildFiles() {
 	snapshot := a.review.Snapshots[a.review.Current]
 	doc, err := a.snapshotDoc(snapshot)
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return
 	}
 	if a.compareFrom != "" {
 		compared, err := a.comparison()
 		if err != nil {
 			a.compareFrom = ""
-			a.status.Set(err.Error())
+			a.notifyError(err.Error())
 		} else {
 			doc = compared
 		}
@@ -727,7 +770,7 @@ func (a *Aside) rebuildFiles() {
 	if a.allFiles.Peek() {
 		files, err := a.loadSnapshotFiles(snapshot)
 		if err != nil {
-			a.status.Set(err.Error())
+			a.notifyError(err.Error())
 		} else {
 			for _, path := range files {
 				if a.files[path] == nil {
@@ -931,7 +974,8 @@ func (a *Aside) Keybinds() []t.Keybind {
 		return nil
 	}
 	// Switching keeps a draft or filter in its own workspace for your return.
-	switchKey := t.Keybind{Key: "ctrl+r", Name: "Switch review", Action: a.openSwitcher}
+	switchKey := t.Keybind{Key: "ctrl+t", Name: "Switch review", Action: a.openSwitcher}
+	refreshKey := t.Keybind{Key: "ctrl+r", Name: "Refresh", Action: a.refresh}
 	if a.editing.Get() {
 		// Focus can leave an open composer by mouse. These reach the app only
 		// then: inside the composer its own Esc and Ctrl+S run first.
@@ -941,14 +985,14 @@ func (a *Aside) Keybinds() []t.Keybind {
 		}
 	}
 	if a.promptFocused() {
-		return []t.Keybind{switchKey}
+		return []t.Keybind{switchKey, refreshKey}
 	}
-	return append(a.browseKeybinds(), append([]t.Keybind{switchKey}, []t.Keybind{
+	return append(a.browseKeybinds(), append([]t.Keybind{switchKey, refreshKey}, []t.Keybind{
 		{Key: "q", Name: "Quit", Action: t.Quit},
 		{Key: "escape", Name: "Clear selection", Hidden: true, Action: a.escape},
 		{Key: "c", Name: "Comment", Action: a.beginComment},
+		{Key: "C", Name: "File comment", Hidden: true, Action: a.beginFileComment},
 		{Key: "f", Name: "Copy feedback", Action: a.exportFeedback},
-		{Key: "r", Name: "Refresh", Action: a.refresh},
 		{Key: "v", Name: "Split/unified", Hidden: true, Action: a.toggleLayout},
 		{Key: "n", Name: "Next file", Hidden: true, Action: func() { a.nextFile(1) }},
 		{Key: "p", Name: "Previous file", Hidden: true, Action: func() { a.nextFile(-1) }},
@@ -989,11 +1033,15 @@ func openBrowserURL(url string) error {
 func (a *Aside) toggleOutdatedCode() {
 	thread, ok := a.activeThreadData()
 	if !ok {
-		a.status.Set("Focus an outdated comment first")
+		a.notifyInfo("Focus an outdated comment first")
 		return
 	}
 	if thread.Anchor.Snapshot == a.review.Current {
-		a.status.Set("This comment is on the current snapshot")
+		a.notifyInfo("This comment is on the current snapshot")
+		return
+	}
+	if thread.Anchor.IsFile() || thread.Anchor.Quote == "" {
+		a.notifyInfo("Whole-file comments have no quoted lines")
 		return
 	}
 	if a.shownOutdated == nil {
@@ -1001,17 +1049,17 @@ func (a *Aside) toggleOutdatedCode() {
 	}
 	if a.shownOutdated[thread.ID] {
 		delete(a.shownOutdated, thread.ID)
-		a.status.Set("Original code hidden")
+		a.notifyInfo("Original code hidden")
 	} else {
 		a.shownOutdated[thread.ID] = true
-		a.status.Set("Showing original code · O hides")
+		a.notifyInfo("Showing original code · O hides")
 	}
 	a.bump()
 }
 
 func (a *Aside) openPRInGitHub() {
 	if a.review == nil || !a.review.IsPR() || a.review.PR == nil || a.review.PR.URL == "" {
-		a.status.Set("Current review is not a GitHub PR")
+		a.notifyInfo("Current review is not a GitHub PR")
 		return
 	}
 	opener := a.openURL
@@ -1019,14 +1067,14 @@ func (a *Aside) openPRInGitHub() {
 		opener = openBrowserURL
 	}
 	if err := opener(a.review.PR.URL); err != nil {
-		a.status.Set("Could not open browser: " + err.Error())
+		a.notifyError("Could not open browser: " + err.Error())
 		return
 	}
-	a.status.Set("Opened " + prDisplayTitle(a.review) + " in GitHub")
+	a.notifySuccess("Opened " + prDisplayTitle(a.review) + " in GitHub")
 }
 func (a *Aside) copyPRLink() {
 	if a.review == nil || !a.review.IsPR() || a.review.PR == nil || a.review.PR.URL == "" {
-		a.status.Set("Current review is not a GitHub PR")
+		a.notifyInfo("Current review is not a GitHub PR")
 		return
 	}
 	copyFn := a.copyFeedback
@@ -1034,15 +1082,15 @@ func (a *Aside) copyPRLink() {
 		copyFn = copyToClipboard
 	}
 	if err := copyFn(a.review.PR.URL); err != nil {
-		a.status.Set("Could not copy PR link: " + err.Error())
+		a.notifyError("Could not copy PR link: " + err.Error())
 		return
 	}
-	a.status.Set("Copied " + prDisplayTitle(a.review) + " link")
+	a.notifySuccess("Copied " + prDisplayTitle(a.review) + " link")
 }
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	track, start, end, ok := a.view.normalizedSelection()
 	if !ok {
-		return ReviewAnchor{}, fmt.Errorf("Select lines with the mouse or keyboard first")
+		return ReviewAnchor{}, fmt.Errorf("Select lines first, or press C to comment on the whole file")
 	}
 	// Ending at column zero excludes the last line, except for a single click.
 	last := end.Row
@@ -1119,14 +1167,45 @@ func (a *Aside) beginComment() {
 		return
 	}
 	if a.showingOverview() {
-		a.status.Set("Open a file first to leave a comment")
+		a.notifyInfo("Open a file first to leave a comment")
 		return
 	}
 	anchor, err := a.selectionAnchor()
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyInfo(err.Error())
 		return
 	}
+	a.openComposerForAnchor(anchor)
+}
+
+func (a *Aside) beginFileComment() {
+	if a.standby() {
+		a.openSwitcher()
+		return
+	}
+	if a.showingOverview() {
+		a.notifyInfo("Open a file first to leave a file comment")
+		return
+	}
+	snapshot := a.review.Snapshots[a.review.Current]
+	doc, err := a.snapshotDoc(snapshot)
+	if err != nil {
+		a.notifyError(err.Error())
+		return
+	}
+	anchor, err := anchorForFileDoc(snapshot.ID, doc, a.active, func() (bool, error) {
+		return a.store.FileExists(a.review, snapshot.ID, a.active)
+	})
+	if err != nil {
+		a.notifyInfo(err.Error())
+		return
+	}
+	a.cursor = nil
+	a.clearSelection()
+	a.openComposerForAnchor(anchor)
+}
+
+func (a *Aside) openComposerForAnchor(anchor ReviewAnchor) {
 	a.resetOverscroll()
 	a.pending = anchor
 	a.compose = composeNew
@@ -1191,7 +1270,7 @@ func (a *Aside) commitComposer() bool {
 		r, err = a.store.DraftReply(a.review.ID, a.activeThread, localUser, a.editor.GetText())
 	case composeEdit:
 		if strings.TrimSpace(a.editor.GetText()) == "" {
-			a.status.Set("Comment is empty · Esc keeps it, x discards it")
+			a.notifyWarning("Comment is empty · Esc keeps it, x discards it")
 			return false
 		}
 		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
@@ -1201,7 +1280,7 @@ func (a *Aside) commitComposer() bool {
 		r, err = a.store.Publish(a.review.ID, localUser, []AnnotationInput{input}, false)
 	}
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return false
 	}
 	a.editing.Set(false)
@@ -1240,11 +1319,11 @@ func (a *Aside) stashComposer() bool {
 	a.pendingScroll = ""
 	switch mode {
 	case composeReply:
-		a.status.Set("Reply kept as pending · f submits review")
+		a.notifyInfo("Reply kept as pending · f submits review")
 	case composeEdit:
-		a.status.Set("Edit kept · f submits review")
+		a.notifyInfo("Edit kept · f submits review")
 	default:
-		a.status.Set("Comment kept as pending · e edits, x discards, f submits review")
+		a.notifyInfo("Comment kept as pending · f submits review")
 	}
 	return true
 }
@@ -1264,7 +1343,7 @@ func (a *Aside) refocusComposer() {
 }
 
 func (a *Aside) resolveWakeTarget(ctx context.Context, reviewID string) (TerminalHost, HostEndpoint, bool) {
-	// 1. Explicit review owner (handles peeking at another tab's PR via Ctrl+R).
+	// 1. Explicit review owner (handles peeking at another tab's PR via Ctrl+T).
 	if ep, ok := a.store.OwnerForReview(reviewID); ok && !ep.Empty() {
 		return hostByName(ep.Host, a.hostCfg), ep, true
 	}
@@ -1305,13 +1384,13 @@ func (a *Aside) resolveWakeTarget(ctx context.Context, reviewID string) (Termina
 
 func (a *Aside) exportFeedback() {
 	if a.standby() {
-		a.status.Set("Open a review first (Ctrl+R)")
+		a.notifyInfo("Open a review first (^t)")
 		return
 	}
 	prevRev := a.review.Revision
 	r, err := a.store.Submit(a.review.ID)
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return
 	}
 	// Pin the turn baseline for s ("changes since my last review") and dismiss any
@@ -1330,7 +1409,7 @@ func (a *Aside) exportFeedback() {
 
 	// Avoid double-waking if an agent is already blocked in `aside review wait`.
 	if a.store.HasActiveWaiter(r.ID) {
-		a.status.Set("Feedback submitted · woke waiting agent")
+		a.notifySuccess("Feedback submitted · woke waiting agent")
 		return
 	}
 
@@ -1354,32 +1433,31 @@ func (a *Aside) exportFeedback() {
 	}
 
 	if a.async {
-		a.status.Set("Feedback submitted · waking agent…")
 		go func() {
 			ep, sendErr := send()
 			t.Dispatch(func() {
 				if sendErr == nil {
-					a.status.Set(fmt.Sprintf("Feedback submitted · sent to %s:%s", ep.Host, ep.Endpoint))
+					a.notifySuccess(fmt.Sprintf("Feedback submitted · sent to %s:%s", ep.Host, ep.Endpoint))
 					return
 				}
 				if copyErr != nil {
-					a.status.Set("Feedback submitted · " + copyErr.Error())
+					a.notifyWarning("Feedback submitted · " + copyErr.Error())
 					return
 				}
-				a.status.Set("Feedback submitted · copied for your agent (also available via aside review feedback)")
+				a.notifySuccess("Feedback submitted · copied for your agent (also available via aside review feedback)")
 			})
 		}()
 		return
 	}
 	if ep, sendErr := send(); sendErr == nil {
-		a.status.Set(fmt.Sprintf("Feedback submitted · sent to %s:%s", ep.Host, ep.Endpoint))
+		a.notifySuccess(fmt.Sprintf("Feedback submitted · sent to %s:%s", ep.Host, ep.Endpoint))
 		return
 	}
 	if copyErr != nil {
-		a.status.Set("Feedback submitted · " + copyErr.Error())
+		a.notifyWarning("Feedback submitted · " + copyErr.Error())
 		return
 	}
-	a.status.Set("Feedback submitted · copied for your agent (also available via aside review feedback)")
+	a.notifySuccess("Feedback submitted · copied for your agent (also available via aside review feedback)")
 }
 
 // nextThread follows the active navigator tab's order: narrative step order
@@ -1388,9 +1466,9 @@ func (a *Aside) nextThread(delta int) {
 	threads := a.navigatorThreads()
 	if len(threads) == 0 {
 		if a.navTab == navTabWalkthrough && a.walkthroughVisible() {
-			a.status.Set("No walkthrough steps")
+			a.notifyInfo("No walkthrough steps")
 		} else {
-			a.status.Set("No comments yet")
+			a.notifyInfo("No comments yet")
 		}
 		return
 	}
@@ -1497,7 +1575,7 @@ func (a *Aside) beginReply() {
 func (a *Aside) beginEditDraft() {
 	thread, ok := a.activeThreadData()
 	if !ok || thread.Submitted {
-		a.status.Set("Only pending comments can be edited · e replies to submitted comments")
+		a.notifyInfo("Only pending comments can be edited · e replies to submitted comments")
 		return
 	}
 	a.beginThreadComposer(composeEdit, thread.Messages[len(thread.Messages)-1].Body)
@@ -1508,7 +1586,7 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 	}
 	thread, ok := a.activeThreadData()
 	if !ok {
-		a.status.Set("Use [ or ] to select a comment first")
+		a.notifyInfo("Use [ or ] to select a comment first")
 		return
 	}
 	if mode == composeReply {
@@ -1548,7 +1626,7 @@ func (a *Aside) discardDraft() {
 	r, err := a.store.DiscardDraft(a.review.ID, thread.ID)
 	a.discarding = ""
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		a.bump()
 		return
 	}
@@ -1595,7 +1673,7 @@ func (a *Aside) toggleResolved() {
 				msg = "Comment resolved"
 			}
 			if err != nil {
-				a.status.Set(err.Error())
+				a.notifyError(err.Error())
 				return
 			}
 			a.apply(r)
@@ -1603,11 +1681,15 @@ func (a *Aside) toggleResolved() {
 			return
 		}
 	}
-	a.status.Set("Use [ or ] to select a comment first")
+	a.notifyInfo("Use [ or ] to select a comment first")
 }
 func (a *Aside) refresh() {
 	if a.standby() {
 		a.openSwitcher()
+		return
+	}
+	if a.editing.Peek() {
+		a.notifyWarning("Save or cancel the open comment before refreshing")
 		return
 	}
 	if a.review.IsPR() {
@@ -1637,7 +1719,8 @@ func (a *Aside) refresh() {
 
 	a.refreshID++
 	seq := a.refreshID
-	a.status.Set("Refreshing…")
+	a.refreshingLocal = reviewID
+	a.bump()
 	go func() {
 		fingerprint, r, err := doWork()
 		t.Dispatch(func() {
@@ -1647,24 +1730,34 @@ func (a *Aside) refresh() {
 }
 
 func (a *Aside) finishRefresh(seq uint64, reviewID, previous string, live bool, fingerprint string, r *Review, err error) {
+	if a.refreshingLocal == reviewID && seq == a.refreshID {
+		a.refreshingLocal = ""
+	}
 	if seq != a.refreshID || a.review.ID != reviewID {
+		a.syncRefreshShimmer()
+		return
+	}
+	if a.editing.Peek() {
+		a.bump()
 		return
 	}
 	if err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
+		a.bump()
 		return
 	}
 	if !live {
 		a.apply(r)
-		a.status.Set("Review reloaded (pinned snapshot)")
+		a.notifyInfo("Review reloaded (pinned snapshot)")
 		return
 	}
 	a.captured = fingerprint
 	a.apply(r)
-	a.status.Set("Refreshed · comments on earlier snapshots are marked outdated")
 	if r.Current != previous && a.compareFrom == "" {
-		a.status.Set("Refreshed · s shows what changed since the previous snapshot")
+		a.notifySuccess("Refreshed · s shows what changed since the previous snapshot")
+		return
 	}
+	a.notifySuccess("Refreshed · comments on earlier snapshots are marked outdated")
 }
 
 func (a *Aside) refreshPR(background bool) {
@@ -1678,11 +1771,8 @@ func (a *Aside) refreshPR(background bool) {
 		prRef = a.review.PR.URL
 	}
 	previous := a.review.Current
-	label := prDisplayTitle(a.review)
 	a.refreshingPR = reviewID
-	if !background {
-		a.status.Set("Refreshing " + label + "…")
-	}
+	a.bump()
 	store := a.store
 	go func() {
 		r, err := refreshPRReview(store, repo, prRef)
@@ -1696,14 +1786,17 @@ func (a *Aside) finishRefreshPR(reviewID, previous string, background bool, r *R
 	}
 	if err != nil {
 		if !background {
-			a.status.Set(err.Error())
+			a.notifyError(err.Error())
 		}
+		a.bump()
 		return
 	}
 	if r == nil || a.review.ID != reviewID {
+		a.syncRefreshShimmer()
 		return
 	}
 	if a.editing.Peek() || (a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines) {
+		a.bump()
 		return
 	}
 	prevRev := a.review.Revision
@@ -1712,14 +1805,14 @@ func (a *Aside) finishRefreshPR(reviewID, previous string, background bool, r *R
 	a.apply(r)
 	if r.Current != previous {
 		if a.compareFrom == "" {
-			a.status.Set("Refreshed " + prDisplayTitle(r) + " · s shows what changed since the previous snapshot")
+			a.notifySuccess("Refreshed " + prDisplayTitle(r) + " · s shows what changed since the previous snapshot")
 		} else {
-			a.status.Set("Refreshed " + prDisplayTitle(r) + " · comments on earlier snapshots are marked outdated")
+			a.notifySuccess("Refreshed " + prDisplayTitle(r) + " · comments on earlier snapshots are marked outdated")
 		}
 		return
 	}
 	if !background {
-		a.status.Set(prDisplayTitle(r) + " is up to date")
+		a.notifyInfo(prDisplayTitle(r) + " is up to date")
 	}
 }
 
@@ -1813,6 +1906,7 @@ func (a *Aside) recordUnreadSince(r *Review, seen int) int {
 }
 
 func (a *Aside) recordIncomingUpdate(r *Review, prevSnapshot string, prevRev int) {
+	a.recordArrivingThreads(a.review, r)
 	replies := a.recordUnreadSince(r, prevRev)
 	if prevSnapshot == "" || r.Current == prevSnapshot {
 		return
@@ -1927,8 +2021,8 @@ func (a *Aside) receiveReview(r *Review) {
 	a.recordIncomingUpdate(r, prevSnapshot, prevRev)
 	a.apply(r)
 	if r.Current != prevSnapshot {
-		a.status.Set(fmt.Sprintf("Updated to Round %d · s shows what changed", snapshotRound(r, r.Current)))
+		a.notifyInfo(fmt.Sprintf("Updated to Round %d · s shows what changed", snapshotRound(r, r.Current)))
 		return
 	}
-	a.status.Set("Review updated by another client")
+	a.notifyInfo("Review updated by another client")
 }

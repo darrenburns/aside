@@ -56,11 +56,11 @@ func (a *Aside) toggleLayout() {
 		}
 		if availW > 0 && availW < minSplitViewerWidth {
 			a.narrowSplitFallback = true
-			a.status.Set("Narrow · unified (<80c)")
+			a.notifyInfo("Split view needs 80+ cols · showing unified")
 		} else {
 			a.narrowSplitFallback = false
 			if a.sidebarAutoHidden {
-				a.status.Set("Split view · sidebar hidden (b)")
+				a.notifyInfo("Split view · sidebar hidden (b)")
 			}
 		}
 	} else {
@@ -92,9 +92,9 @@ func (a *Aside) toggleWrap() {
 		a.restorePosition(y)
 	}
 	if a.hardWrap.Peek() {
-		a.status.Set("Line wrap on")
+		a.notifyInfo("Line wrap on")
 	} else {
-		a.status.Set("Line wrap off · left/right to scroll")
+		a.notifyInfo("Line wrap off · left/right to scroll")
 	}
 	a.bump()
 }
@@ -103,6 +103,7 @@ func (a *Aside) toggleWrap() {
 func (a *Aside) bump() {
 	a.syncOverviewLists()
 	a.syncAwaitingShimmer()
+	a.syncRefreshShimmer()
 	a.version.Update(func(v int) int { return v + 1 })
 }
 func (a *Aside) toggleSidebar() {
@@ -170,10 +171,10 @@ func (a *Aside) copySelectionOrPath() {
 		return
 	}
 	if err := a.copyFeedback(text); err != nil {
-		a.status.Set(err.Error())
+		a.notifyError(err.Error())
 		return
 	}
-	a.status.Set(label + " copied")
+	a.notifySuccess(label + " copied")
 }
 func (a *Aside) scrollHorizontal(delta int) bool {
 	if a.hardWrap.Peek() {
@@ -268,9 +269,6 @@ func (a *Aside) nextUnseenFile() {
 		for _, p := range a.dirFilePaths(a.activeDir) {
 			if !a.isSeen(p) {
 				a.selectFile(p)
-				idx := a.fileRank(p)
-				seen, total := a.seenProgress()
-				a.status.Set(fmt.Sprintf("Unseen file %d/%d (%d/%d seen)", idx+1, len(a.paths), seen, total))
 				return
 			}
 		}
@@ -287,12 +285,10 @@ func (a *Aside) nextUnseenFile() {
 		p := a.paths[idx]
 		if !a.isSeen(p) {
 			a.selectFile(p)
-			seen, total := a.seenProgress()
-			a.status.Set(fmt.Sprintf("Unseen file %d/%d (%d/%d seen)", idx+1, len(a.paths), seen, total))
 			return
 		}
 	}
-	a.status.Set("All files marked seen")
+	a.notifySuccess("All files marked seen")
 }
 func (a *Aside) toggleIgnoreWhitespace() {
 	if a.editing.Peek() {
@@ -301,9 +297,9 @@ func (a *Aside) toggleIgnoreWhitespace() {
 	a.ignoreWhitespace.Update(func(v bool) bool { return !v })
 	a.rebuildFiles()
 	if a.ignoreWhitespace.Peek() {
-		a.status.Set("Ignoring whitespace changes (-w)")
+		a.notifyInfo("Ignoring whitespace changes (-w)")
 	} else {
-		a.status.Set("Showing all whitespace changes")
+		a.notifyInfo("Showing all whitespace changes")
 	}
 	a.bump()
 }
@@ -315,9 +311,9 @@ func (a *Aside) toggleHideResolved() {
 	a.syncReviewNavigator()
 	a.persistUIPrefs()
 	if a.hideResolved.Peek() {
-		a.status.Set("Hiding resolved comments in navigator and [/]")
+		a.notifyInfo("Hiding resolved comments in navigator and [/]")
 	} else {
-		a.status.Set("Showing resolved comments")
+		a.notifyInfo("Showing resolved comments")
 	}
 	a.bump()
 }
@@ -360,10 +356,10 @@ func (a *Aside) saveCurrentDefaults() {
 		IntralineStyle:   &intra,
 	}
 	if err := saveStartupConfig(a.configPath, cfg); err != nil {
-		a.status.Set("Could not save defaults: " + err.Error())
+		a.notifyError("Could not save defaults: " + err.Error())
 		return
 	}
-	a.status.Set("Saved view settings to " + a.configPath)
+	a.notifySuccess("Saved view settings to " + a.configPath)
 }
 func (a *Aside) seenProgress() (seen, total int) {
 	for _, path := range a.paths {

@@ -202,7 +202,7 @@ func TestOlderSnapshotsWithoutContentsStayDiffOnly(tt *testing.T) {
 	require.ErrorContains(tt, err, "outside the diff and full text unavailable")
 	a.toggleWholeFile()
 	require.False(tt, a.wholeFile["main.go"])
-	require.Equal(tt, "Whole file unavailable · snapshot predates stored text · r recaptures", a.status.Peek())
+	require.Equal(tt, "Whole file unavailable · snapshot predates stored text · ^r recaptures", a.status.Peek())
 }
 
 func contentApp(tt *testing.T) (*Aside, string) {
@@ -426,6 +426,7 @@ func TestSnapshotAsideCompareSnapshots(tt *testing.T) {
 	a.refresh()
 	a.toggleCompare()
 	a.status.Set("")
+	a.toasts.Clear()
 	t.AssertSnapshot(tt, a, 100, 26, "Comparing snapshots shows only the second round; the earlier comment sits beside the old text")
 }
 
@@ -447,6 +448,7 @@ func TestSnapshotAsideOutdatedCommentsFollowCode(tt *testing.T) {
 	a.refresh()
 	a.focusComment(r.Threads[1].ID)
 	a.status.Set("")
+	a.toasts.Clear()
 	t.AssertSnapshot(tt, a, 110, 44, "Outdated comments stay beside their code: the unchanged line keeps its rail at its new number; the rewritten line's card follows its replacement, unconnected")
 }
 

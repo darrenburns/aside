@@ -304,7 +304,7 @@ func TestAsideSwitchKeepsEachWorkspaceState(tt *testing.T) {
 	selectNewLine(a)
 	a.beginComment()
 	a.editor.SetText("half-written thought")
-	require.Contains(tt, keyNames(a.Keybinds()), "ctrl+r", "switching stays available while composing")
+	require.Contains(tt, keyNames(a.Keybinds()), "ctrl+t", "switching stays available while composing")
 
 	a.switchWorktree(there)
 	require.Equal(tt, other.ID, a.review.ID)
@@ -472,18 +472,22 @@ func TestSnapshotAsideWorktreeHeaderAlerts(tt *testing.T) {
 	})
 	wide := t.RenderToPlainString(a, 120, 20)
 	lines := strings.Split(wide, "\n")
-	// Location on the left, what needs you on the right; no theme or layout.
+	// Location on the left, unread alert docked flush-right; no theme, layout, or stale alert in header.
 	require.Contains(tt, lines[0], "shop ▸ cart-discounts  agent/cart-discounts → main")
-	require.Contains(tt, lines[0], "◌ Out of date  ● 3 new in 2 worktrees")
+	require.Contains(tt, lines[0], "● 3 new")
+	require.True(tt, strings.HasSuffix(lines[0], " ● 3 new "), "unread badge should dock flush-right on header: %q", lines[0])
+	require.NotContains(tt, lines[0], "Out of date")
 	require.NotContains(tt, lines[0], "Obsidian")
 	require.NotContains(tt, lines[0], "Unified")
-	// The keys that act on the header's alerts live in the status bar.
-	require.Contains(tt, lines[len(lines)-1], "r refresh")
-	require.Contains(tt, lines[len(lines)-1], "Ctrl+R switch  Ctrl+P commands")
-	// Narrow status bars drop other hints before the command palette's.
+	// Refresh CTA and permanent Commands button dock flush-right in the footer.
+	require.Contains(tt, lines[len(lines)-1], "^r Refresh")
+	require.Contains(tt, lines[len(lines)-1], "^t switch")
+	require.True(tt, strings.HasSuffix(lines[len(lines)-1], "^p Commands "), "Commands pill should dock flush-right on footer: %q", lines[len(lines)-1])
+	// Narrow footers drop left hints before right-docked CTAs.
 	narrow := strings.Split(t.RenderToPlainString(a, 70, 20), "\n")
-	require.Contains(tt, narrow[len(narrow)-1], "Ctrl+P commands")
-	t.AssertSnapshot(tt, a, 120, 20, "Header names the worktree, branch and base; stale and unread-elsewhere alerts sit on the right, their keys in the status bar")
+	require.Contains(tt, narrow[len(narrow)-1], "^r Refresh")
+	require.Contains(tt, narrow[len(narrow)-1], "^p Commands")
+	t.AssertSnapshot(tt, a, 120, 20, "Header names the worktree, branch and base with unread alert flush-right; footer holds contextual keys, ^r Refresh CTA, and flush-right ^p Commands")
 }
 
 func TestStandbyRepoLessStartupOpensSwitcherAndHandlesFirstRun(tt *testing.T) {
@@ -503,7 +507,7 @@ func TestStandbyRepoLessStartupOpensSwitcherAndHandlesFirstRun(tt *testing.T) {
 	require.Contains(tt, emptyScreen, "Not in a git repository")
 	require.Contains(tt, emptyScreen, "No saved reviews or known repositories yet.")
 	require.Contains(tt, emptyScreen, "aside --pr")
-	require.Contains(tt, emptyScreen, "REVIEWS")
+	require.Contains(tt, emptyScreen, "^p Commands")
 
 	// Pressing Ctrl+R with nothing saved explains how to populate the store.
 	emptyApp.openSwitcher()

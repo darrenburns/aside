@@ -123,6 +123,9 @@ func (m lineMap) mapRange(r LineRange) (mapped LineRange, exact, ok bool) {
 // and connected to the card. An inexact one only positions the card after the
 // code that replaced them; the card carries the original code.
 func (a *Aside) placeAnchor(anchor ReviewAnchor) (placed ReviewAnchor, exact, ok bool) {
+	if anchor.IsFile() {
+		return anchor, anchor.Snapshot == a.review.Current, true
+	}
 	old, new := anchor.Ranges()
 	if a.compareFrom == "" {
 		if anchor.Snapshot == a.review.Current {

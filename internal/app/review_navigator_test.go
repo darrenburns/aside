@@ -437,10 +437,22 @@ func TestReviewNavigatorConversationRows(tt *testing.T) {
 		}
 	}
 
+	// File groups are separated by a blank row, and the open file header carries the active bar.
+	require.Contains(tt, sidebar, "▎alpha.go")
+	alphaLines := strings.Split(sidebar, "\n")
+	blankBeforeBeta := false
+	for i := 1; i < len(alphaLines); i++ {
+		if strings.Contains(alphaLines[i], "beta.go") && strings.TrimSpace(alphaLines[i-1]) == "" {
+			blankBeforeBeta = true
+			break
+		}
+	}
+	require.True(tt, blankBeforeBeta, "file sections must be separated by a blank row:\n%s", sidebar)
+
 	// Narrow width sheds right-pinned status/outdated words before crushing summaries or replies,
 	// and never leaves a dangling middle-dot separator before the ellipsis.
 	a.termWidth.Set(72)
-	narrowSidebar := sidebarOf(72, 26)
+	narrowSidebar := sidebarOf(72, 28)
 	require.NotContains(tt, narrowSidebar, "old L2 · ")
 	require.Contains(tt, narrowSidebar, "old L2…")
 	require.Contains(tt, narrowSidebar, "↳ you:")
