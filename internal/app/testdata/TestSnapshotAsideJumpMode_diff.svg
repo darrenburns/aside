@@ -1067,10 +1067,8 @@
   <rect x="461.6" y="164.8" width="8.4" height="19.6" fill="#102327"/>
   <rect x="470.0" y="164.8" width="8.4" height="19.6" fill="#102327"/>
   <rect x="478.4" y="164.8" width="8.4" height="19.6" fill="#102327"/>
-  <rect x="486.8" y="164.8" width="8.4" height="19.6" fill="#102327"/>
-  <rect x="495.2" y="164.8" width="8.4" height="19.6" fill="#04070A"/>
-  <rect x="503.6" y="164.8" width="8.4" height="19.6" fill="#102327"/>
-  <rect x="512.0" y="164.8" width="8.4" height="19.6" fill="#04070A"/>
+  <rect x="486.8" y="164.8" width="16.8" height="19.6" fill="#102327"/>
+  <rect x="503.6" y="164.8" width="16.8" height="19.6" fill="#102327"/>
   <rect x="520.4" y="164.8" width="8.4" height="19.6" fill="#102327"/>
   <rect x="528.8" y="164.8" width="8.4" height="19.6" fill="#102327"/>
   <rect x="537.2" y="164.8" width="8.4" height="19.6" fill="#102327"/>
@@ -1137,6 +1135,8 @@
   <text x="310.4" y="174.6" fill="#2D9174">+</text>
   <text x="360.8" y="174.6" class="bold" fill="#30987F">return</text>
   <text x="419.6" y="174.6" fill="#2D9174">&#34;Hello,</text>
+  <text x="495.2" y="174.6" fill="#2D9174" text-anchor="middle">世</text>
+  <text x="512.0" y="174.6" fill="#2D9174" text-anchor="middle">界</text>
   <text x="520.4" y="174.6" fill="#2D9174">&#34;</text>
   <rect x="8.0" y="184.4" width="8.4" height="19.6" fill="#142231"/>
   <rect x="16.4" y="184.4" width="8.4" height="19.6" fill="#142230"/>

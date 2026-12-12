@@ -6,8 +6,8 @@ require (
 	github.com/adrg/xdg v0.5.3
 	github.com/alecthomas/chroma/v2 v2.23.1
 	github.com/charmbracelet/x/ansi v0.11.3
-	github.com/darrenburns/terma v0.29.0
-	github.com/darrenburns/ultraviolet v0.0.0-20261012170537-2684fdbe5bed
+	github.com/darrenburns/terma v0.30.0
+	github.com/darrenburns/ultraviolet v0.0.0-20261209235208-81f961b15692
 	github.com/gofrs/flock v0.12.1
 	github.com/modelcontextprotocol/go-sdk v1.0.0
 	github.com/stretchr/testify v1.12.1
