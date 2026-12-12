@@ -79,6 +79,27 @@ type lexerHints struct {
 	// cppSources reports that the same change contains C++ sources, so a
 	// bare .h header is more likely C++ than C.
 	cppSources bool
+	matches    lexerMatchCache
+}
+
+// Chroma tries every registered filename glob, including backup suffixes,
+// on each Match. Only the raw basename match is stable across snapshots:
+// shebangs and language overrides must still use the current file's hints.
+type lexerMatchCache map[string]chroma.Lexer
+
+func (cache lexerMatchCache) match(base string) chroma.Lexer {
+	if lexer, ok := cache[base]; ok {
+		return lexer
+	}
+	lexer := lexers.Match(base)
+	if cache != nil && len(base) <= 255 {
+		if len(cache) >= 512 {
+			clear(cache)
+		}
+		// The name may be a substring of an entire diff.
+		cache[strings.Clone(base)] = lexer
+	}
+	return lexer
 }
 
 // lexerHintTextBytes is how much of a file content detection looks at.
@@ -130,7 +151,7 @@ func lexerForPath(name string, hints lexerHints) chroma.Lexer {
 		}
 	}
 	if lexer == nil {
-		lexer = lexers.Match(name)
+		lexer = hints.matches.match(base)
 	}
 	if lexer == nil || lexer.Config().Name == "plaintext" {
 		if found := lexerForShebang(hints.text); found != nil {

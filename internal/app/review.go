@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type ReviewSnapshot struct {
 	Diff      string         `json:"diff,omitempty"`
 	DiffBlob  string         `json:"diff_blob,omitempty"`
 	Base      string         `json:"base"`
+	MergeBase string         `json:"merge_base,omitempty"` // PR comparison base, distinct from the base branch tip.
 	Head      string         `json:"head"`
 	Files     []string       `json:"files,omitempty"`
 	FilesBlob string         `json:"files_blob,omitempty"`
@@ -34,6 +36,8 @@ type ReviewSnapshot struct {
 	Omitted []OmittedDiff `json:"omitted,omitempty"`
 	// blobs holds captured text until Open writes it to the store.
 	blobs map[string][]byte
+	// started precedes the first repository read, including ref resolution.
+	started time.Time
 }
 
 // LineRange is an inclusive range of source lines on one diff side. The zero
@@ -159,6 +163,9 @@ type Review struct {
 	// History lists snapshot IDs in the order they became current.
 	History []string  `json:"history,omitempty"`
 	Updated time.Time `json:"updated,omitzero"`
+	// LastCapture advances on every successful capture, even when revisiting
+	// an old snapshot. Comment edits leave it untouched.
+	LastCapture time.Time `json:"last_capture,omitzero"`
 	// Show is set only in open responses when show pulled the review up in Aside's UI.
 	Show *ShowResult `json:"show,omitempty"`
 }
@@ -349,6 +356,19 @@ func (s ReviewStore) snapshotDocument(snap ReviewSnapshot) (*DiffDocument, error
 	return parseUnifiedDiff(diff)
 }
 
+var errCaptureSuperseded = errors.New("another capture updated this review. Please retry")
+
+// Read Git and GitHub outside the writer lock. If another capture published
+// during the read, sample the source again, including its live fingerprint.
+// Bound retries so a busy review can't keep an open request running forever.
+func retryCapture(open func() (*Review, error)) (*Review, error) {
+	r, err := open()
+	if errors.Is(err, errCaptureSuperseded) {
+		return open()
+	}
+	return r, err
+}
+
 func (s ReviewStore) Open(repo, title, source string, snapshot ReviewSnapshot) (*Review, error) {
 	return s.openWithID(digest(repo+"\x00"+source), repo, title, source, nil, snapshot)
 }
@@ -361,6 +381,11 @@ func (s ReviewStore) OpenPR(repo, title string, pr PRMeta, snapshot ReviewSnapsh
 }
 
 func (s ReviewStore) openWithID(id, repo, title, source string, pr *PRMeta, snapshot ReviewSnapshot) (*Review, error) {
+	started := snapshot.started
+	if started.IsZero() {
+		started = time.Now().UTC()
+	}
+	snapshot.started = time.Time{}
 	if _, err := snapshotDocument(snapshot); err != nil {
 		return nil, err
 	}
@@ -393,6 +418,13 @@ func (s ReviewStore) openWithID(id, repo, title, source string, pr *PRMeta, snap
 		snapshot.Captured = time.Now().UTC().Format(time.RFC3339)
 	}
 	r, err := s.Update(id, &Review{Version: 1, ID: id, Repo: repo, Title: title, Source: source, PR: pr, Snapshots: map[string]ReviewSnapshot{}, Threads: []ReviewThread{}}, func(r *Review) error {
+		now := time.Now().UTC()
+		// Compare under the cross-process lock. Retry if the clock rolled
+		// back during this read, but don't let an old future date block opens.
+		if now.Before(started) || (r.LastCapture.After(started) && !r.LastCapture.After(now)) {
+			return errCaptureSuperseded
+		}
+		r.LastCapture = now
 		r.Title = title
 		if pr != nil {
 			prCopy := *pr
@@ -409,8 +441,9 @@ func (s ReviewStore) openWithID(id, repo, title, source string, pr *PRMeta, snap
 		if existing, ok := r.Snapshots[snapshot.ID]; ok {
 			// Same diff: keep the first capture time, fill in newly available text.
 			snapshot.Captured = existing.Captured
-			if len(existing.Contents) > 0 && len(snapshot.Contents) == 0 {
-				snapshot.Contents = existing.Contents
+			snapshot.Contents = mergeSnapshotContents(existing.Contents, snapshot.Contents)
+			if snapshot.MergeBase == "" {
+				snapshot.MergeBase = existing.MergeBase
 			}
 			if existing.FilesBlob != "" && snapshot.FilesBlob == "" {
 				snapshot.FilesBlob = existing.FilesBlob
@@ -438,6 +471,31 @@ func (s ReviewStore) openWithID(id, repo, title, source string, pr *PRMeta, snap
 	}
 	return r, nil
 }
+
+// A remote PR or a file changing mid-capture can make just part of the
+// snapshot unavailable. Keep each successful capture for the same diff.
+func mergeSnapshotContents(stored, fresh []SnapshotFile) []SnapshotFile {
+	if len(stored) == 0 {
+		return fresh
+	}
+	if len(fresh) == 0 {
+		return stored
+	}
+	byPath := make(map[string]int, len(stored))
+	for i, file := range stored {
+		byPath[file.Path] = i
+	}
+	for _, file := range fresh {
+		if i, ok := byPath[file.Path]; !ok {
+			byPath[file.Path] = len(stored)
+			stored = append(stored, file)
+		} else if stored[i].Missing != "" {
+			stored[i] = file
+		}
+	}
+	return stored
+}
+
 func (s ReviewStore) List(repo string) ([]*Review, error) {
 	entries, err := os.ReadDir(s.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -554,7 +612,10 @@ func unreadThreads(r *Review, seen int) (n int, latest time.Time) {
 	return n, latest
 }
 
-func threadHasDraftReply(thread ReviewThread) bool {
+func (thread ReviewThread) hasDraft() bool {
+	if !thread.Submitted {
+		return len(thread.Messages) > 0
+	}
 	for _, m := range thread.Messages {
 		if m.Draft {
 			return true
@@ -563,10 +624,25 @@ func threadHasDraftReply(thread ReviewThread) bool {
 	return false
 }
 
+// Older stores can contain multiple unfinished replies, interleaved with
+// newer agent messages. Edit the private text together as one reply.
+func (thread ReviewThread) drafts() []ReviewMessage {
+	if !thread.Submitted {
+		return thread.Messages
+	}
+	var drafts []ReviewMessage
+	for _, m := range thread.Messages {
+		if m.Draft {
+			drafts = append(drafts, m)
+		}
+	}
+	return drafts
+}
+
 // unreadAt reports whether an agent changed thread after the seen revision,
 // and when.
 func unreadAt(r *Review, thread ReviewThread, seen int) (time.Time, bool) {
-	if !thread.Submitted || thread.Revision <= seen || thread.Status == "resolved" || thread.PendingReopen || len(thread.Messages) == 0 || threadHasDraftReply(thread) {
+	if !thread.Submitted || thread.Revision <= seen || thread.Status == "resolved" || thread.PendingReopen || len(thread.Messages) == 0 || thread.hasDraft() {
 		return time.Time{}, false
 	}
 	if thread.lastActor() == localUser {
@@ -581,16 +657,8 @@ func snapshotDocument(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	return parseUnifiedDiff(snapshot.Diff)
 }
 
-// anchorForFile anchors a comment to a whole file in a snapshot (changed,
+// anchorForFileDoc anchors a comment to a whole file in a snapshot (changed,
 // unchanged, deleted, or binary) without line coordinates or quoted text.
-func anchorForFile(snapshot ReviewSnapshot, path string, fileExists func() (bool, error)) (ReviewAnchor, error) {
-	doc, err := snapshotDocument(snapshot)
-	if err != nil {
-		return ReviewAnchor{}, err
-	}
-	return anchorForFileDoc(snapshot.ID, doc, path, fileExists)
-}
-
 func anchorForFileDoc(snapshotID string, doc *DiffDocument, path string, fileExists func() (bool, error)) (ReviewAnchor, error) {
 	if strings.TrimSpace(path) == "" || strings.ContainsAny(path, "\r\n\x1b") {
 		return ReviewAnchor{}, errors.New("invalid file path")
@@ -634,7 +702,10 @@ func anchorForDoc(snapshotID string, doc *DiffDocument, path, side string, start
 	if (side != "old" && side != "new") || start < 1 || end < start || end-start > 500 {
 		return ReviewAnchor{}, errors.New("invalid side or line range (maximum 501 lines)")
 	}
-	lines := map[int]string{}
+	// The status bar asks for this on every selection. Only track requested
+	// lines, keeping blank lines distinct from uncovered gaps in the diff.
+	quote := make([]string, end-start+1)
+	found := make([]bool, len(quote))
 	for _, file := range doc.Files {
 		if file.DisplayPath != path {
 			continue
@@ -643,22 +714,38 @@ func anchorForDoc(snapshotID string, doc *DiffDocument, path, side string, start
 			return ReviewAnchor{}, errors.New("binary files cannot have line comments")
 		}
 		for _, hunk := range file.Hunks {
-			for _, line := range hunk.Lines {
+			first := hunk.NewStart
+			if side == "old" {
+				first = hunk.OldStart
+			}
+			// Each row advances this side by at most one. Opposite-side
+			// edits can only push the requested line farther into the hunk.
+			offset := 0
+			if first > 0 {
+				offset = max(0, start-first)
+			}
+			for i := offset; i < len(hunk.Lines); i++ {
+				line := hunk.Lines[i]
 				number := line.NewLine
 				if side == "old" {
 					number = line.OldLine
 				}
-				if number > 0 {
-					lines[number] = line.Content
+				if number >= start && number <= end {
+					quote[number-start], found[number-start] = line.Content, true
+				}
+				if number >= end {
+					break
 				}
 			}
 		}
 	}
-	var quote []string
 	var all []string
-	for n := start; n <= end; n++ {
-		value, ok := lines[n]
-		if !ok && fullText != nil {
+	for i, ok := range found {
+		if ok {
+			continue
+		}
+		n := start + i
+		if fullText != nil {
 			if all == nil {
 				text, err := fullText()
 				if err != nil {
@@ -667,13 +754,11 @@ func anchorForDoc(snapshotID string, doc *DiffDocument, path, side string, start
 				all = text
 			}
 			if n <= len(all) {
-				value, ok = all[n-1], true
+				quote[i] = all[n-1]
+				continue
 			}
 		}
-		if !ok {
-			return ReviewAnchor{}, fmt.Errorf("%s line %d is outside this diff snapshot", side, n)
-		}
-		quote = append(quote, value)
+		return ReviewAnchor{}, fmt.Errorf("%s line %d is outside this diff snapshot", side, n)
 	}
 	a := ReviewAnchor{Snapshot: snapshotID, Path: path, Side: side, Start: start, End: end, Quote: strings.Join(quote, "\n")}
 	a.ID = digest(fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d", a.Snapshot, path, side, start, end))
@@ -691,27 +776,9 @@ func (f fileText) side(side string) func() ([]string, error) {
 	return func() ([]string, error) { return f(side) }
 }
 
-// anchorForRanges anchors any lines of a diff. A range on only one side is an
+// anchorForRangesDoc anchors any lines of a diff. A range on only one side is an
 // ordinary one-sided anchor; ranges on both sides must lie in one hunk, and the
 // quote is that stretch of the hunk with its " ", "-" and "+" markers.
-func anchorForRanges(snapshot ReviewSnapshot, path string, old, new LineRange, text fileText) (ReviewAnchor, error) {
-	switch {
-	case old.valid() && new == (LineRange{}):
-		return anchorFor(snapshot, path, "old", old.Start, old.End, text.side("old"))
-	case new.valid() && old == (LineRange{}):
-		return anchorFor(snapshot, path, "new", new.Start, new.End, text.side("new"))
-	case !old.valid() || !new.valid():
-		return ReviewAnchor{}, errors.New("invalid line range")
-	case old.End-old.Start > 500 || new.End-new.Start > 500:
-		return ReviewAnchor{}, errors.New("invalid line range (maximum 501 lines per side)")
-	}
-	doc, err := snapshotDocument(snapshot)
-	if err != nil {
-		return ReviewAnchor{}, err
-	}
-	return anchorForRangesDoc(snapshot.ID, doc, path, old, new, text)
-}
-
 func anchorForRangesDoc(snapshotID string, doc *DiffDocument, path string, old, new LineRange, text fileText) (ReviewAnchor, error) {
 	switch {
 	case old.valid() && new == (LineRange{}):
@@ -723,6 +790,9 @@ func anchorForRangesDoc(snapshotID string, doc *DiffDocument, path string, old, 
 	case old.End-old.Start > 500 || new.End-new.Start > 500:
 		return ReviewAnchor{}, errors.New("invalid line range (maximum 501 lines per side)")
 	}
+	// The first hunk touching either range must contain both in full.
+	oldSeen := make([]bool, old.End-old.Start+1)
+	newSeen := make([]bool, new.End-new.Start+1)
 	for _, file := range doc.Files {
 		if file.DisplayPath != path {
 			continue
@@ -731,11 +801,16 @@ func anchorForRangesDoc(snapshotID string, doc *DiffDocument, path string, old, 
 			return ReviewAnchor{}, errors.New("binary files cannot have line comments")
 		}
 		for _, hunk := range file.Hunks {
-			oldSeen, newSeen := map[int]bool{}, map[int]bool{}
 			first, last := -1, -1
 			for i, line := range hunk.Lines {
-				oldSeen[line.OldLine], newSeen[line.NewLine] = true, true
-				if old.contains(line.OldLine) || new.contains(line.NewLine) {
+				inOld, inNew := old.contains(line.OldLine), new.contains(line.NewLine)
+				if inOld {
+					oldSeen[line.OldLine-old.Start] = true
+				}
+				if inNew {
+					newSeen[line.NewLine-new.Start] = true
+				}
+				if inOld || inNew {
 					if first < 0 {
 						first = i
 					}
@@ -745,21 +820,25 @@ func anchorForRangesDoc(snapshotID string, doc *DiffDocument, path string, old, 
 			if first < 0 {
 				continue
 			}
-			for n := old.Start; n <= old.End; n++ {
-				if !oldSeen[n] {
-					return ReviewAnchor{}, fmt.Errorf("old line %d is not in the same hunk as the rest of the range", n)
+			for i, seen := range oldSeen {
+				if !seen {
+					return ReviewAnchor{}, fmt.Errorf("old line %d is not in the same hunk as the rest of the range", old.Start+i)
 				}
 			}
-			for n := new.Start; n <= new.End; n++ {
-				if !newSeen[n] {
-					return ReviewAnchor{}, fmt.Errorf("new line %d is not in the same hunk as the rest of the range", n)
+			for i, seen := range newSeen {
+				if !seen {
+					return ReviewAnchor{}, fmt.Errorf("new line %d is not in the same hunk as the rest of the range", new.Start+i)
 				}
 			}
-			var quote []string
-			for _, line := range hunk.Lines[first : last+1] {
-				quote = append(quote, diffLineMarker(line.Kind)+line.Content)
+			var quote strings.Builder
+			for i, line := range hunk.Lines[first : last+1] {
+				if i > 0 {
+					quote.WriteByte('\n')
+				}
+				quote.WriteString(diffLineMarker(line.Kind))
+				quote.WriteString(line.Content)
 			}
-			a := ReviewAnchor{Snapshot: snapshotID, Path: path, Side: "both", Old: old, New: new, Quote: strings.Join(quote, "\n")}
+			a := ReviewAnchor{Snapshot: snapshotID, Path: path, Side: "both", Old: old, New: new, Quote: quote.String()}
 			a.ID = digest(fmt.Sprintf("%s\x00%s\x00both\x00%d\x00%d\x00%d\x00%d", a.Snapshot, path, old.Start, old.End, new.Start, new.End))
 			return a, nil
 		}
@@ -805,15 +884,15 @@ type AnnotationInput struct {
 	Body  string `json:"body"`
 }
 
-func (in AnnotationInput) anchor(snapshot ReviewSnapshot, text fileText, fileExists func() (bool, error)) (ReviewAnchor, error) {
+func (in AnnotationInput) anchor(doc *DiffDocument, text fileText, fileExists func() (bool, error)) (ReviewAnchor, error) {
 	if in.Side == "file" {
 		if in.Start != 0 || in.End != 0 || in.Old != nil || in.New != nil {
 			return ReviewAnchor{}, errors.New("file comments cannot include line ranges")
 		}
-		return anchorForFile(snapshot, in.Path, fileExists)
+		return anchorForFileDoc(in.Snapshot, doc, in.Path, fileExists)
 	}
 	if in.Old == nil && in.New == nil {
-		return anchorFor(snapshot, in.Path, in.Side, in.Start, in.End, text.side(in.Side))
+		return anchorForDoc(in.Snapshot, doc, in.Path, in.Side, in.Start, in.End, text.side(in.Side))
 	}
 	if in.Start != 0 || in.End != 0 || (in.Side != "" && in.Side != "both") {
 		return ReviewAnchor{}, errors.New("give either side/start/end or old/new ranges, not both")
@@ -825,7 +904,7 @@ func (in AnnotationInput) anchor(snapshot ReviewSnapshot, text fileText, fileExi
 	if in.New != nil {
 		new = *in.New
 	}
-	return anchorForRanges(snapshot, in.Path, old, new, text)
+	return anchorForRangesDoc(in.Snapshot, doc, in.Path, old, new, text)
 }
 
 // annotationFor describes an existing anchor in the input form that recreates it.
@@ -862,6 +941,10 @@ func (s ReviewStore) PublishWalkthrough(id, author string, wt *WalkthroughInput,
 		var steps []WalkthroughStep
 		var wtSnapshot string
 		seenBatch := map[string]bool{}
+		// Reuse the immutable diff for consecutive annotations. Retain only
+		// one parsed snapshot even if a batch spans a long review history.
+		var doc *DiffDocument
+		var docSnapshot string
 		for _, input := range annotations {
 			if err := validMessage(author, input.Body); err != nil {
 				return err
@@ -890,15 +973,15 @@ func (s ReviewStore) PublishWalkthrough(id, author string, wt *WalkthroughInput,
 					return errors.New("walkthrough annotations must all target the same snapshot")
 				}
 			}
-			if snap.Diff == "" && snap.DiffBlob != "" {
-				diff, err := s.snapshotDiff(snap)
+			if doc == nil || snap.ID != docSnapshot {
+				parsed, err := s.snapshotDocument(snap)
 				if err != nil {
 					return err
 				}
-				snap.Diff = diff
+				doc, docSnapshot = parsed, snap.ID
 			}
-			anchor, err := input.anchor(snap, func(side string) ([]string, error) {
-				return s.FileLines(r, snap.ID, input.Path, side)
+			anchor, err := input.anchor(doc, func(side string) ([]string, error) {
+				return s.fileLinesWithDoc(r, snap.ID, input.Path, side, doc)
 			}, func() (bool, error) {
 				return s.FileExists(r, snap.ID, input.Path)
 			})
@@ -989,7 +1072,8 @@ func (s ReviewStore) SetStatus(id, threadID, status, actor string) (*Review, err
 		return errors.New("thread not found")
 	})
 }
-// DraftReply appends a local draft reply without advancing the thread's
+
+// DraftReply starts a local draft reply without advancing the thread's
 // agent-visible revision until Submit runs.
 func (s ReviewStore) DraftReply(id, threadID, author, body string) (*Review, error) {
 	if err := validMessage(author, body); err != nil {
@@ -998,6 +1082,9 @@ func (s ReviewStore) DraftReply(id, threadID, author, body string) (*Review, err
 	return s.Update(id, nil, func(r *Review) error {
 		for i := range r.Threads {
 			if r.Threads[i].ID == threadID {
+				if r.Threads[i].hasDraft() {
+					return errors.New("a draft already exists on this thread; edit it instead")
+				}
 				r.Threads[i].Messages = append(r.Threads[i].Messages, ReviewMessage{
 					Author: author,
 					Body:   strings.TrimSpace(body),
@@ -1086,26 +1173,28 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 	return s.Update(id, nil, func(r *Review) error {
 		nextRev := r.Revision + 1
 		for i := range r.Threads {
-			changed := false
-			if !r.Threads[i].Submitted {
-				r.Threads[i].Submitted = true
-				changed = true
+			thread := &r.Threads[i]
+			if thread.Submitted && !thread.PendingReopen && !thread.hasDraft() {
+				continue
 			}
-			if r.Threads[i].PendingReopen {
-				r.Threads[i].PendingReopen = false
-				r.Threads[i].Status = "open"
-				changed = true
-			}
-			for j := range r.Threads[i].Messages {
-				if r.Threads[i].Messages[j].Draft {
-					r.Threads[i].Messages[j].Draft = false
-					changed = true
+			if thread.Submitted {
+				drafts := thread.drafts()
+				if len(drafts) > 1 {
+					return fmt.Errorf("multiple pending replies on %s · press e to review and save them together", singleLine(thread.Anchor.Path))
+				}
+				// Publish after any agent messages received while composing.
+				if len(drafts) == 1 {
+					drafts[0].Draft = false
+					thread.Messages = append(submittedThread(*thread).Messages, drafts[0])
+				}
+				if thread.Status == "resolved" || thread.PendingReopen {
+					thread.Status = "open"
 				}
 			}
-			if changed {
-				r.Threads[i].Revision = nextRev
-				r.Threads[i].UpdatedBy = localUser
-			}
+			thread.Submitted = true
+			thread.PendingReopen = false
+			thread.Revision = nextRev
+			thread.UpdatedBy = localUser
 		}
 		return nil
 	})
@@ -1114,43 +1203,55 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 // Drafts are private to the Aside user until submission, so they can be
 // rewritten or removed. Submitted messages are immutable: an agent may have read them.
 func (s ReviewStore) EditDraft(id, threadID, body string) (*Review, error) {
-	if err := validMessage(localUser, body); err != nil {
-		return nil, err
-	}
-	return s.Update(id, nil, func(r *Review) error {
-		i, err := draftIndex(r, threadID)
-		if err != nil {
-			return err
-		}
-		messages := r.Threads[i].Messages
-		messages[len(messages)-1].Body = strings.TrimSpace(body)
-		r.Threads[i].Revision = r.Revision + 1
-		r.Threads[i].UpdatedBy = localUser
-		return nil
-	})
+	return s.updateDraft(id, threadID, nil, &body)
 }
+
 func (s ReviewStore) DiscardDraft(id, threadID string) (*Review, error) {
-	return s.Update(id, nil, func(r *Review) error {
-		i, err := draftIndex(r, threadID)
-		if err != nil {
-			return err
+	return s.updateDraft(id, threadID, nil, nil)
+}
+
+// updateDraft checks the text that was shown to the user under the store
+// lock. A nil replacement discards just that draft. A new agent message may
+// change the thread revision without invalidating the edit.
+func (s ReviewStore) updateDraft(id, threadID string, original []ReviewMessage, replacement *string) (*Review, error) {
+	if replacement != nil {
+		if err := validMessage(localUser, *replacement); err != nil {
+			return nil, err
 		}
-		r.Threads = append(r.Threads[:i], r.Threads[i+1:]...)
-		return nil
+	}
+	return s.Update(id, nil, func(r *Review) error {
+		for i := range r.Threads {
+			thread := &r.Threads[i]
+			if thread.ID != threadID {
+				continue
+			}
+			drafts := thread.drafts()
+			if len(drafts) == 0 {
+				return errors.New("this comment was already submitted; reply to it instead")
+			}
+			if original != nil && !slices.Equal(original, drafts) {
+				return errors.New("draft changed elsewhere; refresh before editing or discarding")
+			}
+			if thread.Submitted {
+				thread.Messages = submittedThread(*thread).Messages
+				if replacement != nil {
+					reply := drafts[0]
+					reply.Body = strings.TrimSpace(*replacement)
+					thread.Messages = append(thread.Messages, reply)
+				}
+			} else if replacement == nil {
+				r.Threads = append(r.Threads[:i], r.Threads[i+1:]...)
+			} else {
+				thread.Messages[0].Body = strings.TrimSpace(*replacement)
+				thread.Revision = r.Revision + 1
+				thread.UpdatedBy = localUser
+			}
+			return nil
+		}
+		return errors.New("draft not found; it may have been discarded elsewhere")
 	})
 }
-func draftIndex(r *Review, threadID string) (int, error) {
-	for i, thread := range r.Threads {
-		if thread.ID != threadID {
-			continue
-		}
-		if thread.Submitted {
-			return 0, errors.New("this comment was already submitted; reply to it instead")
-		}
-		return i, nil
-	}
-	return 0, errors.New("draft not found; it may have been discarded elsewhere")
-}
+
 func feedbackThreads(r *Review, after int) []ReviewThread {
 	threads := []ReviewThread{}
 	for _, thread := range r.Threads {

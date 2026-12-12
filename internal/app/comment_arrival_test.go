@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/darrenburns/aside/motion"
 	t "github.com/darrenburns/terma"
 	uv "github.com/darrenburns/ultraviolet"
 	"github.com/stretchr/testify/require"
@@ -208,8 +209,8 @@ func TestCommentArrivalProvidersReturnRestingAtBoundariesAcrossThemes(tt *testin
 			anim: t.NewAnimation(t.AnimationConfig[float64]{From: 0, To: 1, Duration: commentArrivalDuration}),
 		}
 		arrival.anim.Start()
-		bp := prismBorderProvider{arrival: arrival, theme: theme, resting: restingBorder}
-		np := prismNavBgProvider{arrival: arrival, theme: theme, base: theme.Background}
+		bp := motion.Prism(arrival.anim, restingBorder, theme)
+		np := motion.PrismWash(arrival.anim, theme.Background, theme)
 
 		// At p=0, border and nav start smoothly at resting colors.
 		require.Equal(tt, restingBorder.Hex(), bp.ColorAt(70, 10, 10, 0).Hex(), name)

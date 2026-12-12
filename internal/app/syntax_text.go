@@ -121,7 +121,15 @@ func (a *Aside) fileSyntax(file *DiffFile) *fileSyntax {
 			hintLines = nil
 		}
 	}
-	syntax := &fileSyntax{lexer: lexerForPath(name, lexerHints{text: hintText(hintLines), cppSources: a.hasCPPSources()})}
+	if a.lexerMatches == nil {
+		a.lexerMatches = make(lexerMatchCache)
+	}
+	hints := lexerHints{
+		text:       hintText(hintLines),
+		cppSources: strings.HasSuffix(name, ".h") && a.hasCPPSources(),
+		matches:    a.lexerMatches,
+	}
+	syntax := &fileSyntax{lexer: lexerForPath(name, hints)}
 	if syntax.lexer == nil {
 		return syntax
 	}

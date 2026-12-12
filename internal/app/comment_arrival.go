@@ -1,9 +1,9 @@
 package app
 
 import (
-	"math"
 	"time"
 
+	"github.com/darrenburns/aside/motion"
 	t "github.com/darrenburns/terma"
 )
 
@@ -66,7 +66,7 @@ func (a *Aside) recordArrivingThreads(prev, next *Review) {
 
 func (a *Aside) startThreadArrival(threadID string, firstNewMessage int) {
 	w := a.workspace
-	if w == nil || threadID == "" {
+	if a.reducedMotion || w == nil || threadID == "" {
 		return
 	}
 	if w.arrivals == nil {
@@ -120,115 +120,11 @@ func (a *Aside) arrivalFor(threadID string) *threadArrival {
 	return arrival
 }
 
-// --- Prism Horizon Ripple geometry & easing ---
-
-func arrivalClamp01(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	if v > 1 {
-		return 1
-	}
-	return v
-}
-
-func arrivalSmoothstep(edge0, edge1, x float64) float64 {
-	u := arrivalClamp01((x - edge0) / (edge1 - edge0))
-	return u * u * (3 - 2*u)
-}
-
-func arrivalEaseOutCubic(x float64) float64 {
-	u := 1 - arrivalClamp01(x)
-	return 1 - u*u*u
-}
-
-// prismRadialDist computes an aspect-corrected elliptical distance from
-// (cxFrac, cyFrac) normalized to the box width so ripples expand smoothly on
-// both wide comment cards and compact 2-row sidebar items.
-func prismRadialDist(w, h, x, y int, cxFrac, cyFrac float64) float64 {
-	const cellAspect = 2.15
-	fw := math.Max(1, float64(w-1))
-	fh := math.Max(1, float64(h-1))
-	dx := (float64(x) - cxFrac*fw) / fw
-	dy := (float64(y) - cyFrac*fh) * (cellAspect * 0.52) / fw
-	return math.Hypot(dx, dy)
-}
-
-// --- ColorProviders (paint-only reactive) ---
-
-// arrivalBorderColor returns the animated Prism Horizon Ripple border provider
-// while a thread is arriving, or the plain resting color otherwise.
 func arrivalBorderColor(theme t.ThemeData, resting t.Color, arrival *threadArrival) t.ColorProvider {
 	if arrival == nil {
 		return resting
 	}
-	return prismBorderProvider{arrival: arrival, theme: theme, resting: resting}
-}
-
-type prismBorderProvider struct {
-	arrival *threadArrival
-	theme   t.ThemeData
-	resting t.Color
-}
-
-func (p prismBorderProvider) IsSet() bool { return p.resting.IsSet() }
-
-func (p prismBorderProvider) ColorAt(width, height, x, y int) t.Color {
-	prog := p.arrival.progress()
-	if prog <= 0 || prog >= 1 {
-		return p.resting
-	}
-	d := prismRadialDist(width, height, x, y, 0.06, 0.20)
-	waveP := arrivalClamp01(prog / 0.82)
-	radius := arrivalEaseOutCubic(waveP) * 1.36
-	ringDist := d - radius
-	ring := math.Exp(-(ringDist * ringDist) / (2 * 0.13 * 0.13))
-	env := arrivalSmoothstep(0.0, 0.06, prog) * math.Pow(1.0-arrivalClamp01((prog-0.12)/0.88), 1.50)
-
-	inside := 1.0 - arrivalSmoothstep(radius-0.14, radius+0.10, d)
-	coreColor := p.theme.Primary.Blend(p.theme.Accent, arrivalClamp01(d*0.95))
-	waveColor := p.theme.Secondary
-	if !p.theme.IsLight {
-		waveColor = waveColor.Blend(p.theme.Text, 0.18)
-	}
-	c := p.resting.Blend(coreColor, inside*env*0.78)
-	return c.Blend(waveColor, ring*env*0.98)
-}
-
-type prismNavBgProvider struct {
-	arrival *threadArrival
-	theme   t.ThemeData
-	base    t.Color
-}
-
-func (p prismNavBgProvider) IsSet() bool { return p.base.IsSet() }
-
-func (p prismNavBgProvider) ColorAt(width, height, x, y int) t.Color {
-	prog := p.arrival.progress()
-	if prog <= 0 || prog >= 1 {
-		return p.base
-	}
-	d := prismRadialDist(width, height, x, y, 0.07, 0.35)
-	waveP := arrivalClamp01(prog / 0.80)
-	radius := arrivalEaseOutCubic(waveP) * 1.34
-
-	ringSigma := 0.11 + 0.06*waveP
-	ringDist := d - radius
-	ring := math.Exp(-(ringDist * ringDist) / (2 * ringSigma * ringSigma))
-	ringEnv := arrivalSmoothstep(0.0, 0.06, prog) * math.Pow(1.0-arrivalClamp01((prog-0.12)/0.88), 1.65)
-	ringColor := p.theme.Secondary.Blend(p.theme.Accent, 0.28*(1.0-waveP))
-
-	inside := 1.0 - arrivalSmoothstep(radius-0.16, radius+0.08, d)
-	coreRadial := math.Exp(-(d * d) / (2 * 0.65 * 0.65))
-	coreEnv := arrivalSmoothstep(0.0, 0.09, prog) * math.Pow(1.0-arrivalClamp01((prog-0.16)/0.84), 1.65)
-	coreColor := p.theme.Primary.Blend(p.theme.Accent, arrivalClamp01(d*1.15))
-
-	peakCore, peakRing := 0.42, 0.41
-	if p.theme.IsLight {
-		peakCore, peakRing = 0.30, 0.30
-	}
-	c := p.base.Blend(coreColor, inside*coreRadial*coreEnv*peakCore)
-	return c.Blend(ringColor, ring*ringEnv*peakRing)
+	return motion.Prism(arrival.anim, resting, theme)
 }
 
 // --- Zero-flicker content fade-in veil ---
@@ -288,8 +184,8 @@ func (f fadeBackdropProvider) ColorAt(width, height, x, y int) t.Color {
 	if f.cascade > 0 && height > 1 {
 		rowFrac = float64(y) / float64(height-1)
 	}
-	alpha := arrivalEaseOutCubic(arrivalClamp01((f.elapsed - rowFrac*f.cascade) / f.fadeDur))
-	veilAlpha := 1.0 - alpha
+	remaining := 1 - min(1, max(0, (f.elapsed-rowFrac*f.cascade)/f.fadeDur))
+	veilAlpha := remaining * remaining * remaining
 	if veilAlpha <= 0 {
 		return t.Color{}
 	}
@@ -335,7 +231,7 @@ func buildArrivalEntryColumn(id string, padding t.EdgeInsets, rows []t.Widget, t
 	if restingBg.IsSet() {
 		base = restingBg.BlendOver(theme.Background)
 	}
-	bgProvider := prismNavBgProvider{arrival: arrival, theme: theme, base: base}
+	bgProvider := motion.PrismWash(arrival.anim, base, theme)
 	if arrival.fadeDone {
 		return t.Column{
 			ID:       id,

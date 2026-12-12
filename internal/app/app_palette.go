@@ -9,7 +9,10 @@ import (
 	t "github.com/darrenburns/terma"
 )
 
-const paletteID = "aside-palette"
+const (
+	paletteID             = "aside-palette"
+	sidebarGradientsTitle = "Sidebar gradient"
+)
 
 func (a *Aside) openPalette() {
 	if a.editing.Peek() {
@@ -101,9 +104,9 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		add("Hide resolved comments", "H", a.toggleHideResolved)
 	}
 	if thread, ok := a.activeThreadData(); ok {
-		if !thread.Submitted {
-			add("Edit pending comment", "e", a.beginEditDraft)
-			add("Discard pending comment", "x", a.discardDraft)
+		if thread.hasDraft() {
+			add("Edit pending "+thread.draftLabel(), "e", a.beginEditDraft)
+			add("Discard pending "+thread.draftLabel(), "x", a.discardDraft)
 		}
 		if thread.Anchor.Snapshot != a.review.Current && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
 			if a.shownOutdated[thread.ID] {
@@ -217,7 +220,15 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		})
 	}
 	add("Cycle intraline style", "i", a.cycleIntraline)
-	items = append(items, t.CommandPaletteItem{Label: "Theme", Hint: "t", Action: a.openThemes})
+	items = append(items,
+		t.CommandPaletteItem{Label: "Theme", Hint: "t", Action: a.openThemes},
+		t.CommandPaletteItem{
+			Label:         "Sidebar gradient…",
+			FilterText:    "Sidebar gradient off theme",
+			ChildrenTitle: sidebarGradientsTitle,
+			Children:      a.sidebarGradientItems,
+		},
+	)
 	add("Save view settings as defaults", "", a.saveCurrentDefaults)
 	return items
 }
@@ -247,17 +258,73 @@ func (a *Aside) themeItems() []t.CommandPaletteItem {
 	group("Light themes", t.LightThemeNames())
 	return items
 }
+func (a *Aside) sidebarGradientItems() []t.CommandPaletteItem {
+	current := a.sidebarGradient.Peek()
+	selectGradient := func(name string) {
+		a.sidebarGradient.Set(name)
+		a.sidebarGradientPreview.Set("")
+		a.palette.Close()
+	}
+	items := []t.CommandPaletteItem{
+		{
+			Label:       "Follow app theme",
+			Description: "Use the current theme's colours",
+			Current:     current == sidebarGradientTheme,
+			Data:        sidebarGradientTheme,
+			Action:      func() { selectGradient(sidebarGradientTheme) },
+		},
+		{
+			Label:       "Sidebar gradient off",
+			Description: "Use the plain app background",
+			Current:     current == sidebarGradientOff,
+			Data:        sidebarGradientOff,
+			Action:      func() { selectGradient(sidebarGradientOff) },
+		},
+	}
+	group := func(label string, names []string) {
+		items = append(items, t.CommandPaletteItem{Divider: label})
+		for _, name := range names {
+			themeName := name
+			items = append(items, t.CommandPaletteItem{
+				Label:      themeDisplayName(themeName),
+				FilterText: themeName + " " + themeDisplayName(themeName),
+				Current:    themeName == current,
+				Data:       themeName,
+				Action:     func() { selectGradient(themeName) },
+			})
+		}
+	}
+	group("Dark themes", t.DarkThemeNames())
+	group("Light themes", t.LightThemeNames())
+	return items
+}
 func (a *Aside) previewTheme(item t.CommandPaletteItem) {
-	if a.palette.CurrentLevel().Title != "Themes" {
+	level := a.palette.CurrentLevel()
+	if level == nil {
 		a.dismissPalette()
 		return
 	}
-	if name, ok := item.Data.(string); ok {
-		a.beginThemePreview()
-		t.SetTheme(name)
+	switch level.Title {
+	case "Themes":
+		a.sidebarGradientPreview.Set("")
+		if name, ok := item.Data.(string); ok {
+			a.beginThemePreview()
+			t.SetTheme(name)
+		}
+	case sidebarGradientsTitle:
+		if a.themeBeforePreview != "" {
+			t.SetTheme(a.themeBeforePreview)
+			a.themeBeforePreview = ""
+		}
+		if name, ok := item.Data.(string); ok {
+			a.sidebarGradientPreview.Set(name)
+		}
+	default:
+		a.dismissPalette()
 	}
 }
 func (a *Aside) dismissPalette() {
+	a.sidebarGradientPreview.Set("")
 	if a.themeBeforePreview != "" {
 		t.SetTheme(a.themeBeforePreview)
 		a.themeBeforePreview = ""

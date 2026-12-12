@@ -839,6 +839,10 @@ func (a *Aside) show(w *workspace) {
 	}
 	if w.files == nil {
 		a.rebuildFiles()
+	} else if w.fileUnified != nil && w.sectionMode != a.displayMode() {
+		// Layout is shared, but each cached section only has rows for the
+		// layout in which it was built. Reuse both rendered files on return.
+		a.resectionActive(true)
 	}
 	if r, err := a.store.Read(w.review.ID); err == nil && r.Revision > w.review.Revision && !w.editing.Peek() {
 		a.apply(r)

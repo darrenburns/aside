@@ -57,6 +57,8 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 
 Comments stay private until submitted, render Markdown with highlighted code blocks, and keep their original quote if later snapshots make them outdated. Agents mark threads addressed; only you resolve them.
 
+If you leave a file while writing a reply, Aside saves the text as a pending reply. Return to the thread and press `e` to resume it, or press `x` twice to discard just that reply. Submitting a reply to a resolved thread reopens it. Save or cancel an open editor before submitting from another card.
+
 ## Agents & pane pairing
 
 - **MCP & CLI**: `aside mcp` exposes `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_wait`, `aside_reply`, and `aside_status` (mirrored by `aside review <op>`). One server handles every repo; append `--repo /path/to/project` to restrict it. See [skills/aside-review/SKILL.md](skills/aside-review/SKILL.md) for the schema and workflow.
@@ -67,7 +69,7 @@ Comments stay private until submitted, render Markdown with highlighted code blo
 
 Settings live in `aside/config.yaml` under the XDG config directory (`~/Library/Application Support` on macOS unless `XDG_CONFIG_HOME` is set). Flags override the file; `--no-config` ignores it.
 
-- **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, `patina`, `washi`, `alpenglow`, `dotonbori`, `night-city`, `skyline`, …), `intraline-style` (`background`, `underline`, `off`), `nerd-fonts` (`auto`, `true`, `false`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
+- **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, `patina`, `washi`, `alpenglow`, `dotonbori`, `night-city`, `skyline`, …), `sidebar-gradient` (`theme`, `off`, or any theme name), `intraline-style` (`background`, `underline`, `off`), `nerd-fonts` (`auto`, `true`, `false`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
 - **Store**: reviews live under `aside/reviews` in the XDG data directory. `ASIDE_DATA_DIR` overrides the location for the UI, CLI, and MCP server.
 
 Run `aside --help` for every flag.

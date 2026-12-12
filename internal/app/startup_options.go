@@ -67,6 +67,20 @@ func parseThemeName(value string) (string, error) {
 	return "", fmt.Errorf("invalid --theme value %q (available themes: %s)", value, strings.Join(t.ThemeNames(), ", "))
 }
 
+func parseSidebarGradient(value string) (string, error) {
+	normalized := normalizeCLIValue(value)
+	switch normalized {
+	case "", sidebarGradientTheme:
+		return sidebarGradientTheme, nil
+	case sidebarGradientOff:
+		return sidebarGradientOff, nil
+	}
+	if name, err := parseThemeName(normalized); err == nil {
+		return name, nil
+	}
+	return "", fmt.Errorf("invalid --sidebar-gradient value %q (expected %q, %q, or a theme name: %s)", value, sidebarGradientTheme, sidebarGradientOff, strings.Join(t.ThemeNames(), ", "))
+}
+
 func normalizeCLIValue(value string) string {
 	normalized := strings.TrimSpace(strings.ToLower(value))
 	normalized = strings.ReplaceAll(normalized, "_", "-")

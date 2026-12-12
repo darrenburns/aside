@@ -382,7 +382,11 @@ func alignFileRows(file *DiffFile, oldLines, newLines []string, hasOld, hasNew b
 // files use the captured text. Files outside the diff were unchanged, so they
 // are read from the snapshot's commit, which is immutable.
 func (s ReviewStore) FileLines(r *Review, snapshotID, path, side string) ([]string, error) {
-	lines, exists, inDiff, err := s.snapshotText(r, snapshotID, path, side)
+	return s.fileLinesWithDoc(r, snapshotID, path, side, nil)
+}
+
+func (s ReviewStore) fileLinesWithDoc(r *Review, snapshotID, path, side string, doc *DiffDocument) ([]string, error) {
+	lines, exists, inDiff, err := s.snapshotTextWithDoc(r, snapshotID, path, side, doc)
 	if err == nil && !exists && !inDiff {
 		err = fmt.Errorf("%s is not in this snapshot", path)
 	}
@@ -423,8 +427,8 @@ func (s ReviewStore) FileExists(r *Review, snapshotID, path string) (bool, error
 	if tree != "" {
 		specs = append(specs, tree+":"+path)
 	}
-	if snap.Base != "" && snap.Base != tree {
-		specs = append(specs, snap.Base+":"+path)
+	if base := snapshotOldTree(r, snap); base != "" && base != tree {
+		specs = append(specs, base+":"+path)
 	}
 	if len(specs) == 0 {
 		return false, nil
@@ -484,8 +488,12 @@ func (s ReviewStore) snapshotTextWithDoc(r *Review, snapshotID, path, side strin
 			return nil, false, false, err
 		}
 	}
+	var renamedTo string
 	for _, file := range doc.Files {
 		if file.DisplayPath != path {
+			if file.OldPath == path {
+				renamedTo = file.DisplayPath
+			}
 			continue
 		}
 		if (side == "old" && file.OldPath == "") || (side == "new" && file.NewPath == "") {
@@ -493,12 +501,22 @@ func (s ReviewStore) snapshotTextWithDoc(r *Review, snapshotID, path, side strin
 		}
 		return nil, false, true, errors.New("full text unavailable: snapshot predates stored text")
 	}
+	// A rename is stored under its destination. The old name is gone on
+	// the new side unless a separate entry above has reclaimed it.
+	if renamedTo != "" {
+		if side == "new" {
+			return []string{}, false, true, nil
+		}
+		if r.IsPR() && snap.MergeBase == "" {
+			return s.snapshotTextWithDoc(r, snapshotID, renamedTo, "old", doc)
+		}
+	}
 	if r.Repo == "" {
 		return nil, false, false, errors.New("full text unavailable: no local repository for this PR")
 	}
 	rev := snapshotTree(snap)
 	if side == "old" {
-		rev = snap.Base
+		rev = snapshotOldTree(r, snap)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -516,6 +534,18 @@ func (s ReviewStore) snapshotTextWithDoc(r *Review, snapshotID, path, side strin
 		return nil, true, false, errors.New("full text unavailable: binary file")
 	}
 	return splitLines(string(result.data)), true, false, nil
+}
+
+func snapshotOldTree(r *Review, snap ReviewSnapshot) string {
+	if !r.IsPR() {
+		return snap.Base
+	}
+	if snap.MergeBase != "" {
+		return snap.MergeBase
+	}
+	// For older and diff-only PR snapshots the base tip may have advanced
+	// independently. Files outside the PR diff agree with the head.
+	return snap.Head
 }
 
 // snapshotTree is the commit holding the snapshot's unchanged files.

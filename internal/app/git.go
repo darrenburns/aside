@@ -52,6 +52,17 @@ func repoRoot(dir string) (string, error) {
 	}
 	return filepath.EvalSymlinks(strings.TrimSpace(value))
 }
+
+// gitDiffArgs fixes the path prefixes and blank context markers that the
+// unified diff parser uses to identify files and count source lines.
+func gitDiffArgs(args ...string) []string {
+	return append([]string{
+		"-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false",
+		"diff", "--src-prefix=a/", "--dst-prefix=b/",
+		"--no-ext-diff", "--no-textconv", "--no-color",
+	}, args...)
+}
+
 func captureWorkingTree(repo string) (ReviewSnapshot, error) {
 	snap, _, err := captureWorkingTreeSinceWithFingerprint(repo, "")
 	return snap, err
@@ -69,13 +80,16 @@ func captureBranchWork(repo, baseRef string) (ReviewSnapshot, error) {
 }
 
 func captureBranchWorkWithFingerprint(repo, baseRef string) (ReviewSnapshot, string, error) {
+	started := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(context.Background(), gitActivityTimeout)
 	defer cancel()
 	base, err := runGit(ctx, repo, "merge-base", "--end-of-options", baseRef, "HEAD")
 	if err != nil {
 		return ReviewSnapshot{}, "", err
 	}
-	return captureWorkingTreeSinceWithFingerprint(repo, strings.TrimSpace(base))
+	snapshot, fingerprint, err := captureWorkingTreeSinceWithFingerprint(repo, strings.TrimSpace(base))
+	snapshot.started = started
+	return snapshot, fingerprint, err
 }
 
 // captureWorkingTreeSince compares the working tree with base, or HEAD when
@@ -86,6 +100,7 @@ func captureWorkingTreeSince(repo, base string) (ReviewSnapshot, error) {
 }
 
 func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, string, error) {
+	started := time.Now().UTC()
 	head, err := base, error(nil)
 	if head == "" {
 		headCtx, headCancel := context.WithTimeout(context.Background(), gitQuickTimeout)
@@ -110,7 +125,7 @@ func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, 
 	}
 
 	diffCtx, diffCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
-	diff, err := runGit(diffCtx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", head, "--")
+	diff, err := runGit(diffCtx, repo, gitDiffArgs("--find-renames", head, "--")...)
 	diffCancel()
 	if err != nil {
 		return ReviewSnapshot{}, "", err
@@ -153,7 +168,7 @@ func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, 
 
 	contentsCtx, contentsCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
 	defer contentsCancel()
-	snapshot := ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree"}
+	snapshot := ReviewSnapshot{Diff: diff, Base: head, Head: "working-tree", started: started}
 	snapshot, err = withContents(contentsCtx, repo, snapshot, contentSource{rev: head}, contentSource{worktree: true})
 	if err != nil {
 		return ReviewSnapshot{}, "", err
@@ -275,6 +290,7 @@ func withContents(ctx context.Context, repo string, snapshot ReviewSnapshot, old
 	return snapshot, nil
 }
 func captureRange(repo, base, head string) (ReviewSnapshot, error) {
+	started := time.Now().UTC()
 	resolve := func(ref string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), gitActivityTimeout)
 		defer cancel()
@@ -297,14 +313,14 @@ func captureRange(repo, base, head string) (ReviewSnapshot, error) {
 	}
 	b = strings.TrimSpace(b)
 	diffCtx, diffCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
-	diff, err := runGit(diffCtx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", b, h, "--")
+	diff, err := runGit(diffCtx, repo, gitDiffArgs("--find-renames", b, h, "--")...)
 	diffCancel()
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
 	contentsCtx, contentsCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
 	defer contentsCancel()
-	return withContents(contentsCtx, repo, ReviewSnapshot{Diff: diff, Base: b, Head: h}, contentSource{rev: b}, contentSource{rev: h})
+	return withContents(contentsCtx, repo, ReviewSnapshot{Diff: diff, Base: b, Head: h, started: started}, contentSource{rev: b}, contentSource{rev: h})
 }
 func openReview(store ReviewStore, dir, base, head, pr string) (*Review, error) {
 	if pr != "" && base != "" {
@@ -324,11 +340,13 @@ func openReview(store ReviewStore, dir, base, head, pr string) (*Review, error) 
 		if head == "" {
 			head = "HEAD"
 		}
-		snapshot, err := captureRange(repo, base, head)
-		if err != nil {
-			return nil, err
-		}
-		return store.Open(repo, base+" → "+head, "range:"+base+"..."+head, snapshot)
+		return retryCapture(func() (*Review, error) {
+			snapshot, err := captureRange(repo, base, head)
+			if err != nil {
+				return nil, err
+			}
+			return store.Open(repo, base+" → "+head, "range:"+base+"..."+head, snapshot)
+		})
 	}
 	return openLiveReview(store, repo, defaultLiveSource(repo))
 }
@@ -377,14 +395,23 @@ func openLiveReview(store ReviewStore, repo, source string) (*Review, error) {
 }
 
 func openLiveReviewWithFingerprint(store ReviewStore, repo, source string) (*Review, string, error) {
+	var fingerprint string
+	r, err := retryCapture(func() (*Review, error) {
+		r, fp, err := captureLiveReview(store, repo, source)
+		fingerprint = fp
+		return r, err
+	})
+	return r, fingerprint, err
+}
+
+func captureLiveReview(store ReviewStore, repo, source string) (*Review, string, error) {
 	if branch, base, ok := parseRefSource(source); ok {
-		fingerprint := liveFingerprint(repo, source)
 		snapshot, err := captureRange(repo, base, "refs/heads/"+branch)
 		if err != nil {
 			return nil, "", err
 		}
 		r, err := store.Open(repo, filepath.Base(repo)+" · "+branch+" since "+base, source, snapshot)
-		return r, fingerprint, err
+		return r, snapshot.Base + ".." + snapshot.Head, err
 	}
 	if base, ok := strings.CutPrefix(source, "branch:"); ok {
 		snapshot, fingerprint, err := captureBranchWorkWithFingerprint(repo, base)

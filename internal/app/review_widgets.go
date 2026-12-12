@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/darrenburns/aside/motion"
 	t "github.com/darrenburns/terma"
 )
 
@@ -197,7 +198,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
 		if a.largeDiffHidden(a.files[a.active]) {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = largeDiffPlaceholder{app: a, message: code}
@@ -228,6 +229,346 @@ func (a *Aside) embeddedScrollBridge(state *DiffViewState) func(localX, localY i
 		}
 		return viewportY, a.reviewViewportHeight, scrollY, a.scrollHorizontal, true
 	}
+}
+
+func (a *Aside) embeddedDragBridge(origin *DiffViewState) func(localX, localY int) bool {
+	return func(localX, localY int) bool {
+		return a.dragSelection(origin, localX, localY)
+	}
+}
+
+func (a *Aside) dragSelection(origin *DiffViewState, localX, localY int) bool {
+	originBounds, ok := a.codeBounds[origin]
+	if !ok {
+		return false
+	}
+	var originSection *reviewSection
+	for i := range a.sections {
+		if a.sections[i].Code == origin {
+			originSection = &a.sections[i]
+			break
+		}
+	}
+	if originSection == nil {
+		return false
+	}
+	if !a.dragAnchorValid {
+		anchor := origin.selectionAnchor.Peek()
+		track := origin.SelectionTrack()
+		if anchor == nil || track == DiffSelectionTrackNone {
+			return false
+		}
+		a.dragTrack = track
+		a.dragAnchor = DiffSelectionPoint{
+			Row:      originSection.Start + anchor.Row,
+			Grapheme: anchor.Grapheme,
+			Lane:     anchor.Lane,
+		}
+		a.dragAnchorValid = true
+	}
+
+	contentX := originBounds.X + localX
+	contentY := originBounds.Y + localY
+	cursor, ok := a.fileSelectionPointAt(a.dragTrack, a.dragAnchor, contentX, contentY)
+	if !ok {
+		return true
+	}
+	a.applyFileSelection(a.dragTrack, a.dragAnchor, cursor, false)
+	return true
+}
+
+func (a *Aside) fileSelectionPointAt(track DiffSelectionTrack, anchor DiffSelectionPoint, contentX, contentY int) (DiffSelectionPoint, bool) {
+	type laidOutSection struct {
+		section reviewSection
+		bounds  t.Rect
+		count   int
+	}
+	var code []laidOutSection
+	for _, section := range a.sections {
+		if section.Code == nil {
+			continue
+		}
+		bounds, ok := a.codeBounds[section.Code]
+		if !ok {
+			continue
+		}
+		count := a.sectionRowCount(section)
+		if count <= 0 {
+			continue
+		}
+		code = append(code, laidOutSection{section: section, bounds: bounds, count: count})
+	}
+	if len(code) == 0 {
+		return DiffSelectionPoint{}, false
+	}
+
+	sectionBoundaryPoint := func(s laidOutSection, end bool) (DiffSelectionPoint, bool) {
+		localRow := 0
+		if end {
+			localRow = s.count - 1
+		}
+		fileRow := s.section.Start + localRow
+		if track == DiffSelectionTrackLines {
+			return DiffSelectionPoint{Row: fileRow, Lane: DiffSelectionLaneLines}, true
+		}
+		lane, ok := a.sectionRowLane(s.section, localRow, track)
+		if !ok {
+			return DiffSelectionPoint{}, false
+		}
+		grapheme := 0
+		if end {
+			grapheme = a.sectionRowGraphemeCount(s.section, localRow, track)
+		}
+		return DiffSelectionPoint{Row: fileRow, Grapheme: grapheme, Lane: lane}, true
+	}
+
+	if contentY < code[0].bounds.Y {
+		return sectionBoundaryPoint(code[0], false)
+	}
+
+	mode := a.displayMode()
+	hardWrap := a.hardWrap.Peek()
+	hideSigns := a.hideSigns.Peek()
+
+	for i, s := range code {
+		if contentY < s.bounds.Y+s.bounds.Height {
+			if contentY >= s.bounds.Y {
+				if s.section.Code.viewportWidth <= 0 && s.bounds.Width > 0 {
+					s.section.Code.viewportWidth = s.bounds.Width
+				}
+				view := DiffView{
+					State:           s.section.Code,
+					LayoutMode:      mode,
+					HardWrap:        hardWrap,
+					HideChangeSigns: hideSigns,
+				}
+				localPt, ok := view.selectionDragPointForTrack(track, t.MouseEvent{
+					LocalX: contentX - s.bounds.X,
+					LocalY: contentY - s.bounds.Y,
+				})
+				if !ok {
+					return DiffSelectionPoint{}, false
+				}
+				return DiffSelectionPoint{
+					Row:      s.section.Start + localPt.Row,
+					Grapheme: localPt.Grapheme,
+					Lane:     localPt.Lane,
+				}, true
+			}
+			// Pointer lies in the gap between code[i-1] and code[i] (over one or
+			// more comment boxes or composers). Keep the drag anchored at the edge
+			// facing the pointer until it enters the code on the other side.
+			prev := code[i-1]
+			prevLastRow := prev.section.Start + prev.count - 1
+			if anchor.Row <= prevLastRow {
+				return sectionBoundaryPoint(prev, true)
+			}
+			return sectionBoundaryPoint(s, false)
+		}
+	}
+
+	return sectionBoundaryPoint(code[len(code)-1], true)
+}
+
+func (a *Aside) sectionRowLane(section reviewSection, localRow int, track DiffSelectionTrack) (DiffSelectionLane, bool) {
+	switch track {
+	case DiffSelectionTrackLines:
+		return DiffSelectionLaneLines, true
+	case DiffSelectionTrackUnified:
+		return DiffSelectionLaneUnified, true
+	case DiffSelectionTrackLeft:
+		if split := section.Code.SideBySide.Peek(); split != nil && localRow >= 0 && localRow < len(split.Rows) && split.Rows[localRow].Shared != nil {
+			return DiffSelectionLaneShared, true
+		}
+		return DiffSelectionLaneLeft, true
+	case DiffSelectionTrackRight:
+		if split := section.Code.SideBySide.Peek(); split != nil && localRow >= 0 && localRow < len(split.Rows) && split.Rows[localRow].Shared != nil {
+			return DiffSelectionLaneShared, true
+		}
+		return DiffSelectionLaneRight, true
+	case DiffSelectionTrackShared:
+		if split := section.Code.SideBySide.Peek(); split != nil && localRow >= 0 && localRow < len(split.Rows) && split.Rows[localRow].Shared != nil {
+			return DiffSelectionLaneShared, true
+		}
+		return DiffSelectionLaneNone, false
+	default:
+		return DiffSelectionLaneNone, false
+	}
+}
+
+func (a *Aside) sectionRowGraphemeCount(section reviewSection, localRow int, track DiffSelectionTrack) int {
+	if a.displayMode() == DiffLayoutSideBySide {
+		if split := section.Code.SideBySide.Peek(); split != nil && localRow >= 0 && localRow < len(split.Rows) {
+			return graphemeCount(selectedSideRowText(split.Rows[localRow], track))
+		}
+		return 0
+	}
+	if rendered := section.Code.Rendered.Peek(); rendered != nil && localRow >= 0 && localRow < len(rendered.Lines) {
+		return graphemeCount(lineText(rendered.Lines[localRow]))
+	}
+	return 0
+}
+
+func defaultSelectionLane(track DiffSelectionTrack) DiffSelectionLane {
+	switch track {
+	case DiffSelectionTrackLines:
+		return DiffSelectionLaneLines
+	case DiffSelectionTrackUnified:
+		return DiffSelectionLaneUnified
+	case DiffSelectionTrackLeft:
+		return DiffSelectionLaneLeft
+	case DiffSelectionTrackRight:
+		return DiffSelectionLaneRight
+	case DiffSelectionTrackShared:
+		return DiffSelectionLaneShared
+	default:
+		return DiffSelectionLaneNone
+	}
+}
+
+func (a *Aside) applyFileSelection(track DiffSelectionTrack, anchor, cursor DiffSelectionPoint, hunkFocus bool) {
+	start, end := anchor, cursor
+	if compareDiffSelectionPoints(start, end) > 0 {
+		start, end = end, start
+	}
+	for _, section := range a.sections {
+		if section.Code == nil {
+			continue
+		}
+		count := a.sectionRowCount(section)
+		secStart := section.Start
+		secEnd := section.Start + count - 1
+		if count <= 0 || end.Row < secStart || start.Row > secEnd {
+			if section.Code.SelectionTrack() != DiffSelectionTrackNone {
+				section.Code.ClearSelection()
+			}
+			continue
+		}
+		var localStart, localEnd DiffSelectionPoint
+		if track == DiffSelectionTrackLines {
+			localStart = DiffSelectionPoint{Row: max(start.Row, secStart) - secStart, Lane: DiffSelectionLaneLines}
+			localEnd = DiffSelectionPoint{Row: min(end.Row, secEnd) - secStart, Lane: DiffSelectionLaneLines}
+		} else {
+			if start.Row >= secStart {
+				localStart = DiffSelectionPoint{Row: start.Row - secStart, Grapheme: start.Grapheme, Lane: start.Lane}
+			} else {
+				lane, ok := a.sectionRowLane(section, 0, track)
+				if !ok {
+					lane = defaultSelectionLane(track)
+				}
+				localStart = DiffSelectionPoint{Row: 0, Grapheme: 0, Lane: lane}
+			}
+			if end.Row <= secEnd {
+				localEnd = DiffSelectionPoint{Row: end.Row - secStart, Grapheme: end.Grapheme, Lane: end.Lane}
+			} else {
+				// One row past the section's last line highlights through the end
+				// of that line, including empty-line selection indicators.
+				localEnd = DiffSelectionPoint{Row: count, Grapheme: 0, Lane: defaultSelectionLane(track)}
+			}
+		}
+		section.Code.SetSelectionRange(track, localStart, localEnd, hunkFocus)
+	}
+}
+
+// normalizedFileSelection returns the selection span in full-file row
+// coordinates across all code sections, subscribing to every section's
+// selection signals so callers like the status bar stay live during a drag.
+func (a *Aside) normalizedFileSelection() (track DiffSelectionTrack, start, end DiffSelectionPoint, ok bool) {
+	found := false
+	for _, section := range a.sections {
+		if section.Code == nil {
+			continue
+		}
+		secTrack, secStart, secEnd, secOK := section.Code.normalizedSelection()
+		if !secOK {
+			continue
+		}
+		fileStart := DiffSelectionPoint{
+			Row:      section.Start + secStart.Row,
+			Grapheme: secStart.Grapheme,
+			Lane:     secStart.Lane,
+		}
+		fileEnd := DiffSelectionPoint{
+			Row:      section.Start + secEnd.Row,
+			Grapheme: secEnd.Grapheme,
+			Lane:     secEnd.Lane,
+		}
+		if !found {
+			track = secTrack
+			start = fileStart
+			end = fileEnd
+			found = true
+		} else {
+			if compareDiffSelectionPoints(fileStart, start) < 0 {
+				start = fileStart
+			}
+			if compareDiffSelectionPoints(fileEnd, end) > 0 {
+				end = fileEnd
+			}
+		}
+	}
+	if found {
+		return track, start, end, true
+	}
+	if a.view != nil {
+		return a.view.normalizedSelection()
+	}
+	return DiffSelectionTrackNone, DiffSelectionPoint{}, DiffSelectionPoint{}, false
+}
+
+func (a *Aside) selectedText() string {
+	track, start, end, ok := a.normalizedFileSelection()
+	if !ok {
+		return ""
+	}
+	if track == DiffSelectionTrackLines {
+		if a.displayMode() == DiffLayoutSideBySide {
+			if a.fileSplit != nil {
+				return selectedLinesTextFromSplit(a.fileSplit, start.Row, end.Row)
+			}
+		} else if a.fileUnified != nil {
+			return selectedLinesTextFromRendered(a.fileUnified, start.Row, end.Row)
+		}
+		if a.view != nil {
+			return a.view.SelectedText()
+		}
+		return ""
+	}
+	if compareDiffSelectionPoints(start, end) == 0 {
+		return ""
+	}
+	switch track {
+	case DiffSelectionTrackUnified:
+		if a.fileUnified != nil {
+			return selectedUnifiedTextFromRendered(a.fileUnified, start, end)
+		}
+	case DiffSelectionTrackLeft, DiffSelectionTrackRight, DiffSelectionTrackShared:
+		if a.fileSplit != nil {
+			return selectedSideBySideTextFromSplit(a.fileSplit, track, start, end)
+		}
+	}
+	if a.view != nil {
+		return a.view.SelectedText()
+	}
+	return ""
+}
+
+func (a *Aside) hasCharSelection() bool {
+	for _, section := range a.sections {
+		if section.Code != nil && section.Code.selectionAnchor.Peek() != nil && section.Code.SelectionTrack() != DiffSelectionTrackLines {
+			return true
+		}
+	}
+	return a.view != nil && a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines
+}
+
+func (a *Aside) selectionDragging() bool {
+	for _, section := range a.sections {
+		if section.Code != nil && section.Code.SelectionDragging() {
+			return true
+		}
+	}
+	return a.view != nil && a.view.SelectionDragging()
 }
 
 // largeDiffPlaceholder stands in for a collapsed large diff: its message, and
@@ -269,6 +610,7 @@ func (a *Aside) commentOnGutterSelection() {
 	a.beginComment()
 }
 func (a *Aside) selectCode(state *DiffViewState) {
+	a.dragAnchorValid = false
 	for _, section := range a.sections {
 		if section.Code != nil && section.Code != state {
 			section.Code.ClearSelection()
@@ -277,11 +619,18 @@ func (a *Aside) selectCode(state *DiffViewState) {
 	a.view = state
 }
 func (a *Aside) clearSelection() {
+	a.dragAnchorValid = false
 	for _, section := range a.sections {
 		if section.Code != nil {
 			section.Code.ClearSelection()
 		}
 	}
+}
+
+// Pending follow-ups stay visible and editable locally. The agent still sees
+// the resolved thread until the user submits the reply.
+func (thread ReviewThread) resolvedForDisplay() bool {
+	return thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen && !thread.hasDraft()
 }
 
 func (a *Aside) isThreadCollapsed(thread ReviewThread) bool {
@@ -295,10 +644,7 @@ func (a *Aside) isThreadCollapsed(thread ReviewThread) bool {
 		}
 		return !a.expandedResolved[thread.ID]
 	}
-	if !thread.Submitted || thread.Status != "resolved" {
-		return false
-	}
-	return !a.expandedResolved[thread.ID]
+	return thread.resolvedForDisplay() && !a.expandedResolved[thread.ID]
 }
 
 func (a *Aside) toggleThreadExpanded(id string) {
@@ -543,9 +889,35 @@ type reviewCard struct {
 }
 
 func (c reviewCard) WidgetID() string { return "thread-" + c.thread.ID }
+
+func (thread ReviewThread) draftLabel() string {
+	if thread.Submitted {
+		if len(thread.drafts()) > 1 {
+			return "replies"
+		}
+		return "reply"
+	}
+	return "comment"
+}
+
+func (thread ReviewThread) discardPrompt() string {
+	if len(thread.drafts()) > 1 {
+		return "Discard all pending replies?"
+	}
+	return "Discard this pending " + thread.draftLabel() + "?"
+}
+
+func (thread ReviewThread) discardWarning() string {
+	if len(thread.drafts()) > 1 {
+		return thread.discardPrompt() + " They have not been submitted and cannot be recovered."
+	}
+	return thread.discardPrompt() + " It has not been submitted and cannot be recovered."
+}
+
 func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	theme := ctx.Theme()
 	thread, a := c.thread, c.thread.Anchor
+	hasDraft := thread.hasDraft()
 	status := strings.ToLower(thread.Status)
 	statusToken := "$Info"
 	if thread.Status == "resolved" {
@@ -555,8 +927,11 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		status = "reopen · pending"
 		statusToken = "$Warning"
 	}
-	if !thread.Submitted {
+	if hasDraft {
 		status = "pending"
+		if thread.Status == "resolved" || thread.PendingReopen {
+			status = "reopen · pending"
+		}
 		statusToken = "$Warning"
 	}
 	focused := c.app.activeThread == thread.ID
@@ -575,7 +950,8 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		return c.buildCollapsed(theme, border, focused)
 	}
 	outdated := a.Snapshot != c.app.review.Current
-	collapsible := !c.app.editing.Get() && ((thread.Submitted && thread.Status == "resolved") || guideDone)
+	canCollapse := thread.resolvedForDisplay() || guideDone
+	collapsible := !c.app.editing.Get() && canCollapse
 	focusClick := func(t.MouseEvent) {
 		c.app.focusComment(thread.ID)
 	}
@@ -589,7 +965,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 
 	// Left-aligned border header: step/kind + compact line anchor.
 	leftPrefix := ""
-	if (thread.Submitted && thread.Status == "resolved") || guideDone {
+	if canCollapse {
 		leftPrefix = "▾ "
 	}
 	leftTitle := fmt.Sprintf("[b $Text]%s%s[/] [$TextMuted]· %s[/]", leftPrefix, kind, compactAnchorLabel(a))
@@ -637,14 +1013,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	}
 	editing := c.app.editing.Get() && c.app.activeThread == thread.ID && c.app.compose != composeNew
 	messages := thread.Messages
-	if editing && c.app.compose == composeEdit {
-		// The editor replaces the draft text it is revising.
-		messages = messages[:len(messages)-1]
-	}
 	arrival := c.app.arrivalFor(thread.ID)
 	fadeReplyOnly := arrival != nil && !arrival.fadeDone && arrival.firstNewMessage > 0 && arrival.firstNewMessage < len(messages)
 	var newReplyChildren []t.Widget
 	for i, message := range messages {
+		if editing && c.app.compose == composeEdit && (!thread.Submitted || message.Draft) {
+			// Leave newer agent replies visible while revising the draft.
+			continue
+		}
 		target := &children
 		if fadeReplyOnly && i >= arrival.firstNewMessage {
 			target = &newReplyChildren
@@ -712,11 +1088,11 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		}
 		actions = append(actions, shortcutButton{Button: t.Button{ID: "next-step-" + thread.ID, Label: "Next step", OnPress: nextStep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "]", Key: "]"})
 	}
-	if (thread.Submitted && thread.Status == "resolved") || guideDone {
+	if canCollapse {
 		collapse := func() { c.app.toggleThreadExpanded(thread.ID) }
 		actions = append(actions, t.Button{ID: "collapse-" + thread.ID, Label: "Collapse", OnPress: collapse, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}})
 	}
-	if !thread.Submitted {
+	if hasDraft {
 		edit := func() {
 			if c.app.editing.Peek() {
 				return
@@ -738,7 +1114,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		if c.app.discarding == thread.ID {
 			keep := func() { c.app.cancelDiscard() }
 			actions = []t.Widget{
-				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard comment", OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
+				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard " + thread.draftLabel(), OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
 				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", OnPress: keep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
 			}
 		}
@@ -748,12 +1124,12 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		children = append(children, messageDivider{theme: theme, click: focusClick}, inlineComposer{app: c.app})
 	} else if c.app.discarding == thread.ID {
 		children = append(children, messageDivider{theme: theme, click: focusClick},
-			t.Text{Content: "Discard this pending comment? It has not been submitted and cannot be recovered.", Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
+			t.Text{Content: thread.discardWarning(), Wrap: t.WrapSoft, Click: focusClick, Style: t.Style{Width: t.Flex(1), ForegroundColor: theme.Error}},
 			t.Spacer{Height: t.Cells(1)},
 			t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 	} else {
 		children = append(children, t.Spacer{Height: t.Cells(1)})
-		if !thread.Submitted {
+		if hasDraft && !c.app.editing.Get() {
 			submitBtn := shortcutButton{Button: t.Button{ID: "submit-" + thread.ID, Label: "Submit review", OnPress: c.app.exportFeedback, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "f", Key: "f"}
 			// Fit Edit, Discard, and Submit review on one row when the viewer has room.
 			if c.app.wideViewer.Get() {
@@ -769,7 +1145,16 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if arrival != nil && !arrival.fadeDone && arrival.firstNewMessage == 0 {
 		children = wrapArrivalCardContent(children, arrival, theme.Surface, focusClick)
 	}
+	var surface t.ColorProvider = theme.Surface
 	borderColor := arrivalBorderColor(theme, border, arrival)
+	if arrival == nil {
+		if editing {
+			borderColor = c.app.cue.composerBorder(theme, border)
+		} else if c.app.cue.active(draftCue, thread.ID) && hasDraft {
+			borderColor = motion.Bloom(c.app.cue.clock, border, theme.Warning.Blend(theme.Text, .32)).WithStrength(.82)
+			surface = motion.Bloom(c.app.cue.clock, theme.Surface, theme.Warning).WithStrength(.17)
+		}
+	}
 	var cardBorder t.Border
 	if rightTitle != "" {
 		cardBorder = t.TallBorder(borderColor, t.BorderTitleMarkup(leftTitle), t.BorderTitleRightMarkup(rightTitle))
@@ -780,7 +1165,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 		Column: t.Column{
 			ID:       "anchor-" + thread.ID,
 			Click:    cardClick,
-			Style:    t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, Border: cardBorder, BackgroundColor: theme.Surface},
+			Style:    t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, Border: cardBorder, BackgroundColor: surface},
 			Children: children,
 		},
 		collapsible: collapsible,
@@ -797,9 +1182,12 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 
 func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bool) t.Widget {
 	thread := c.thread
-	barBg := theme.Surface
+	var barBg t.ColorProvider = theme.Surface
 	if focused {
 		barBg = theme.Surface.Blend(theme.Primary, .14)
+	}
+	if c.app.cue.active(resolveCue, thread.ID) {
+		barBg = motion.Gather(c.app.cue.clock, barBg, theme.Success).WithStrength(.22).WithWidth(.65)
 	}
 	author := ""
 	if len(thread.Messages) > 0 {
@@ -912,7 +1300,7 @@ func awaitingAgent(thread ReviewThread) bool {
 // review on screen awaits an agent. Called from bump, never from Build.
 func (a *Aside) syncAwaitingShimmer() {
 	waiting := false
-	if a.review != nil {
+	if !a.reducedMotion && a.review != nil {
 		for _, thread := range a.review.Threads {
 			if awaitingAgent(thread) {
 				waiting = true
@@ -946,6 +1334,11 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	label, saveLabel := "Reply", "Add reply"
 	if a.compose == composeEdit {
 		label, saveLabel = "Edit pending comment", "Save"
+		if len(a.draftBase) > 1 {
+			label = "Review pending replies · save as one reply"
+		} else if len(a.draftBase) == 1 && a.draftBase[0].Draft {
+			label = "Edit pending reply"
+		}
 	}
 	if c.standalone {
 		label = "New comment · " + a.pending.Label()
@@ -991,7 +1384,7 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	var child t.Widget = content
 	if c.standalone {
 		title := fmt.Sprintf("[b $Primary]New comment[/] [$TextMuted]· %s[/]", compactAnchorLabel(a.pending))
-		child = a.anchorFrame(theme, t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, BackgroundColor: theme.Surface, Border: t.TallBorder(theme.Primary, t.BorderTitleMarkup(title))}, Children: []t.Widget{content}}, a.pending, true, true)
+		child = a.anchorFrame(theme, t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, Padding: t.EdgeInsets{Left: 1, Right: 1, Top: 1}, BackgroundColor: theme.Surface, Border: t.TallBorder(a.cue.composerBorder(theme, theme.Primary), t.BorderTitleMarkup(title))}, Children: []t.Widget{content}}, a.pending, true, true)
 	}
 	return t.FocusTrap{ID: "aside-compose-trap", Active: true, Child: child}
 }

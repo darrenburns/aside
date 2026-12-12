@@ -75,6 +75,13 @@ func parseUnifiedDiff(raw string) (*DiffDocument, error) {
 		}
 
 		if currentHunk != nil {
+			// Older captures with diff.suppressBlankEmpty omit the leading
+			// space on blank context lines. A separator after the hunk must
+			// not advance either source cursor.
+			if line == "" && oldLineCursor-currentHunk.OldStart < currentHunk.OldCount &&
+				newLineCursor-currentHunk.NewStart < currentHunk.NewCount {
+				line = " "
+			}
 			diffLine := parseHunkLine(line, &oldLineCursor, &newLineCursor)
 			switch diffLine.Kind {
 			case DiffLineAdd:

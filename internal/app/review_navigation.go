@@ -35,9 +35,15 @@ func (v reviewViewport) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	if a.mode.Peek() == DiffLayoutSideBySide && a.termWidth.Peek() > 0 {
 		wantFallback := a.termWidth.Peek() < minSplitViewerWidth
 		if wantFallback != a.narrowSplitFallback {
-			a.narrowSplitFallback = wantFallback
+			// Child layout still measures the current sections in this frame.
+			// Switch modes and replace the rows together after layout finishes.
 			t.Dispatch(func() {
-				a.renderActive(true)
+				if a.mode.Peek() != DiffLayoutSideBySide || a.narrowSplitFallback == wantFallback ||
+					(a.termWidth.Peek() < minSplitViewerWidth) != wantFallback {
+					return
+				}
+				a.narrowSplitFallback = wantFallback
+				a.resectionActive(true)
 				if wantFallback {
 					a.notifyInfo("Split view needs 80+ cols · showing unified")
 				}

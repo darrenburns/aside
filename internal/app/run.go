@@ -81,6 +81,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	view := flags.String("view", "unified", "unified or split")
 	intraline := flags.String("intraline-style", "background", "background, underline, or off")
 	theme := flags.String("theme", defaultThemeName, "theme name")
+	sidebarGradient := flags.String(flagNameSidebarGradient, sidebarGradientTheme, "sidebar gradient: theme, off, or a theme name")
 	nerdFonts := flags.String("nerd-fonts", "auto", "nerd font icons: auto, true, or false")
 	config := flags.String("config", "", "configuration file")
 	noConfig := flags.Bool("no-config", false, "ignore configuration")
@@ -114,11 +115,16 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	explicit := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	ignoreWS := *ignoreWhitespace || *ignoreWhitespaceLong
-	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, IntralineStyle: *intraline, NerdFonts: *nerdFonts, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread}, cfg, explicit)
+	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, SidebarGradient: *sidebarGradient, IntralineStyle: *intraline, NerdFonts: *nerdFonts, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread}, cfg, explicit)
 	initial, err := startupInitialStateFromFlags(values.ViewMode, values.ThemeName, values.IntralineStyle)
 	if err != nil {
 		return err
 	}
+	parsedGradient, err := parseSidebarGradient(values.SidebarGradient)
+	if err != nil {
+		return err
+	}
+	initial.SidebarGradient = parsedGradient
 	nfMode, err := parseNerdFontsMode(values.NerdFonts)
 	if err != nil {
 		return err
@@ -298,6 +304,12 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		}
 		input.ID = id
 	case "publish", "reply", "status":
+		if operation == "status" && input.Status == "resolved" {
+			return nil, errors.New("only users can resolve threads in Aside. Mark the thread addressed for verification")
+		}
+		if input.Author == localUser {
+			return nil, fmt.Errorf("author %q is reserved for the Aside user", localUser)
+		}
 		if input.ID == "" {
 			return nil, errors.New("pass id: the review ID")
 		}
@@ -375,12 +387,12 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	flags.StringVar(&req.Base, "base", "", "base ref")
 	flags.StringVar(&req.Head, "head", "HEAD", "head ref")
 	flags.StringVar(&req.PR, "pr", "", "PR number or URL")
-	flags.StringVar(&req.Author, "author", "agent", "comment author")
+	flags.StringVar(&req.Author, "author", "agent", "agent name (\"you\" is reserved for the Aside user)")
 	flags.StringVar(&req.Thread, "thread", "", "thread ID")
 	flags.StringVar(&req.Body, "body", "", "reply body")
 	bodyFile := flags.String("body-file", "", "reply: read the body from this file (- reads stdin), keeping Markdown free of shell quoting")
 	flags.StringVar(&req.Snapshot, "snapshot", "", "read: the snapshot whose diff to include (default: current)")
-	flags.StringVar(&req.Status, "status", "addressed", "open, addressed, or resolved")
+	flags.StringVar(&req.Status, "status", "addressed", "open or addressed")
 	flags.IntVar(&req.Since, "since", 0, "feedback revision cursor")
 	flags.BoolVar(&req.Show, "show", false, "open: pull this review up in Aside's UI")
 	flags.BoolVar(&req.Focus, "focus", false, "open --show: focus the Aside pane after showing")
@@ -574,6 +586,7 @@ func submittedReview(r *Review) *Review {
 		return nil
 	}
 	copy := *r
+	copy.LastCapture = time.Time{}
 	copy.Threads = []ReviewThread{}
 	submittedIDs := map[string]bool{}
 	for _, thread := range r.Threads {

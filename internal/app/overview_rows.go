@@ -140,14 +140,14 @@ func (a *Aside) attentionRows() []overviewRow {
 		if isUntouchedGuideThread(a.review, thread) {
 			continue
 		}
-		if thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
+		if thread.resolvedForDisplay() {
 			continue
 		}
 		rank := 2
 		switch {
 		case a.isThreadUnread(thread):
 			rank = 0
-		case !thread.Submitted || thread.PendingReopen:
+		case thread.hasDraft() || thread.PendingReopen:
 			rank = 1
 		}
 		candidates = append(candidates, rankedThread{thread: thread, rank: rank})
@@ -279,7 +279,7 @@ func (a *Aside) dirCommentRows(dirPath string) []overviewRow {
 	visible := make([]ReviewThread, 0, len(threads))
 	hiddenResolved := 0
 	for _, thread := range threads {
-		if hideResolved && thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
+		if hideResolved && thread.resolvedForDisplay() {
 			hiddenResolved++
 			continue
 		}
@@ -294,7 +294,7 @@ func (a *Aside) dirCommentRows(dirPath string) []overviewRow {
 		switch {
 		case a.isThreadUnread(th):
 			return 0
-		case !th.Submitted || th.PendingReopen:
+		case th.hasDraft() || th.PendingReopen:
 			return 1
 		case th.Status != "resolved":
 			return 2
@@ -711,7 +711,7 @@ func (a *Aside) overviewThreadSpans(row overviewRow, theme t.ThemeData) (left, r
 	dot, dotColor := "●", statusColor
 	if a.isThreadUnread(thread) {
 		status, statusColor, dotColor = "new", theme.Accent, theme.Accent
-	} else if thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen {
+	} else if thread.resolvedForDisplay() {
 		dot = "○"
 	}
 	displayPath := singleLine(thread.Anchor.Path)

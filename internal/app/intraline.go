@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -10,21 +11,36 @@ import (
 
 const intralineMaxDPMatrixCells = 250000
 
+// intralineScratch holds scratch space for one side of a run. Segments in
+// the finished model never refer to these slices, so each pair can reuse
+// the preceding pair's buffers, including when the line lengths change.
+type intralineScratch struct {
+	graphemes []string
+	chunks    []intralineChunk
+	mask      []bool
+}
+
+func (line *intralineScratch) reset(text string) {
+	line.graphemes = splitGraphemesInto(line.graphemes[:0], text)
+	line.chunks = splitIntralineChunksFromText(line.chunks[:0], text, line.graphemes)
+	line.mask = slices.Grow(line.mask[:0], len(line.graphemes))[:len(line.graphemes)]
+	clear(line.mask)
+}
+
 // intralineChangeMasks returns per-grapheme change masks for old/new text.
 // A value of true indicates that grapheme should receive intraline emphasis.
 // The bool return is false when matching is skipped (for example due to size cutoff).
 func intralineChangeMasks(oldText string, newText string) (oldMask []bool, newMask []bool, ok bool) {
-	oldGraphemes := splitGraphemes(oldText)
-	newGraphemes := splitGraphemes(newText)
-	return intralineChangeMasksFromGraphemes(oldText, newText, oldGraphemes, newGraphemes)
+	var old, added intralineScratch
+	old.reset(oldText)
+	added.reset(newText)
+	return intralineChangeMasksFromChunks(&old, &added)
 }
 
-func intralineChangeMasksFromGraphemes(oldText, newText string, oldGraphemes, newGraphemes []string) (oldMask []bool, newMask []bool, ok bool) {
-	oldChunks := splitIntralineChunksFromText(oldText, oldGraphemes)
-	newChunks := splitIntralineChunksFromText(newText, newGraphemes)
-
-	oldMask = make([]bool, len(oldGraphemes))
-	newMask = make([]bool, len(newGraphemes))
+func intralineChangeMasksFromChunks(old, added *intralineScratch) (oldMask []bool, newMask []bool, ok bool) {
+	oldChunks, newChunks := old.chunks, added.chunks
+	oldGraphemes, newGraphemes := old.graphemes, added.graphemes
+	oldMask, newMask = old.mask, added.mask
 
 	if len(oldChunks) == 0 && len(newChunks) == 0 {
 		return oldMask, newMask, true
@@ -145,15 +161,15 @@ func splitIntralineChunks(graphemes []string) []intralineChunk {
 	for _, g := range graphemes {
 		b.WriteString(g)
 	}
-	return splitIntralineChunksFromText(b.String(), graphemes)
+	return splitIntralineChunksFromText(nil, b.String(), graphemes)
 }
 
-func splitIntralineChunksFromText(text string, graphemes []string) []intralineChunk {
+func splitIntralineChunksFromText(chunks []intralineChunk, text string, graphemes []string) []intralineChunk {
 	if len(graphemes) == 0 {
-		return nil
+		return chunks
 	}
 
-	chunks := make([]intralineChunk, 0, len(graphemes)/2+1)
+	chunks = slices.Grow(chunks, len(graphemes)/2+1)
 	byteOffset := 0
 	chunkStartByte := 0
 	for idx, grapheme := range graphemes {
@@ -283,17 +299,18 @@ func isASCIIString(s string) bool {
 }
 
 func splitGraphemes(text string) []string {
-	if text == "" {
-		return nil
-	}
+	return splitGraphemesInto(nil, text)
+}
+
+func splitGraphemesInto(graphemes []string, text string) []string {
+	graphemes = slices.Grow(graphemes, len(text))
 	if isASCIIString(text) {
-		graphemes := make([]string, len(text))
+		graphemes = graphemes[:len(text)]
 		for i := 0; i < len(text); i++ {
 			graphemes[i] = text[i : i+1]
 		}
 		return graphemes
 	}
-	graphemes := make([]string, 0, len(text))
 	remaining := text
 	for len(remaining) > 0 {
 		grapheme, _ := ansi.FirstGraphemeCluster(remaining, ansi.GraphemeWidth)

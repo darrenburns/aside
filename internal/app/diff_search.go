@@ -119,7 +119,7 @@ func (a *Aside) endJumpToLine() {
 
 func (a *Aside) updateSearchMatches(jumpToFirst bool) {
 	query := a.diffSearch.GetText()
-	a.searchMatches = nil
+	a.searchMatches = a.searchMatches[:0]
 	if query == "" {
 		a.searchIndex = 0
 		return
@@ -183,72 +183,57 @@ func (a *Aside) appendSegmentMatches(secIdx, rowIdx, fileRow int, side string, s
 	if len(segments) == 0 || lowerNeedle == "" {
 		return
 	}
-	var b strings.Builder
-	for _, seg := range segments {
-		b.WriteString(seg.Text)
+	text := segments[0].Text
+	if len(segments) > 1 {
+		var b strings.Builder
+		size := 0
+		for _, seg := range segments {
+			size += len(seg.Text)
+		}
+		b.Grow(size)
+		for _, seg := range segments {
+			b.WriteString(seg.Text)
+		}
+		text = b.String()
 	}
-	text := b.String()
-	if text == "" {
+	haystack := strings.ToLower(text)
+	pos := strings.Index(haystack, lowerNeedle)
+	if pos < 0 {
 		return
 	}
-	lowerText := strings.ToLower(text)
-	if !strings.Contains(lowerText, lowerNeedle) {
-		return
+
+	// Printable ASCII byte offsets are already both grapheme indices and
+	// terminal columns. Only build a coordinate map for other matching lines.
+	var byteToGrapheme, columns []int
+	if !isPrintableASCII(text) {
+		byteToGrapheme = make([]int, 0, len(haystack)+1)
+		col := 0
+		for len(text) > 0 {
+			g, w := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+			if g == "" {
+				return
+			}
+			if w <= 0 {
+				w = max(1, ansi.StringWidth(g))
+			}
+			// Case conversion may change byte length (for example, K to k).
+			for range len(strings.ToLower(g)) {
+				byteToGrapheme = append(byteToGrapheme, len(columns))
+			}
+			columns = append(columns, col)
+			col += w
+			text = text[len(g):]
+		}
+		byteToGrapheme = append(byteToGrapheme, len(columns))
 	}
 
-	// Build grapheme list from lowerText (same grapheme boundaries for ASCII/common
-	// Unicode; use rune-safe lower-per-grapheme so lengths always match rendered text).
-	type graphemeInfo struct {
-		lower string
-		col   int
-	}
-	var graphemes []graphemeInfo
-	col := 0
-	rem := text
-	for len(rem) > 0 {
-		g, w := ansi.FirstGraphemeCluster(rem, ansi.GraphemeWidth)
-		if g == "" {
-			break
-		}
-		if w <= 0 {
-			w = ansi.StringWidth(g)
-		}
-		if w <= 0 {
-			w = 1
-		}
-		graphemes = append(graphemes, graphemeInfo{lower: strings.ToLower(g), col: col})
-		col += w
-		rem = rem[len(g):]
-	}
-
-	// Build concatenated lower string with byte-offset -> grapheme index map.
-	var lb strings.Builder
-	byteToGrapheme := make([]int, 0, len(lowerText)+1)
-	for gi, g := range graphemes {
-		for k := 0; k < len(g.lower); k++ {
-			byteToGrapheme = append(byteToGrapheme, gi)
-		}
-		lb.WriteString(g.lower)
-	}
-	byteToGrapheme = append(byteToGrapheme, len(graphemes))
-	haystack := lb.String()
-
-	pos := 0
-	for pos < len(haystack) {
-		idx := strings.Index(haystack[pos:], lowerNeedle)
-		if idx < 0 {
-			break
-		}
-		absStart := pos + idx
-		absEnd := absStart + len(lowerNeedle)
-		startG := byteToGrapheme[absStart]
-		endG := byteToGrapheme[absEnd]
-		if endG <= startG {
-			endG = startG + 1
-		}
-		startCol := 0
-		if startG < len(graphemes) {
-			startCol = graphemes[startG].col
+	for {
+		end := pos + len(lowerNeedle)
+		startG, endG, startCol := pos, end, pos
+		if byteToGrapheme != nil {
+			startG = byteToGrapheme[pos]
+			endG = max(startG+1, byteToGrapheme[end])
+			startCol = columns[startG]
 		}
 		a.searchMatches = append(a.searchMatches, diffSearchMatch{
 			SectionIdx: secIdx,
@@ -259,7 +244,11 @@ func (a *Aside) appendSegmentMatches(secIdx, rowIdx, fileRow int, side string, s
 			End:        endG,
 			StartCol:   startCol,
 		})
-		pos = absEnd
+		next := strings.Index(haystack[end:], lowerNeedle)
+		if next < 0 {
+			return
+		}
+		pos = end + next
 	}
 }
 
@@ -288,14 +277,10 @@ func (a *Aside) revealSearchMatch() {
 	if !ok || a.reviewViewportHeight <= 0 {
 		return
 	}
-	y := bounds.Y
-	heights := a.sectionRowHeights(section, bounds.Width)
-	for i := 0; i < m.Row && i < len(heights); i++ {
-		y += heights[i]
-	}
-	rowH := 1
-	if m.Row < len(heights) {
-		rowH = heights[m.Row]
+	y, rowH := bounds.Y+m.Row, 1
+	if offsets := a.sectionWrapOffsets(section, bounds.Width); offsets != nil && m.Row+1 < len(offsets) {
+		y = bounds.Y + offsets[m.Row]
+		rowH = offsets[m.Row+1] - offsets[m.Row]
 	}
 	offset := a.scroll.Offset.Peek()
 	margin := min(3, a.reviewViewportHeight/4)

@@ -104,6 +104,24 @@ func (s ReviewStore) HasActiveWaiter(reviewID string) bool {
 	return active
 }
 
+func readUserFeedback(store ReviewStore, repo, id string, since int) (FeedbackResult, error) {
+	r, err := store.Read(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return FeedbackResult{}, fmt.Errorf("review not found: %s", id)
+	}
+	if err != nil {
+		return FeedbackResult{}, err
+	}
+	if !reviewAccessibleFrom(r, repo) {
+		return FeedbackResult{}, errors.New("review belongs to a different repository")
+	}
+	result := FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: userFeedback(r, since)}
+	if len(result.Threads) > 0 {
+		result.Markdown = feedbackMarkdownFor(r, result.Threads)
+	}
+	return result, nil
+}
+
 // waitForFeedback blocks until userFeedback is non-empty or ctx ends. Writers
 // replace the review file atomically, so polling its identity is enough to
 // notice every committed change without reading partial data.
@@ -128,18 +146,9 @@ func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, si
 		}
 		if reviewFileChanged(seen, info) {
 			seen = info
-			r, err := store.Read(id)
-			if errors.Is(err, os.ErrNotExist) {
-				return FeedbackResult{}, fmt.Errorf("review not found: %s", id)
-			}
-			if err != nil {
-				return FeedbackResult{}, err
-			}
-			if !reviewAccessibleFrom(r, repo) {
-				return FeedbackResult{}, errors.New("review belongs to a different repository")
-			}
-			if threads := userFeedback(r, since); len(threads) > 0 {
-				return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdownFor(r, threads)}, nil
+			result, err := readUserFeedback(store, repo, id, since)
+			if err != nil || len(result.Threads) > 0 {
+				return result, err
 			}
 		}
 		select {

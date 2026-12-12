@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Aside · Performance review</title>
+<style>
+:root{--paper:#f7f7f1;--ink:#102c2c;--green:#00684f;--muted:#496460;--line:#c6d3cb;--mono:"SFMono-Regular",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1280px,91%);margin:0 auto;padding:24px 0 36px}
+header,nav,footer,.reading,.stat{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid var(--ink);padding-bottom:16px}
+.brand{display:flex;align-items:center;gap:10px;font-size:23px;font-weight:680;letter-spacing:-1px}
+.brand svg{width:30px;height:30px}
+.eyebrow,button,footer,th{font:500 11px/1.4 var(--mono);letter-spacing:1px;text-transform:uppercase}
+.brand .eyebrow{margin-left:8px;padding:3px 0 3px 17px;border-left:1px solid var(--line)}
+nav{gap:24px}
+nav time{color:var(--muted)}
+button{cursor:pointer;color:var(--ink);border:1px solid var(--line);padding:9px 14px;border-radius:99px;background:none;letter-spacing:.5px}
+button:hover{background:#e3eee6;border-color:var(--green)}
+button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #ce6226;outline-offset:4px}
+h1,h2,h3,p,figure{margin:0}
+h1{font:normal clamp(44px,5.35vw,78px)/1.02 Georgia,"Times New Roman",serif;letter-spacing:-.055em}
+h1 em{color:var(--green)}
+.intro{padding:35px 0 30px;display:grid;grid-template-columns:1.35fr 1fr;gap:4%;align-items:center}
+.intro p{max-width:50ch;font-size:clamp(16px,1.3vw,19px);color:var(--muted);line-height:1.45;letter-spacing:-.012em}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(18px,2.1vw,34px)}
+article{border-top:1px solid var(--ink);padding-top:13px;display:flex;flex-direction:column}
+h2{font-size:clamp(19px,1.6vw,24px);font-weight:610;letter-spacing:-.035em;line-height:1.25}
+h2 small{vertical-align:3px;color:var(--green);margin-right:9px;font:500 12px var(--mono)}
+.stat{margin:9px 0 13px;align-items:baseline;flex-wrap:wrap;gap:3px 10px}
+.stat strong{font:normal clamp(34px,3.6vw,54px)/1.08 Georgia,serif;letter-spacing:-.04em;color:var(--green)}
+.stat span{font:500 clamp(12px,1.02vw,15px) var(--mono);letter-spacing:-.035em}
+article svg{display:block;width:100%;font-family:var(--mono)}
+article p{margin:14px 0 0;color:var(--muted);font-size:15px;line-height:1.46}
+b{color:var(--ink);font-weight:600}
+.lower{border-top:1px solid var(--line);margin:28px 0;display:grid;gap:4.4%;grid-template-columns:1.55fr 1fr;padding-top:25px}
+.lower h2{margin-bottom:12px;font-size:22px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;padding:7px 4px 7px 8px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+th{font-size:10.5px;color:var(--muted)}
+td:not(:first-child){font:13px var(--mono);white-space:nowrap;letter-spacing:-.025em}
+td:last-child{color:var(--green);font-weight:600}
+td:first-child span{font-size:12px;color:var(--muted)}
+aside{padding:22px 24px 21px;border-radius:12px;background:#e1ede5}
+aside .eyebrow{color:var(--green);margin-bottom:12px}
+aside p,.method p,.analysis{font-size:14px;color:#395551;line-height:1.52;margin:9px 0}
+aside .reading{color:var(--green);font:500 18px/1.5 var(--mono);margin:12px 0;border-top:1px solid #bad1c2;border-bottom:1px solid #bad1c2;padding:10px 0;gap:4px;flex-wrap:wrap}
+aside .reading span{font:13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#35564f}
+.analysis{margin-bottom:0}
+summary{cursor:pointer;padding:15px 0;font-size:15px;font-weight:600}
+details{border-block:1px solid var(--line)}
+.method{display:grid;grid-template-columns:1fr 1fr;gap:0 5%;padding-bottom:18px}
+a{color:var(--green);text-underline-offset:3px}
+footer{margin-top:20px;color:var(--muted);font-size:10px;flex-wrap:wrap}
+.cursor{animation:step 5s steps(1,end) infinite}
+.pulse{animation:glow .625s ease-out infinite}
+.list{animation:scroll 5s ease-in-out infinite}
+.wire{animation:flow .84s linear infinite}
+.scan,.row0,.row1,.row2,.row3{animation:check 5s ease-in-out infinite}
+.row1{animation-delay:-3.75s}.row2{animation-delay:-2.5s}.row3{animation-delay:-1.25s}
+@keyframes step{0%{transform:translateY(0)}12.5%,87.5%{transform:translateY(11px)}25%,75%{transform:translateY(22px)}37.5%,62.5%{transform:translateY(49px)}50%{transform:translateY(60px)}}
+@keyframes glow{from{opacity:1}to{opacity:.32}}
+@keyframes scroll{50%{transform:translateY(-48px)}}
+@keyframes flow{to{stroke-dashoffset:-10}}
+@keyframes check{0%,100%{opacity:.35}40%,60%{opacity:1}}
+.paused svg *{animation-play-state:paused!important}
+@media(prefers-reduced-motion:reduce){html:not(.playing) svg *{animation-play-state:paused!important}}
+@media(max-width:980px){
+.intro{grid-template-columns:1fr;gap:14px}.intro p{max-width:70ch}
+.cards{grid-template-columns:1fr;gap:22px}
+article{display:grid;grid-template-columns:1fr 1fr;column-gap:5%;align-content:start}
+article svg{grid-row:1 / 4;grid-column:1;align-self:center}article p{margin-top:0}.stat{margin:7px 0}
+.lower{grid-template-columns:1fr;gap:22px}.lower h2{font-size:21px}
+}
+@media(max-width:660px){
+main{padding-top:16px;width:90%}.brand .eyebrow,nav time{display:none}
+.intro{padding:25px 0}.intro p{font-size:16px}
+article{display:block;padding-top:17px}article p{margin-top:12px}.stat{margin:9px 0 14px}.stat span{font-size:14px}
+h2{font-size:22px}th,td{padding:8px 2px 8px 4px}td:not(:first-child){font-size:11px}td:first-child span{display:block}th{font-size:9px;letter-spacing:0}
+aside{padding:20px}.method{display:block}footer{line-height:1.6}
+}
+@media print{main{width:100%;padding:0}nav button{display:none}svg *{animation:none!important}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}article,aside{break-inside:avoid}}
+</style></head>
+<body><main>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#112b2c"/><path d="M8 9h6M8 15h6M8 21h6" stroke="#ffaf7c" stroke-width="2.5"/><path d="M17 9h7M17 15h7M17 21h4" stroke="#79ebc1" stroke-width="2.5"/></svg>Aside<span class="eyebrow">Performance review</span></div>
+<nav><time class="eyebrow" datetime="2026-12-11">11 Dec 2026</time><button id="motion" type="button" hidden>Pause motion</button></nav>
+</header>
+<section class="intro"><h1>A faster <em>review loop.</em></h1>
+<p>Aside now keeps more of the screen intact between keystrokes. On a diff with 24 threads, moving one line took <b>0.37 ms</b> and allocated <b>94% fewer bytes</b>.</p></section>
+<section class="cards" aria-label="Three changes, with before and after illustrations">
+<article><h2><small>01</small>Move the cursor</h2>
+<div class="stat"><strong>5.33×</strong><span>1.995 → 0.374 ms</span></div>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 360 202" role="img" aria-labelledby="title0 desc0"><title id="title0">Moving the cursor with 24 threads</title><desc id="desc0">Each step used to rebuild the whole interface. Now the code pane and footer update while the sidebar and thread widgets stay in place.</desc><defs><g id="pane"><rect x="0" y="0" width="136" height="114" rx="5" fill="#0e2325" opacity="1" stroke="#63817e"/><path d="M1 14 H135 M1 100 H135 M38 15 V100" fill="none" stroke="#526d6c" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" /><rect x="7" y="6" width="3" height="3" rx="2" fill="#72918d" opacity="1" /><rect x="13" y="6" width="3" height="3" rx="2" fill="#72918d" opacity="1" /><rect x="19" y="6" width="3" height="3" rx="2" fill="#72918d" opacity="1" /><rect x="43" y="6" width="36" height="3" rx="1" fill="#577673" opacity="1" /><rect x="7" y="21" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="21" width="14" height="3" rx="1" fill="#759390" opacity="1" /><rect x="7" y="31" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="31" width="18" height="3" rx="1" fill="#759390" opacity="1" /><rect x="7" y="41" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="41" width="11" height="3" rx="1" fill="#759390" opacity="1" /><rect x="7" y="51" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="51" width="14" height="3" rx="1" fill="#759390" opacity="1" /><rect x="7" y="61" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="61" width="13" height="3" rx="1" fill="#759390" opacity="1" /><rect x="7" y="71" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="71" width="17" height="3" rx="1" fill="#759390" opacity="1" /><rect x="7" y="81" width="4" height="4" rx="1" fill="#526d6c" opacity="1" /><rect x="14" y="81" width="13" height="3" rx="1" fill="#759390" opacity="1" /><rect x="46" y="24" width="15" height="3" rx="1" fill="#b1c4c3" opacity="1" /><rect x="64" y="24" width="40" height="3" rx="1" fill="#789795" opacity="1" /><rect x="52" y="35" width="15" height="3" rx="1" fill="#b1c4c3" opacity="1" /><rect x="70" y="35" width="23" height="3" rx="1" fill="#789795" opacity="1" /><rect x="55" y="46" width="15" height="3" rx="1" fill="#b1c4c3" opacity="1" /><rect x="73" y="46" width="35" height="3" rx="1" fill="#789795" opacity="1" /><rect x="52" y="73" width="15" height="3" rx="1" fill="#b1c4c3" opacity="1" /><rect x="70" y="73" width="22" height="3" rx="1" fill="#789795" opacity="1" /><rect x="46" y="84" width="15" height="3" rx="1" fill="#b1c4c3" opacity="1" /><rect x="64" y="84" width="44" height="3" rx="1" fill="#789795" opacity="1" /><rect x="44" y="54" width="84" height="13" rx="3" fill="#344e52" opacity="1" /><rect x="49" y="58" width="6" height="6" rx="3" fill="#9ab5b3" opacity="1" /><rect x="59" y="59" width="43" height="3" rx="1" fill="#86a9a5" opacity="1" /><rect x="7" y="105" width="22" height="3" rx="1" fill="#526d6c" opacity="1" /><rect x="34" y="105" width="33" height="3" rx="1" fill="#526d6c" opacity="1" /></g>
+<pattern id="dots1" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r=".68" fill="#4f716f" opacity=".52"/></pattern></defs><rect x="0" y="0" width="360" height="202" rx="12" fill="#112b2c" opacity="1" /><rect x="0" y="0" width="360" height="202" rx="12" fill="url(#dots1)" opacity="1" /><text x="90" y="25" fill="#ffaf7c" font-size="10" text-anchor="middle" letter-spacing="1.2">BEFORE</text><text x="270" y="25" fill="#79ebc1" font-size="10" text-anchor="middle" letter-spacing="1.2">AFTER</text><path d="M171 96 H189 M183 90 L189 96 L183 102" fill="none" stroke="#b1c4c3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><g transform="translate(22 39)" ><use href="#pane" xlink:href="#pane" x="0" y="0"/><g class="pulse"><rect x="0" y="0" width="136" height="114" rx="5" fill="#ffaf7c" opacity="0.21" stroke="#ffaf7c" stroke-width="2.7"/></g>
+<path d="M5 0 H131 Q136 0 136 5 V109 Q136 114 131 114 H5 Q0 114 0 109 V5 Q0 0 5 0" fill="none" stroke="#ffaf7c" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><g class="cursor"><rect x="40" y="20" width="94" height="10" rx="1" fill="#ffaf7c" opacity="0.29" /><rect x="40" y="20" width="2.6" height="10" rx="0" fill="#ffaf7c" opacity="1" /><rect x="111" y="24" width="13" height="2.5" rx="1" fill="#ffaf7c" opacity="1" /></g>
+</g>
+<g transform="translate(202 39)" ><use href="#pane" xlink:href="#pane" x="0" y="0"/><g class="pulse"><rect x="39" y="15" width="96" height="84" rx="0" fill="#79ebc1" opacity="0.14" /><rect x="1" y="101" width="134" height="12" rx="3" fill="#79ebc1" opacity="0.4" /></g>
+<path d="M39 15 H135 V112 H1 V100 H39 Z" fill="none" stroke="#79ebc1" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><g class="cursor"><rect x="40" y="20" width="94" height="10" rx="1" fill="#79ebc1" opacity="0.29" /><rect x="40" y="20" width="2.6" height="10" rx="0" fill="#79ebc1" opacity="1" /><rect x="111" y="24" width="13" height="2.5" rx="1" fill="#79ebc1" opacity="1" /></g>
+</g>
+<text x="90" y="182" fill="#ffd3b4" font-size="11.5" text-anchor="middle" letter-spacing="0">461 builds</text><text x="270" y="182" fill="#aafada" font-size="11.5" text-anchor="middle" letter-spacing="0">3 builds</text></svg>
+<p><b>Keep the sidebar and threads in place.</b> Aside reuses the file’s line and hunk index. Once it knows the layout, a cursor move updates just the code pane and footer.</p>
+</article>
+<article><h2><small>02</small>Resize the file tree</h2>
+<div class="stat"><strong>2.79×</strong><span>46.93 → 16.85 ms</span></div>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 360 202" role="img" aria-labelledby="title1 desc1"><title id="title1">Resizing a 1,000-file tree</title><desc id="desc1">New labels are formatted as they enter the viewport. Rows outside it keep their geometry.</desc><defs><clipPath id="listarea"><rect x="0" y="0" width="128" height="124" rx="0" fill="white" opacity="1" /></clipPath><clipPath id="window"><rect x="0" y="37" width="128" height="49" rx="0" fill="white" opacity="1" /></clipPath><g id="files"><g transform="translate(0 3)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="30" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 15)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="47" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 27)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="64" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 39)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="39" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 51)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="56" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 63)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="31" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 75)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="48" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 87)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="65" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 99)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="40" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 111)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="57" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 123)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="32" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 135)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="49" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 147)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="66" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 159)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="41" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+<g transform="translate(0 171)" ><rect x="5" y="1" width="6" height="7" rx="1" fill="currentColor" opacity="0.85" /><rect x="18" y="2" width="58" height="4" rx="1" fill="currentColor" opacity="1" /><rect x="96" y="2" width="11" height="3" rx="1" fill="currentColor" opacity="0.9" /><rect x="110" y="2" width="8" height="3" rx="1" fill="currentColor" opacity="0.72" /></g>
+</g>
+<pattern id="dots2" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r=".68" fill="#4f716f" opacity=".52"/></pattern></defs><rect x="0" y="0" width="360" height="202" rx="12" fill="#112b2c" opacity="1" /><rect x="0" y="0" width="360" height="202" rx="12" fill="url(#dots2)" opacity="1" /><text x="90" y="25" fill="#ffaf7c" font-size="10" text-anchor="middle" letter-spacing="1.2">BEFORE</text><text x="270" y="25" fill="#79ebc1" font-size="10" text-anchor="middle" letter-spacing="1.2">AFTER</text><path d="M171 96 H189 M183 90 L189 96 L183 102" fill="none" stroke="#b1c4c3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><g transform="translate(26 35)" ><g transform="translate(0 0)" clip-path="url(#listarea)"><g class="list"><use href="#files" xlink:href="#files" x="0" y="0" color="#ffaf7c"/></g>
+</g>
+<rect x="-4" y="37" width="136" height="49" rx="3" fill="#ffaf7c" opacity="0.12" /><g transform="translate(0 0)" clip-path="url(#window)"><g class="list"><use href="#files" xlink:href="#files" x="0" y="0" color="#ffaf7c"/></g>
+</g>
+<path d="M-4 37 H132 V86 H-4 Z" fill="none" stroke="#ffaf7c" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /><path d="M-4 44 V37 H3 M125 37 H132 V44 M-4 79 V86 H3 M125 86 H132 V79" fill="none" stroke="#ffaf7c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></g>
+<g transform="translate(206 35)" ><g transform="translate(0 0)" clip-path="url(#listarea)"><g class="list"><use href="#files" xlink:href="#files" x="0" y="0" color="#526d6c"/></g>
+</g>
+<rect x="-4" y="37" width="136" height="49" rx="3" fill="#79ebc1" opacity="0.12" /><g transform="translate(0 0)" clip-path="url(#window)"><g class="list"><use href="#files" xlink:href="#files" x="0" y="0" color="#79ebc1"/></g>
+</g>
+<path d="M-4 37 H132 V86 H-4 Z" fill="none" stroke="#79ebc1" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /><path d="M-4 44 V37 H3 M125 37 H132 V44 M-4 79 V86 H3 M125 86 H132 V79" fill="none" stroke="#79ebc1" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></g>
+<text x="90" y="182" fill="#ffd3b4" font-size="11.5" text-anchor="middle" letter-spacing="0">All 1,000 labels</text><text x="270" y="182" fill="#aafada" font-size="11.5" text-anchor="middle" letter-spacing="0">Visible labels</text></svg>
+<p><b>Format labels as they enter view.</b> Terma still tracks all 1,000 rows for scrolling and clicks. Only visible rows need styled filenames, badges and change counts.</p>
+</article>
+<article><h2><small>03</small>Save 32 annotations</h2>
+<div class="stat"><strong>6.16×</strong><span>35.71 → 5.80 ms</span></div>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 360 202" role="img" aria-labelledby="title2 desc2"><title id="title2">Saving 32 local annotations</title><desc id="desc2">Each comment used to parse the same diff separately. A shared parsed snapshot now feeds all 32 anchor checks.</desc><defs><g id="doc"><rect x="0" y="0" width="12" height="17" rx="2" fill="currentColor" opacity="0.85" /><path d="M3 5 H9 M3 8 H9 M3 11 H6" fill="none" stroke="#112b2c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></g>
+<pattern id="dots3" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r=".68" fill="#4f716f" opacity=".52"/></pattern></defs><rect x="0" y="0" width="360" height="202" rx="12" fill="#112b2c" opacity="1" /><rect x="0" y="0" width="360" height="202" rx="12" fill="url(#dots3)" opacity="1" /><text x="90" y="25" fill="#ffaf7c" font-size="10" text-anchor="middle" letter-spacing="1.2">BEFORE</text><text x="270" y="25" fill="#79ebc1" font-size="10" text-anchor="middle" letter-spacing="1.2">AFTER</text><path d="M171 96 H189 M183 90 L189 96 L183 102" fill="none" stroke="#b1c4c3" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><g class="row0"><use href="#doc" xlink:href="#doc" x="24" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="41" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="58" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="75" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="92" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="109" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="126" y="51" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="143" y="51" color="#ffaf7c"/></g>
+<g class="row1"><use href="#doc" xlink:href="#doc" x="24" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="41" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="58" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="75" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="92" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="109" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="126" y="76" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="143" y="76" color="#ffaf7c"/></g>
+<g class="row2"><use href="#doc" xlink:href="#doc" x="24" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="41" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="58" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="75" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="92" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="109" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="126" y="101" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="143" y="101" color="#ffaf7c"/></g>
+<g class="row3"><use href="#doc" xlink:href="#doc" x="24" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="41" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="58" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="75" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="92" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="109" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="126" y="126" color="#ffaf7c"/><use href="#doc" xlink:href="#doc" x="143" y="126" color="#ffaf7c"/></g>
+<path d="M239 97 H254 V59 H265 M254 84 H265 M254 97 V134 H265 M254 109 H265" fill="none" stroke="#526d6c" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><g class="wire"><path d="M239 97 H254 V59 H265 M254 84 H265 M254 97 V134 H265 M254 109 H265" fill="none" stroke="#79ebc1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 7"/></g>
+<g class="row0"><rect x="269" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="279" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="289" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="299" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="309" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="319" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="329" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="339" y="56" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /></g>
+<g class="row1"><rect x="269" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="279" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="289" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="299" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="309" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="319" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="329" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="339" y="81" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /></g>
+<g class="row2"><rect x="269" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="279" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="289" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="299" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="309" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="319" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="329" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="339" y="106" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /></g>
+<g class="row3"><rect x="269" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="279" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="289" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="299" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="309" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="319" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="329" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /><rect x="339" y="131" width="6" height="7" rx="1.7" fill="#79ebc1" opacity="1" /></g>
+<rect x="202" y="72" width="37" height="50" rx="4" fill="#79ebc1" opacity="1" /><path d="M210 83 H231 M210 90 H225 M210 97 H231 M210 104 H231 M210 111 H220" fill="none" stroke="#112b2c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /><g class="scan"><rect x="200" y="70" width="41" height="54" rx="6" fill="none" opacity="0.8" stroke="#79ebc1"/></g>
+<text x="90" y="182" fill="#ffd3b4" font-size="11.5" text-anchor="middle" letter-spacing="0">32 parses</text><text x="270" y="182" fill="#aafada" font-size="11.5" text-anchor="middle" letter-spacing="0">1 parse · 32 checks</text></svg>
+<p><b>Reuse the parsed snapshot.</b> Consecutive comments on the same snapshot share a parsed diff. Every anchor still gets checked before the atomic local write. Allocated memory fell from 65 to 2 MB.</p>
+</article>
+</section>
+<section class="lower">
+<div><h2>Where else time went</h2>
+<table aria-label="Median time per operation in milliseconds"><thead><tr><th scope="col">Operation</th><th scope="col">Before · ms</th><th scope="col">After · ms</th><th scope="col">Speedup</th></tr></thead>
+<tbody><tr><td>Find text <span>· 1,200 lines</span></td><td>2.016</td><td>0.234</td><td>8.63×</td></tr>
+<tr><td>Move in split view <span>· 24 threads</span></td><td>1.906</td><td>0.340</td><td>5.61×</td></tr>
+<tr><td>Reopen diff <span>· 500 pairs</span></td><td>5.446</td><td>1.002</td><td>5.44×</td></tr>
+<tr><td>Reopen Unicode diff <span>· 500 pairs</span></td><td>6.479</td><td>2.031</td><td>3.19×</td></tr>
+<tr><td>Prepare uncached diff <span>· 500 pairs</span></td><td>46.959</td><td>39.992</td><td>1.17×</td></tr>
+<tr><td>Scroll one row <span>· 24 threads</span></td><td>0.347</td><td>0.342</td><td>1.01×</td></tr>
+</tbody></table>
+<p class="analysis">Search can use byte positions directly for printable ASCII. Unicode matches still use grapheme widths. Aside caches filename matches and reuses buffers across changed line pairs. <b>Initial syntax highlighting remains expensive.</b></p></div>
+<aside><div class="eyebrow">Terma &nbsp;/&nbsp; Separate patch</div><h2>Less work on every wheel event</h2>
+<p>Terma compared shortcuts in pairs whenever it refreshed focus. The patch indexes the starting keys of multi-key shortcuts once per list.</p>
+<div class="reading">0.424 → 0.321 ms <span>24% less time</span></div>
+<p>Allocations dropped from <b>7,142 to 921</b> per event. This compares optimised Aside on Terma 0.29.0 with the same build plus the <a href="terma-keybindings.patch" download>tested patch</a>. The default build and other results use stock Terma.</p>
+</aside></section>
+<details><summary>How to read the measurements and checks</summary>
+<div class="method"><div>
+<p><b>Seven paired runs.</b> We compared the starting working tree with an isolated copy containing the performance edits. Runs alternated order, with a 350 ms target per Go benchmark on an Apple M4 Pro, Go 1.25.5, macOS arm64, GOMAXPROCS=4. The numbers are medians. Speedup divides the old time by the new one.</p>
+<p><b>What was timed.</b> Cursor and scroll frames include a retained Terma render at 132 × 38, excluding input dispatch and terminal output. Widget counts come from four consecutive cursor moves. The wheel and resize tests include Terma event routing. Resizing alternated between 151 and 152 columns at 45 rows.</p>
+</div><div>
+<p><b>Scope.</b> Search times cover locating 1,200 matches. Diff preparation starts with file text in memory. The 32-comment test includes locking, validation and a durable local write across eight files. These are individual operations. The diagrams illustrate work and do not replay timings.</p>
+<p><b>Verification.</b> All 104 regenerated snapshot files matched byte for byte. The full suite passed except for three existing socket tests blocked by local permissions. Race checks excluded those three. Real terminal input and browser replay covered selection, draft persistence, search and file clicks. Localhost restrictions prevented a live browser session.</p>
+</div></div></details>
+<footer><span>Aside &nbsp; / &nbsp; Apple M4 Pro &nbsp; · &nbsp; Median of 7 runs</span><span><a href="../snapshot-output/evidence/performance/samples.csv" download>Raw samples</a> &nbsp; / &nbsp; <a href="../snapshot-output/evidence/performance/README.md">Verification notes</a></span></footer>
+</main>
+<script>
+const motion = document.getElementById('motion')
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+function setMotion(paused) {
+  document.documentElement.classList.toggle('paused', paused)
+  document.documentElement.classList.toggle('playing', !paused)
+  motion.textContent = paused ? 'Play motion' : 'Pause motion'
+}
+motion.hidden = false
+setMotion(reduced.matches)
+motion.addEventListener('click', () => setMotion(document.documentElement.classList.contains('playing')))
+reduced.addEventListener('change', () => setMotion(reduced.matches))
+</script></body></html>

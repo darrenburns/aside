@@ -39,7 +39,7 @@ func (a *Aside) fileCommentCounts() map[string]fileCommentCount {
 		switch {
 		case !thread.Submitted:
 			c.draft++
-		case thread.Status == "resolved":
+		case thread.resolvedForDisplay():
 			c.resolved++
 		default:
 			c.open++
@@ -143,14 +143,14 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		right := t.Dock{Top: viewerTop, Body: viewerBody}
 		body = right
 		if a.sidebarVisible.Get() {
-			// The divider is the sidebar's border, as in Posting: a stroke
-			// against the sidebar's edge, lit from the top by the theme.
-			// Terma tints it under the pointer, shows the resize pointer
-			// there and while dragging, and draws it in the focus colour
-			// while it is held.
-			sidebar := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}}, Children: []t.Widget{a.buildSidebar(ctx, theme)}}
+			// The sidebar and its border are lit with the selected gradient
+			// palette (or left plain when the gradient is off), as in Posting:
+			// a stroke against the sidebar's edge that Terma tints on hover
+			// and holds in the focus colour while dragging.
+			sidebarBg, sidebarDivider := a.sidebarColors(theme)
+			sidebar := t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsets{Left: 1, Right: 1}, BackgroundColor: sidebarBg}, Children: []t.Widget{a.buildSidebar(ctx, theme)}}
 			body = t.SplitPane{ID: "aside-split", DisableFocus: !a.dividerActive.Get(), State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
-				DividerChar: "▏", DividerForeground: sidebarDividerColors(theme), DividerFocusForeground: theme.Primary,
+				DividerChar: "▏", DividerForeground: sidebarDivider, DividerFocusForeground: theme.Primary,
 				DividerBackground: theme.Background, DividerFocusBackground: theme.Background,
 				MouseUp:                func(t.MouseEvent) { a.persistUIPrefs() },
 				OnExitFocus:            func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
@@ -485,6 +485,38 @@ func (a *Aside) openTreeFile(n DiffTreeNodeData) {
 	a.selectFile(n.Path)
 	a.revealLargeDiff()
 }
+
+// File labels always occupy one row. Keep the tree's normal hit testing,
+// focus and scroll geometry, but leave formatting and fitting the two parts
+// of the label until Terma paints a visible row.
+type fileTreeLabel struct {
+	t.Text
+	node       DiffTreeNodeData
+	focusedRow bool
+	spans      func(DiffTreeNodeData, bool) ([]t.Span, []t.Span)
+}
+
+func (l fileTreeLabel) Build(t.BuildContext) t.Widget { return l }
+func (l fileTreeLabel) Render(ctx *t.RenderContext) {
+	if ctx.Width <= 0 {
+		return
+	}
+	name, stats := l.spans(l.node, l.focusedRow)
+	if len(stats) > 0 {
+		// Reserve the gap before the stats even when the name is fully clipped.
+		w := min(ctx.Width-1, spansWidth(stats))
+		if w > 0 {
+			t.Text{Spans: stats}.Render(ctx.SubContext(ctx.Width-w, 0, w, 1))
+		}
+		nameWidth := ctx.Width - w - 1
+		if nameWidth <= 0 {
+			return
+		}
+		ctx = ctx.SubContext(0, 0, nameWidth, 1)
+	}
+	ellipsisText{Text: t.Text{Spans: name}}.Render(ctx)
+}
+
 func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	fileTree := t.Tree[DiffTreeNodeData]{ID: filesTreeID, State: a.tree, ScrollState: a.treeScroll, NodeID: func(n DiffTreeNodeData) string { return n.NodeKey }, HasChildren: func(n DiffTreeNodeData) bool { return n.IsDir },
 		OnCursorChange: func(n DiffTreeNodeData) {
@@ -497,18 +529,14 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		OnSelect: func(n DiffTreeNodeData, _ []DiffTreeNodeData) { a.openTreeFile(n) }, Style: t.Style{Width: t.Flex(1)}}
 	focused := ctx.IsFocused(fileTree)
 	commentCounts := a.fileCommentCounts()
-	fileTree.RenderNode = func(n DiffTreeNodeData, c t.TreeNodeContext) t.Widget {
-		rowStyle := t.Style{Width: t.Flex(1), Padding: t.EdgeInsets{Right: 1}}
+	filter := a.filter.GetText()
+	spans := func(n DiffTreeNodeData, focusedRow bool) ([]t.Span, []t.Span) {
 		fg := theme.Text
 		if n.IsDir {
 			fg = theme.TextMuted
 		}
-		if c.Active && (focused || a.active != "" || a.activeDir != "") {
-			rowStyle.BackgroundColor = theme.ActiveCursor.WithAlpha(.25)
-			if focused {
-				rowStyle.BackgroundColor = theme.ActiveCursor
-				fg = theme.SelectionText
-			}
+		if focusedRow {
+			fg = theme.SelectionText
 		}
 		seen := !n.IsDir && a.isSeen(n.Path)
 		name := singleLine(n.Name)
@@ -527,13 +555,13 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				case diffFileStatusRenamed:
 					badgeColor = theme.Info
 				}
-				if c.Active && focused {
+				if focusedRow {
 					badgeColor = theme.SelectionText
 				}
 				nameSpans = append(nameSpans, t.StyledSpan(badge, t.SpanStyle{Foreground: badgeColor, Bold: true}), t.PlainSpan(" "))
 			}
 		}
-		if match := t.MatchString(name, a.filter.GetText(), t.FilterOptions{Mode: t.FilterFuzzy}); a.filter.GetText() != "" && match.Matched {
+		if match := t.MatchString(name, filter, t.FilterOptions{Mode: t.FilterFuzzy}); filter != "" && match.Matched {
 			hl := t.HighlightSpans(name, match.Ranges, t.MatchHighlightStyle(theme))
 			for i := range hl {
 				if !hl[i].Style.Foreground.IsSet() {
@@ -547,7 +575,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		} else {
 			nameSpans = append(nameSpans, t.StyledSpan(name, t.SpanStyle{Foreground: fg, Strikethrough: seen}))
 		}
-		label := ellipsisText{Text: t.Text{Spans: nameSpans, Style: t.Style{Width: t.Flex(1)}}}
+
 		var trailing []t.Span
 		if !n.IsDir {
 			cc := commentCounts[n.Path]
@@ -560,13 +588,13 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				case cc.open == 0 && cc.draft > 0:
 					badgeColor = theme.Warning
 				}
-				if c.Active && focused {
+				if focusedRow {
 					badgeColor = theme.SelectionText
 				}
 				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
 			} else if cc.resolved > 0 {
 				badgeColor := theme.TextMuted
-				if c.Active && focused {
+				if focusedRow {
 					badgeColor = theme.SelectionText
 				}
 				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc.resolved), badgeColor))
@@ -578,7 +606,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				stats[i].Style.Foreground = theme.TextMuted
 			}
 		}
-		if c.Active && focused {
+		if focusedRow {
 			for i := range stats {
 				stats[i].Style.Foreground = theme.SelectionText
 			}
@@ -587,11 +615,17 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 			trailing = append(trailing, t.PlainSpan(" "))
 		}
 		trailing = append(trailing, stats...)
-		children := []t.Widget{label}
-		if len(trailing) > 0 {
-			children = append(children, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: trailing})
+		return nameSpans, trailing
+	}
+	fileTree.RenderNode = func(n DiffTreeNodeData, c t.TreeNodeContext) t.Widget {
+		rowStyle := t.Style{Width: t.Flex(1), Height: t.Cells(1), Padding: t.EdgeInsets{Right: 1}}
+		if c.Active && (focused || a.active != "" || a.activeDir != "") {
+			rowStyle.BackgroundColor = theme.ActiveCursor.WithAlpha(.25)
+			if focused {
+				rowStyle.BackgroundColor = theme.ActiveCursor
+			}
 		}
-		return t.Row{Style: rowStyle, Children: children}
+		return fileTreeLabel{Text: t.Text{Style: rowStyle}, node: n, focusedRow: focused && c.Active, spans: spans}
 	}
 	add, del := 0, 0
 	for _, p := range a.paths {
@@ -630,7 +664,9 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		top = append(top, t.Text{Content: fmt.Sprintf(" %d/%d seen · %d%%", seen, total, 100*seen/max(1, total)), Style: t.Style{ForegroundColor: theme.Success}})
 	}
 	if a.filtering.Get() || a.filter.GetText() != "" {
-		top = append(top, t.TextInput{ID: filterID, State: a.filter, Placeholder: "Filter files…", Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface},
+		// An explicitly transparent background keeps the sidebar gradient behind
+		// both text and padding; an unset background defaults to Surface.
+		top = append(top, t.TextInput{ID: filterID, State: a.filter, Placeholder: "Filter files…", Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), ForegroundColor: theme.Text, BackgroundColor: theme.Background.WithAlpha(0)},
 			OnChange: func(string) { a.onFilterChange() }, Blur: a.promptBlurred(func() { a.filtering.Set(false) }), ExtraKeybinds: []t.Keybind{
 				{Key: "escape", Name: "Clear filter", Action: a.clearFilter},
 				{Key: "enter", Name: "Browse", Action: func() { a.filtering.Set(false); t.RequestFocus(filesTreeID) }},
@@ -640,7 +676,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	}
 	focusedID := a.focusedWidgetID(ctx)
 	treeThumb := scrollbarThumbColor(theme, focusedID == filesTreeID || focusedID == "aside-tree-scroll")
-	files := t.Dock{Top: top, Body: t.Scrollable{ID: "aside-tree-scroll", State: a.treeScroll, ScrollbarThumbColor: treeThumb, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: fileTree}}
+	files := t.Dock{Top: top, Body: t.Scrollable{ID: "aside-tree-scroll", State: a.treeScroll, ScrollbarThumbColor: treeThumb, ScrollbarTrackColor: t.RGBA(0, 0, 0, 0), Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: fileTree}}
 	return a.buildReviewSidebar(ctx, theme, files)
 }
 func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
@@ -705,6 +741,11 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 	}
 	var children []t.Widget
 	if seen {
+		path := a.active
+		if path == "" {
+			path = a.activeDir + "/"
+		}
+		bg = a.cue.seenBackground(theme, bg, path)
 		children = append(children, t.Text{Content: "✓ ", Style: t.Style{ForegroundColor: theme.Success, Bold: true}})
 	}
 	children = append(children,

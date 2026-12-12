@@ -313,6 +313,7 @@ func TestSaveCurrentDefaultsWritesValidConfigYAML(tt *testing.T) {
 	a.mode.Set(DiffLayoutSideBySide)
 	a.hardWrap.Set(false)
 	a.ignoreWhitespace.Set(true)
+	a.sidebarGradient.Set(sidebarGradientOff)
 	t.SetTheme(t.ThemeNameCatppuccin)
 	tt.Cleanup(func() { t.SetTheme(t.ThemeNameObsidianTide) })
 
@@ -327,6 +328,8 @@ func TestSaveCurrentDefaultsWritesValidConfigYAML(tt *testing.T) {
 	require.True(tt, *cfg.IgnoreWhitespace)
 	require.NotNil(tt, cfg.Theme)
 	require.Equal(tt, t.ThemeNameCatppuccin, *cfg.Theme)
+	require.NotNil(tt, cfg.SidebarGradient)
+	require.Equal(tt, sidebarGradientOff, *cfg.SidebarGradient)
 	require.NotNil(tt, cfg.OpenUnread)
 	require.False(tt, *cfg.OpenUnread, "existing open-unread preference should be preserved")
 }

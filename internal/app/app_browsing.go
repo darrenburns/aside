@@ -152,8 +152,8 @@ func (a *Aside) escape() {
 func (a *Aside) copySelectionOrPath() {
 	text := ""
 	label := "Selected code"
-	if !a.showingOverview() && a.view != nil {
-		text = a.view.SelectedText()
+	if !a.showingOverview() {
+		text = a.selectedText()
 	}
 	if text == "" {
 		switch {
@@ -231,6 +231,7 @@ func (a *Aside) markSeen() {
 			delete(a.seen, a.active)
 		} else {
 			a.seen[a.active] = a.fingerprint(file)
+			a.playCue(seenCue, a.active)
 		}
 		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
 		a.bump()
@@ -339,6 +340,7 @@ func (a *Aside) saveCurrentDefaults() {
 		view = "split"
 	}
 	theme := t.CurrentThemeName()
+	sidebarGradient := a.sidebarGradient.Peek()
 	intra := "background"
 	switch a.intra {
 	case IntralineStyleModeUnderline:
@@ -348,6 +350,7 @@ func (a *Aside) saveCurrentDefaults() {
 	}
 	cfg := startupConfig{
 		Sidebar:          &sidebar,
+		SidebarGradient:  &sidebarGradient,
 		ShowSymbols:      &symbols,
 		Wrap:             &wrap,
 		IgnoreWhitespace: &ignoreWS,

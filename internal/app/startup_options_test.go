@@ -79,3 +79,34 @@ func TestParseThemeName(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorContains(t, err, "--theme")
 }
+
+func TestParseSidebarGradient(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{name: "emptyDefaultsToTheme", value: "", want: sidebarGradientTheme},
+		{name: "theme", value: "theme", want: sidebarGradientTheme},
+		{name: "off", value: "off", want: sidebarGradientOff},
+		{name: "offUppercase", value: " OFF ", want: sidebarGradientOff},
+		{name: "namedTheme", value: themeMoonstone, want: themeMoonstone},
+		{name: "alias", value: "catpuccin", want: terma.ThemeNameCatppuccin},
+		{name: "invalid", value: "rainbow", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseSidebarGradient(tc.value)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.ErrorContains(t, err, "--sidebar-gradient")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

@@ -300,26 +300,50 @@ func findCachedPR(store ReviewStore, dir, pr string) *Review {
 		return nil
 	}
 	num, ok := parsePRNumber(pr)
-	if !ok {
+	if !ok || os.Getenv("GH_REPO") != "" {
 		return nil
 	}
 	root, err := repoRoot(dir)
 	if err != nil {
 		return nil
 	}
-	reviews, err := store.List(root)
+	// Only reuse a numeric lookup when every remote identifies the same
+	// repository. Otherwise let gh resolve its default, even if only one
+	// matching number happens to be cached.
+	remotes, err := gitQuick(root, "remote", "-v")
 	if err != nil {
 		return nil
 	}
-	var best *Review
-	for _, r := range reviews {
-		if r.PR != nil && r.PR.Number == num {
-			if best == nil || r.Updated.After(best.Updated) {
-				best = r
+	var target string
+	for _, line := range strings.Split(strings.TrimSpace(remotes), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return nil
+		}
+		host, owner, repo, ok := parseGitRemoteRepo(fields[1])
+		if !ok || (os.Getenv("GH_HOST") != "" && !strings.EqualFold(host, os.Getenv("GH_HOST"))) {
+			return nil
+		}
+		url := fmt.Sprintf("https://%s/%s/%s/pull/%d", host, owner, repo, num)
+		if target != "" && target != url {
+			return nil
+		}
+		target = url
+	}
+	r, err := store.Read(prReviewID(target))
+	if err != nil || !reviewAccessibleFrom(r, root) {
+		return nil
+	}
+	// gh can be configured to target an upstream repository even when
+	// only the fork has a Git remote.
+	if resolved, err := gitQuick(root, "config", "--get-regexp", `^remote\..*\.gh-resolved$`); err == nil {
+		for _, setting := range strings.Split(strings.TrimSpace(resolved), "\n") {
+			if !strings.HasSuffix(setting, " base") {
+				return nil
 			}
 		}
 	}
-	return best
+	return r
 }
 
 func openPRReview(store ReviewStore, dir, pr string) (*Review, error) {
@@ -327,11 +351,7 @@ func openPRReview(store ReviewStore, dir, pr string) (*Review, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshot, title, meta, err := capturePR(repo, pr)
-	if err != nil {
-		return nil, err
-	}
-	return store.OpenPR(repo, title, meta, snapshot)
+	return capturePRReview(store, repo, pr)
 }
 
 func refreshPRReview(store ReviewStore, existingRepo, pr string) (*Review, error) {
@@ -344,14 +364,21 @@ func refreshPRReview(store ReviewStore, existingRepo, pr string) (*Review, error
 	if repo == "" {
 		return openPRReview(store, "", pr)
 	}
-	snapshot, title, meta, err := capturePR(repo, pr)
-	if err != nil {
-		return nil, err
-	}
-	return store.OpenPR(repo, title, meta, snapshot)
+	return capturePRReview(store, repo, pr)
+}
+
+func capturePRReview(store ReviewStore, repo, pr string) (*Review, error) {
+	return retryCapture(func() (*Review, error) {
+		snapshot, title, meta, err := capturePR(repo, pr)
+		if err != nil {
+			return nil, err
+		}
+		return store.OpenPR(repo, title, meta, snapshot)
+	})
 }
 
 func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
+	started := time.Now().UTC()
 	prArg := strings.TrimSpace(pr)
 	if prArg == "" || strings.HasPrefix(prArg, "-") {
 		return ReviewSnapshot{}, "", PRMeta{}, errors.New("invalid PR number or URL")
@@ -427,8 +454,8 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
 	if repo != "" {
 		if mergeBase, err := runGit(ctx, repo, "merge-base", "--end-of-options", before.BaseRefOid, before.HeadRefOid); err == nil {
 			mb := strings.TrimSpace(mergeBase)
-			if diff, err := runGit(ctx, repo, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", mb, before.HeadRefOid, "--"); err == nil {
-				snapshot := ReviewSnapshot{Diff: diff, Base: before.BaseRefOid, Head: before.HeadRefOid}
+			if diff, err := runGit(ctx, repo, gitDiffArgs("--find-renames", mb, before.HeadRefOid, "--")...); err == nil {
+				snapshot := ReviewSnapshot{Diff: diff, Base: before.BaseRefOid, MergeBase: mb, Head: before.HeadRefOid, started: started}
 				snapshot, err = withContents(ctx, repo, snapshot, contentSource{rev: mb}, contentSource{rev: before.HeadRefOid})
 				return snapshot, before.Title, meta, err
 			}
@@ -445,7 +472,7 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
 	if before.BaseRefOid != after.BaseRefOid || before.HeadRefOid != after.HeadRefOid {
 		return ReviewSnapshot{}, "", PRMeta{}, errors.New("PR changed while reading; retry to capture a consistent review")
 	}
-	snapshot := ReviewSnapshot{Diff: string(diff), Base: before.BaseRefOid, Head: before.HeadRefOid}
+	snapshot := ReviewSnapshot{Diff: string(diff), Base: before.BaseRefOid, Head: before.HeadRefOid, started: started}
 	missing := "the PR's commits are not in this clone; fetch the PR branch to see whole files"
 	if repo == "" {
 		missing = "no local clone matched this PR; open from a clone with its commits to see whole files"
@@ -454,7 +481,8 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
 	newSide := oldSide
 	if repo != "" {
 		if mergeBase, err := runGit(ctx, repo, "merge-base", "--end-of-options", before.BaseRefOid, before.HeadRefOid); err == nil {
-			oldSide, newSide = contentSource{rev: strings.TrimSpace(mergeBase)}, contentSource{rev: before.HeadRefOid}
+			snapshot.MergeBase = strings.TrimSpace(mergeBase)
+			oldSide, newSide = contentSource{rev: snapshot.MergeBase}, contentSource{rev: before.HeadRefOid}
 		}
 	}
 	snapshot, err = withContents(ctx, repo, snapshot, oldSide, newSide)

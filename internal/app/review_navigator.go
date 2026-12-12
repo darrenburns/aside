@@ -93,7 +93,7 @@ func (a *Aside) commentThreads() []ReviewThread {
 		if isUntouchedGuideThread(a.review, thread) {
 			continue
 		}
-		if hideResolved && thread.Submitted && thread.Status == "resolved" {
+		if hideResolved && thread.resolvedForDisplay() {
 			continue
 		}
 		threads = append(threads, thread)
@@ -246,7 +246,7 @@ func reviewEntryKind(thread ReviewThread) string {
 // reviewEntryStatus matches the status badge colours on comment cards.
 func reviewEntryStatus(thread ReviewThread, theme t.ThemeData) (string, t.Color) {
 	switch {
-	case !thread.Submitted || threadHasDraftReply(thread):
+	case thread.hasDraft():
 		return "pending", theme.Warning
 	case thread.PendingReopen:
 		return "reopen", theme.Warning
@@ -310,7 +310,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			commentUnread++
 		}
 		switch {
-		case !thread.Submitted:
+		case thread.hasDraft():
 			commentDrafts++
 		case thread.Status == "resolved":
 			resolvedCount++
@@ -385,7 +385,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 				status, statusColor = "● new", theme.Accent
 			case !untouched:
 				switch {
-				case !thread.Submitted || threadHasDraftReply(thread):
+				case thread.hasDraft():
 					status, statusColor = "pending", theme.Warning
 				case thread.PendingReopen:
 					status, statusColor = "reopen", theme.Warning
@@ -644,7 +644,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 			if a.isThreadUnread(thread) {
 				unread++
 			}
-			if !thread.Submitted {
+			if thread.hasDraft() {
 				drafts++
 			} else if thread.Status != "resolved" {
 				open++
@@ -661,7 +661,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 
 	focusedID := a.focusedWidgetID(ctx)
 	navThumb := scrollbarThumbColor(theme, focusedID == reviewListID || focusedID == reviewListScrollID)
-	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, ScrollbarThumbColor: navThumb, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}
+	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, ScrollbarThumbColor: navThumb, ScrollbarTrackColor: t.RGBA(0, 0, 0, 0), Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}
 	if len(items) == 0 {
 		emptyMsg := "No open comments · press H to show resolved"
 		if hasWT && !showingWalkthrough && resolvedCount == 0 {
@@ -678,7 +678,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 	}
 	return t.SplitPane{
 		ID: reviewSplitID, DisableFocus: !a.reviewDividerActive.Get(), State: a.reviewSplit, Orientation: t.SplitVertical, MinPaneSize: 5, DividerSize: 1,
-		DividerForeground: theme.Border, DividerFocusForeground: theme.Primary, DividerBackground: theme.Background,
+		DividerForeground: theme.Border, DividerFocusForeground: theme.Primary,
 		First: files, Second: navigator, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 		MouseUp:     func(t.MouseEvent) { a.persistUIPrefs() },
 		OnExitFocus: func() { a.reviewDividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(reviewListID) },

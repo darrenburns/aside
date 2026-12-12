@@ -17,6 +17,7 @@ const (
 // ThemePalette stores all styles needed by the diff renderer for one theme.
 type ThemePalette struct {
 	roleStyles         map[TokenRole]t.SpanStyle
+	drawStyles         map[TokenRole]t.Style
 	lineStyles         map[RenderedLineKind]t.Style
 	gutterStyles       map[RenderedLineKind]t.Style
 	changeBorderColors map[RenderedLineKind]t.Color
@@ -88,9 +89,16 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 		roleStyles[role] = style
 	}
 	applySyntaxThemeOverrides(theme, roleStyles)
+	// Convert colours to Terma's style interfaces once per palette, not for
+	// every visible token. Each draw takes a value copy for local overlays.
+	drawStyles := make(map[TokenRole]t.Style, len(roleStyles))
+	for role, span := range roleStyles {
+		drawStyles[role] = styleFromSpanStyle(span)
+	}
 
 	palette := ThemePalette{
 		roleStyles: roleStyles,
+		drawStyles: drawStyles,
 		lineStyles: map[RenderedLineKind]t.Style{
 			RenderedLineFileHeader: {BackgroundColor: headerBg},
 			RenderedLineHunkHeader: {BackgroundColor: hunkBg},

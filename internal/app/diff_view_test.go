@@ -866,6 +866,7 @@ func TestDiffView_ChangeBorderRenderedOnChangedLines(tt *testing.T) {
 				require.NotZero(tt, cell.Style.Attrs&uv.AttrReverse, "row %d drawn reversed flush with comment box edge", row)
 				require.Equal(tt, wantRemoveBorder, t.FromANSI(cell.Style.Fg).Hex(), "row %d", row)
 				require.Equal(tt, theme.Background.Hex(), t.FromANSI(cell.Style.Bg).Hex(), "row %d outer margin uses plain bg", row)
+				require.Equal(tt, " ", buf.CellAt(1, row).Content, "row %d has 1-cell pad between rail and line number", row)
 				require.Equal(tt, removeGutter.Hex(), t.FromANSI(buf.CellAt(1, row).Style.Bg).Hex(), "row %d gutter starts at col 1", row)
 			default:
 				require.NotEqual(tt, commentBoxLeftEdge, cell.Content, "row %d", row)
@@ -902,6 +903,7 @@ func TestDiffView_ChangeBorderRenderedOnChangedLines(tt *testing.T) {
 				require.NotZero(tt, leftEdge.Style.Attrs&uv.AttrReverse, "row %d left", rowIdx)
 				require.Equal(tt, wantRemoveBorder, t.FromANSI(leftEdge.Style.Fg).Hex(), "row %d left", rowIdx)
 				require.Equal(tt, theme.Background.Hex(), t.FromANSI(leftEdge.Style.Bg).Hex(), "row %d left outer margin", rowIdx)
+				require.Equal(tt, " ", buf.CellAt(panes.LeftPaneX+1, rowIdx).Content, "row %d left has 1-cell pad", rowIdx)
 			} else {
 				require.NotEqual(tt, commentBoxLeftEdge, leftEdge.Content, "row %d left", rowIdx)
 			}
@@ -912,6 +914,7 @@ func TestDiffView_ChangeBorderRenderedOnChangedLines(tt *testing.T) {
 			require.Equal(tt, theme.Background.Hex(), t.FromANSI(dividerCell.Style.Bg).Hex(), "row %d divider outer margin", rowIdx)
 			if row.Right != nil && row.Right.Kind == RenderedLineAdd {
 				require.Equal(tt, wantAddBorder, t.FromANSI(dividerCell.Style.Fg).Hex(), "row %d right add border on divider", rowIdx)
+				require.Equal(tt, " ", buf.CellAt(panes.RightPaneX, rowIdx).Content, "row %d right has 1-cell pad", rowIdx)
 				require.Equal(tt, addGutter.Hex(), t.FromANSI(buf.CellAt(panes.RightPaneX, rowIdx).Style.Bg).Hex(), "row %d right gutter starts right after divider", rowIdx)
 			} else {
 				require.NotEqual(tt, wantAddBorder, t.FromANSI(dividerCell.Style.Fg).Hex(), "row %d non-add divider stays subtle", rowIdx)

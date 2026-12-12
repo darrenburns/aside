@@ -64,6 +64,7 @@ func TestLoadStartupConfig_ParsesValidYAML(t *testing.T) {
 	writeTestConfig(t, configPath, `
 view: split
 theme: catppuccin
+sidebar-gradient: off
 intraline-style: underline
 `)
 
@@ -71,9 +72,11 @@ intraline-style: underline
 	require.NoError(t, err)
 	require.NotNil(t, cfg.View)
 	require.NotNil(t, cfg.Theme)
+	require.NotNil(t, cfg.SidebarGradient)
 	require.NotNil(t, cfg.IntralineStyle)
 	require.Equal(t, "split", *cfg.View)
 	require.Equal(t, "catppuccin", *cfg.Theme)
+	require.Equal(t, "off", *cfg.SidebarGradient)
 	require.Equal(t, "underline", *cfg.IntralineStyle)
 }
 
@@ -131,6 +134,11 @@ func TestLoadStartupConfig_InvalidValuesIncludeKeyContext(t *testing.T) {
 			wantKeyName: flagNameTheme,
 		},
 		{
+			name:        "sidebarGradient",
+			yaml:        "sidebar-gradient: missing-gradient\n",
+			wantKeyName: flagNameSidebarGradient,
+		},
+		{
 			name:        "intralineStyle",
 			yaml:        "intraline-style: outline\n",
 			wantKeyName: flagNameIntralineStyle,
@@ -159,52 +167,61 @@ func TestLoadStartupConfig_InvalidValuesIncludeKeyContext(t *testing.T) {
 func TestApplyStartupConfig_AppliesWhenFlagNotSet(t *testing.T) {
 	view := "split"
 	theme := "dracula"
+	sidebarGradient := "off"
 	intralineStyle := "underline"
 
 	got := applyStartupConfig(
 		startupFlagValues{
-			ViewMode:       "unified",
-			ThemeName:      "catppuccin",
-			IntralineStyle: "background",
+			ViewMode:        "unified",
+			ThemeName:       "catppuccin",
+			SidebarGradient: "theme",
+			IntralineStyle:  "background",
 		},
 		startupConfig{
-			View:           &view,
-			Theme:          &theme,
-			IntralineStyle: &intralineStyle,
+			View:            &view,
+			Theme:           &theme,
+			SidebarGradient: &sidebarGradient,
+			IntralineStyle:  &intralineStyle,
 		},
 		map[string]bool{},
 	)
 
 	require.Equal(t, "split", got.ViewMode)
 	require.Equal(t, "dracula", got.ThemeName)
+	require.Equal(t, "off", got.SidebarGradient)
 	require.Equal(t, "underline", got.IntralineStyle)
 }
 
 func TestApplyStartupConfig_FlagsOverrideConfig(t *testing.T) {
 	view := "split"
 	theme := "dracula"
+	sidebarGradient := "off"
 	intralineStyle := "underline"
 
 	got := applyStartupConfig(
 		startupFlagValues{
-			ViewMode:       "unified",
-			ThemeName:      "catppuccin",
-			IntralineStyle: "background",
+			ViewMode:        "unified",
+			ThemeName:       "catppuccin",
+			SidebarGradient: "lantern",
+			IntralineStyle:  "background",
 		},
 		startupConfig{
-			View:           &view,
-			Theme:          &theme,
-			IntralineStyle: &intralineStyle,
+			View:            &view,
+			Theme:           &theme,
+			SidebarGradient: &sidebarGradient,
+			IntralineStyle:  &intralineStyle,
 		},
 		map[string]bool{
-			flagNameView:           true,
-			flagNameTheme:          true,
-			flagNameIntralineStyle: true,
+			flagNameView:            true,
+			flagNameTheme:           true,
+			flagNameSidebarGradient: true,
+			flagNameIntralineStyle:  true,
 		},
 	)
 
 	require.Equal(t, "unified", got.ViewMode)
 	require.Equal(t, "catppuccin", got.ThemeName)
+	require.Equal(t, "lantern", got.SidebarGradient)
 	require.Equal(t, "background", got.IntralineStyle)
 }
 

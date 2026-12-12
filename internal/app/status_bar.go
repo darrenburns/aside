@@ -245,7 +245,7 @@ func (a *Aside) footerContent(jumpActive, composerBlurred bool) (footerLeftState
 
 	if a.activeThread != "" {
 		if thread, ok := a.threadData(a.activeThread); ok {
-			draft := !thread.Submitted
+			draft := thread.hasDraft()
 			outdated := thread.Anchor.Snapshot != a.review.Current
 			outdatedShown := outdated && a.shownOutdated[thread.ID]
 			untouchedGuide := isUntouchedGuideThread(a.review, thread)

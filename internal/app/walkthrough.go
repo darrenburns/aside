@@ -220,10 +220,8 @@ func walkthroughAllStepsDone(r *Review, wt ReviewWalkthrough, done map[string]ma
 			if !checked[step.ThreadID] {
 				return false
 			}
-		} else {
-			if !(th.Submitted && th.Status == "resolved" && !th.PendingReopen) {
-				return false
-			}
+		} else if !th.resolvedForDisplay() {
+			return false
 		}
 	}
 	return true
@@ -274,7 +272,7 @@ func (a *Aside) isWalkthroughStepDone(w *ReviewWalkthrough, thread ReviewThread)
 	if isUntouchedGuideThread(a.review, thread) {
 		return a.walkthroughDone[w.ID][thread.ID]
 	}
-	return thread.Submitted && thread.Status == "resolved" && !thread.PendingReopen
+	return thread.resolvedForDisplay()
 }
 
 func (a *Aside) walkthroughProgress(w *ReviewWalkthrough) (done, total int) {

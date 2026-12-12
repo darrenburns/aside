@@ -140,8 +140,7 @@ func (a *Aside) revealLargeDiff() bool {
 	return true
 }
 
-// keptLines are unchanged lines that must stay visible because a comment (or
-// the comment being written) is attached to them.
+// keptLines are unchanged lines that must stay visible for a comment or selection.
 func (a *Aside) keptLines(path string) func(DiffLine) bool {
 	var ranges []ReviewAnchor
 	for _, thread := range a.review.Threads {
@@ -155,10 +154,25 @@ func (a *Aside) keptLines(path string) func(DiffLine) bool {
 	if a.editing.Peek() && a.compose == composeNew && a.pending.Path == path && !a.pending.IsFile() {
 		ranges = append(ranges, a.pending)
 	}
+	// Removing a comment can fold the context being selected. Preserve only
+	// previously visible rows, without opening gaps spanned by the selection.
+	var selected map[int]bool
+	if a.cursorValid() && a.cursor.revision != a.review.Revision && a.fileUnified != nil && a.fileUnified.Title == path {
+		selected = make(map[int]bool)
+		c := a.cursor
+		for i := min(c.Anchor, c.Head); i <= max(c.Anchor, c.Head); i++ {
+			if line := a.cursorLineAt(i); line.old > 0 && line.new > 0 {
+				selected[line.new] = true
+			}
+		}
+	}
 	near := func(r LineRange, number int) bool {
 		return r.valid() && number >= r.Start-anchorContextLines && number <= r.End+anchorContextLines
 	}
 	return func(line DiffLine) bool {
+		if selected[line.NewLine] {
+			return true
+		}
 		for _, anchor := range ranges {
 			// Unchanged lines have both numbers, so either side keeps them.
 			old, new := anchor.Ranges()

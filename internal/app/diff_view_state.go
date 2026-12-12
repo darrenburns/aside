@@ -492,6 +492,23 @@ func (s *DiffViewState) UpdateSelection(point DiffSelectionPoint) bool {
 	return true
 }
 
+// SetSelectionRange sets the displayed selection endpoints without changing
+// drag or autoscroll state, used when projecting a selection across sections.
+func (s *DiffViewState) SetSelectionRange(track DiffSelectionTrack, start, end DiffSelectionPoint, hunkFocus bool) {
+	if s == nil {
+		return
+	}
+	if !selectionPointCompatible(track, start) || !selectionPointCompatible(track, end) {
+		return
+	}
+	s.hunkFocus = hunkFocus
+	anchor := start
+	cursor := end
+	s.selectionTrack.Set(track)
+	s.selectionAnchor.Set(&anchor)
+	s.selectionCursor.Set(&cursor)
+}
+
 // SelectLines selects whole rows start..end (inclusive) without a drag.
 func (s *DiffViewState) SelectLines(start, end int) {
 	if s == nil || start < 0 || end < 0 {
@@ -661,23 +678,36 @@ func (s *DiffViewState) SelectedText() string {
 // selectedLinesText copies whole selected rows: the unified text, or in split
 // view the new side of each row (the old side where a row has no new line).
 func (s *DiffViewState) selectedLinesText(start, end int) string {
-	var parts []string
 	if rendered := s.Rendered.Peek(); rendered != nil && len(rendered.Lines) > 0 {
-		for i := max(0, start); i <= end && i < len(rendered.Lines); i++ {
-			if line := rendered.Lines[i]; line.OldLine > 0 || line.NewLine > 0 {
-				parts = append(parts, lineText(line))
-			}
-		}
-		return strings.Join(parts, "\n")
+		return selectedLinesTextFromRendered(rendered, start, end)
 	}
-	if split := s.SideBySide.Peek(); split != nil {
-		for i := max(0, start); i <= end && i < len(split.Rows); i++ {
-			row := split.Rows[i]
-			if row.Right != nil {
-				parts = append(parts, diffCellText(row.Right))
-			} else if row.Left != nil {
-				parts = append(parts, diffCellText(row.Left))
-			}
+	return selectedLinesTextFromSplit(s.SideBySide.Peek(), start, end)
+}
+
+func selectedLinesTextFromRendered(rendered *RenderedFile, start, end int) string {
+	if rendered == nil || len(rendered.Lines) == 0 {
+		return ""
+	}
+	var parts []string
+	for i := max(0, start); i <= end && i < len(rendered.Lines); i++ {
+		if line := rendered.Lines[i]; line.OldLine > 0 || line.NewLine > 0 {
+			parts = append(parts, lineText(line))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func selectedLinesTextFromSplit(split *SideBySideRenderedFile, start, end int) string {
+	if split == nil || len(split.Rows) == 0 {
+		return ""
+	}
+	var parts []string
+	for i := max(0, start); i <= end && i < len(split.Rows); i++ {
+		row := split.Rows[i]
+		if row.Right != nil {
+			parts = append(parts, diffCellText(row.Right))
+		} else if row.Left != nil {
+			parts = append(parts, diffCellText(row.Left))
 		}
 	}
 	return strings.Join(parts, "\n")
@@ -752,7 +782,10 @@ func (s *DiffViewState) normalizedSelection() (track DiffSelectionTrack, start D
 }
 
 func (s *DiffViewState) selectedUnifiedText(start DiffSelectionPoint, end DiffSelectionPoint) string {
-	rendered := s.Rendered.Peek()
+	return selectedUnifiedTextFromRendered(s.Rendered.Peek(), start, end)
+}
+
+func selectedUnifiedTextFromRendered(rendered *RenderedFile, start DiffSelectionPoint, end DiffSelectionPoint) string {
 	if rendered == nil || len(rendered.Lines) == 0 {
 		return ""
 	}
@@ -778,7 +811,10 @@ func (s *DiffViewState) selectedUnifiedText(start DiffSelectionPoint, end DiffSe
 }
 
 func (s *DiffViewState) selectedSideBySideText(track DiffSelectionTrack, start DiffSelectionPoint, end DiffSelectionPoint) string {
-	sideBySide := s.SideBySide.Peek()
+	return selectedSideBySideTextFromSplit(s.SideBySide.Peek(), track, start, end)
+}
+
+func selectedSideBySideTextFromSplit(sideBySide *SideBySideRenderedFile, track DiffSelectionTrack, start DiffSelectionPoint, end DiffSelectionPoint) string {
 	if sideBySide == nil || len(sideBySide.Rows) == 0 {
 		return ""
 	}

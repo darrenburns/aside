@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ const (
 type AsideInitialState struct {
 	LayoutMode       DiffLayoutMode
 	ThemeName        string
+	SidebarGradient  string
 	IntralineStyle   IntralineStyleMode
 	HideSidebar      bool
 	NoWrap           bool
@@ -33,7 +35,7 @@ type AsideInitialState struct {
 }
 
 func DefaultAsideInitialState() AsideInitialState {
-	return AsideInitialState{ThemeName: defaultThemeName}
+	return AsideInitialState{ThemeName: defaultThemeName, SidebarGradient: sidebarGradientTheme}
 }
 func normalizeAsideInitialState(s AsideInitialState) AsideInitialState {
 	if s.LayoutMode != DiffLayoutUnified && s.LayoutMode != DiffLayoutSideBySide {
@@ -41,6 +43,11 @@ func normalizeAsideInitialState(s AsideInitialState) AsideInitialState {
 	}
 	if _, err := parseThemeName(s.ThemeName); err != nil {
 		s.ThemeName = defaultThemeName
+	}
+	if parsed, err := parseSidebarGradient(s.SidebarGradient); err == nil {
+		s.SidebarGradient = parsed
+	} else {
+		s.SidebarGradient = sidebarGradientTheme
 	}
 	if s.IntralineStyle < 0 || s.IntralineStyle > IntralineStyleModeOff {
 		s.IntralineStyle = IntralineStyleModeBackground
@@ -77,15 +84,18 @@ type incomingReview struct {
 // code reads the current worktree's state directly.
 type Aside struct {
 	*workspace
-	workspaces map[string]*workspace // Loaded workspaces by review ID.
+	workspaces   map[string]*workspace // Loaded workspaces by review ID.
+	lexerMatches lexerMatchCache
 
 	palette            *t.CommandPaletteState
 	switcher           *t.CommandPaletteState
 	jump               *t.JumpState
 	overview           overviewLists
 	overviewStopY      map[string]int // Scroll-content row of each overview focus stop, from the last layout.
-	themeBeforePreview string
-	hardWrap            t.Signal[bool]
+	themeBeforePreview     string
+	sidebarGradient        t.Signal[string]
+	sidebarGradientPreview t.Signal[string] // empty outside a palette preview
+	hardWrap               t.Signal[bool]
 	hideSigns           t.Signal[bool]
 	hideResolved        t.Signal[bool]
 	ignoreWhitespace    t.Signal[bool]
@@ -125,6 +135,7 @@ type Aside struct {
 	owner            HostEndpoint
 	incoming         []incomingReview
 	autoApplyUpdates bool
+	reducedMotion    bool
 
 	reviewSplit         *t.SplitPaneState
 	reviewDividerActive t.Signal[bool]
@@ -159,6 +170,7 @@ type workspace struct {
 	meta          worktreeEntry // Zero for PR, range, and saved reviews.
 	roundBanner   *roundUpdateBanner
 	unreadThreads map[string]int            // Per-thread unread agent revisions until visited/resolved.
+	cue           localCue
 	arrivals      map[string]*threadArrival // Active arrival ripple & fade-in animations per thread.
 	tree         *t.TreeState[DiffTreeNodeData]
 	treeScroll   *t.ScrollState
@@ -182,6 +194,7 @@ type workspace struct {
 	pending      ReviewAnchor
 	compose      composeMode
 	discarding   string
+	draftBase    []ReviewMessage // Original text being edited or confirmed for discard.
 
 	// Full-text highlighting per snapshot, path and side (see syntax_text.go).
 	syntaxCache      map[string]syntaxCacheEntry
@@ -196,14 +209,21 @@ type workspace struct {
 	compareFrom   string
 	comparisons   map[string]*DiffDocument
 	sections      []reviewSection
+	sectionMode   DiffLayoutMode
 	threadBounds  map[string]t.Rect
 	codeBounds    map[*DiffViewState]t.Rect
 	pendingScroll string
 
 	// Keyboard navigation over the whole active file (see diff_cursor.go).
 	cursor              *diffCursor
+	navigation          *cursorIndex
 	lineCursor          bool
 	pendingCursorReveal bool
+	// File-wide mouse drag anchor so dragging across comment cards keeps the
+	// true origin even when the drag reverses across sibling code sections.
+	dragAnchorValid bool
+	dragTrack       DiffSelectionTrack
+	dragAnchor      DiffSelectionPoint
 	fileUnified         *RenderedFile
 	fileSplit           *SideBySideRenderedFile
 	renderedKeepSig     string // Signature of keptLines for the currently rendered active file.
@@ -267,6 +287,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 		reviewRatio = prefs.ReviewSplitRatio
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
+	a.reducedMotion = os.Getenv("ASIDE_REDUCED_MOTION") == "1"
 	a.overview = newOverviewLists()
 	a.toasts = t.NewToastState(t.ToastOptions{MaxVisible: 3, Timeout: 4 * time.Second})
 	a.awaitingShimmer = t.NewShimmerState(2 * time.Second)
@@ -279,6 +300,12 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.hideResolved = t.NewSignal(prefs.HideResolved)
 	a.ignoreWhitespace = t.NewSignal(initial.IgnoreWhitespace)
 	a.sidebarVisible = t.NewSignal(!initial.HideSidebar)
+	sidebarGradient, err := parseSidebarGradient(initial.SidebarGradient)
+	if err != nil {
+		sidebarGradient = sidebarGradientTheme
+	}
+	a.sidebarGradient = t.NewSignal(sidebarGradient)
+	a.sidebarGradientPreview = t.NewSignal("")
 	a.dividerActive = t.NewSignal(false)
 	a.termWidth = t.NewSignal(0)
 	a.viewerWidth = t.NewSignal(0)
@@ -367,7 +394,7 @@ func (a *Aside) hasResolvedThreads() bool {
 		return false
 	}
 	for _, thread := range a.review.Threads {
-		if thread.Submitted && thread.Status == "resolved" {
+		if thread.resolvedForDisplay() {
 			return true
 		}
 	}
@@ -510,10 +537,7 @@ func (a *Aside) isComposingOrCharSelecting() bool {
 	if a.editing.Peek() {
 		return true
 	}
-	if a.view != nil && a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines {
-		return true
-	}
-	return false
+	return a.hasCharSelection()
 }
 
 func (a *Aside) isReadingOpenPR() bool {
@@ -629,7 +653,7 @@ func (a *Aside) syncRefreshShimmer() {
 	if a.refreshShimmer == nil {
 		return
 	}
-	active := a.isRefreshingActive()
+	active := !a.reducedMotion && a.isRefreshingActive()
 	switch {
 	case active && !a.refreshShimmer.IsRunning():
 		a.refreshShimmer.Start()
@@ -679,7 +703,7 @@ func (a *Aside) apply(r *Review) {
 	pruneWorkspaceUnreadThreads(a.store, a.workspace)
 	a.syncWalkthroughOnApply(prevSnapshot)
 	a.markRead()
-	if thread, ok := a.threadData(a.discarding); !ok || thread.Submitted {
+	if thread, ok := a.threadData(a.discarding); !ok || !slices.Equal(thread.drafts(), a.draftBase) {
 		a.discarding = ""
 	}
 	if prevSnapshot == r.Current && a.files != nil && (a.fileUnified != nil || a.active == "") {
@@ -874,6 +898,7 @@ func (a *Aside) renderActive(preserve bool) {
 		a.clearSelection()
 		a.fileUnified = nil
 		a.fileSplit = nil
+		a.navigation = nil
 		a.sections = nil
 		a.threadBounds = nil
 		a.codeBounds = nil
@@ -1088,7 +1113,7 @@ func (a *Aside) copyPRLink() {
 	a.notifySuccess("Copied " + prDisplayTitle(a.review) + " link")
 }
 func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
-	track, start, end, ok := a.view.normalizedSelection()
+	track, start, end, ok := a.normalizedFileSelection()
 	if !ok {
 		return ReviewAnchor{}, fmt.Errorf("Select lines first, or press C to comment on the whole file")
 	}
@@ -1112,25 +1137,35 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	}
 	unified := track == DiffSelectionTrackUnified || (track == DiffSelectionTrackLines && a.displayMode() == DiffLayoutUnified)
 	if unified {
-		r := a.view.Rendered.Peek()
-		for i := start.Row; i <= last && i < len(r.Lines); i++ {
-			line := r.Lines[i]
-			include(&old, line.OldLine)
-			include(&new, line.NewLine)
-			removed = removed || line.Kind == RenderedLineRemove
-			added = added || line.Kind == RenderedLineAdd
+		r := a.fileUnified
+		if r == nil && a.view != nil {
+			r = a.view.Rendered.Peek()
+		}
+		if r != nil {
+			for i := start.Row; i <= last && i < len(r.Lines); i++ {
+				line := r.Lines[i]
+				include(&old, line.OldLine)
+				include(&new, line.NewLine)
+				removed = removed || line.Kind == RenderedLineRemove
+				added = added || line.Kind == RenderedLineAdd
+			}
 		}
 	} else {
-		r := a.view.SideBySide.Peek()
-		for i := start.Row; i <= last && i < len(r.Rows); i++ {
-			row := r.Rows[i]
-			if row.Left != nil && track != DiffSelectionTrackRight {
-				include(&old, row.Left.LineNumber)
-				removed = removed || row.Left.Kind == RenderedLineRemove
-			}
-			if row.Right != nil && track != DiffSelectionTrackLeft {
-				include(&new, row.Right.LineNumber)
-				added = added || row.Right.Kind == RenderedLineAdd
+		r := a.fileSplit
+		if r == nil && a.view != nil {
+			r = a.view.SideBySide.Peek()
+		}
+		if r != nil {
+			for i := start.Row; i <= last && i < len(r.Rows); i++ {
+				row := r.Rows[i]
+				if row.Left != nil && track != DiffSelectionTrackRight {
+					include(&old, row.Left.LineNumber)
+					removed = removed || row.Left.Kind == RenderedLineRemove
+				}
+				if row.Right != nil && track != DiffSelectionTrackLeft {
+					include(&new, row.Right.LineNumber)
+					added = added || row.Right.Kind == RenderedLineAdd
+				}
 			}
 		}
 	}
@@ -1209,6 +1244,7 @@ func (a *Aside) openComposerForAnchor(anchor ReviewAnchor) {
 	a.resetOverscroll()
 	a.pending = anchor
 	a.compose = composeNew
+	a.playCue(composerCue, "")
 	a.discarding = ""
 	a.status.Set("")
 	a.editor.SetText("")
@@ -1239,15 +1275,15 @@ func (a *Aside) saveAndSubmitComment() {
 
 func (a *Aside) saveCommentInternal(submitNow bool) {
 	mode := a.compose
-	if !a.commitComposer() {
+	if !a.commitComposer(submitNow) {
 		return
 	}
 	a.scrollToThread(a.activeThread)
 	if submitNow {
-		a.exportFeedback()
 		t.RequestFocus(viewerScrollID)
 		return
 	}
+	a.playCue(draftCue, a.activeThread)
 	switch mode {
 	case composeReply:
 		a.status.Set("Reply added · f submits review")
@@ -1259,21 +1295,21 @@ func (a *Aside) saveCommentInternal(submitNow bool) {
 	t.RequestFocus(viewerScrollID)
 }
 
-// commitComposer writes the composer's text to the store as a pending draft
-// and closes it. On failure the composer stays open with its text, and the
-// status bar says why.
-func (a *Aside) commitComposer() bool {
+// commitComposer saves the text as a draft and closes the editor before
+// optionally submitting feedback. A failed draft write keeps the editor open.
+func (a *Aside) commitComposer(submitNow bool) bool {
 	var r *Review
 	var err error
 	switch a.compose {
 	case composeReply:
 		r, err = a.store.DraftReply(a.review.ID, a.activeThread, localUser, a.editor.GetText())
 	case composeEdit:
-		if strings.TrimSpace(a.editor.GetText()) == "" {
+		text := a.editor.GetText()
+		if strings.TrimSpace(text) == "" {
 			a.notifyWarning("Comment is empty · Esc keeps it, x discards it")
 			return false
 		}
-		r, err = a.store.EditDraft(a.review.ID, a.activeThread, a.editor.GetText())
+		r, err = a.store.updateDraft(a.review.ID, a.activeThread, a.draftBase, &text)
 	default:
 		input := annotationFor(a.pending)
 		input.Key, input.Kind, input.Body = fmt.Sprintf("draft-%d", time.Now().UnixNano()), "feedback", a.editor.GetText()
@@ -1290,7 +1326,13 @@ func (a *Aside) commitComposer() bool {
 		a.activeThread = r.Threads[len(r.Threads)-1].ID
 	}
 	a.markThreadRead(a.activeThread)
-	a.apply(r)
+	if submitNow {
+		// Keep the displayed review intact until submission. Saving the
+		// draft may already have picked up a newer round from the store.
+		a.exportFeedbackFor(r)
+	} else {
+		a.applyFeedbackUpdate(r, 1)
+	}
 	return true
 }
 
@@ -1304,7 +1346,8 @@ func (a *Aside) stashComposer() bool {
 	if !a.editing.Peek() {
 		return true
 	}
-	if strings.TrimSpace(a.editor.GetText()) == "" {
+	text := a.editor.GetText()
+	if strings.TrimSpace(text) == "" || (a.compose == composeEdit && text == draftText(a.draftBase)) {
 		a.status.Set("")
 		a.editing.Set(false)
 		a.pendingScroll = ""
@@ -1312,7 +1355,7 @@ func (a *Aside) stashComposer() bool {
 		return true
 	}
 	mode := a.compose
-	if !a.commitComposer() {
+	if !a.commitComposer(false) {
 		a.bump()
 		return false
 	}
@@ -1382,27 +1425,55 @@ func (a *Aside) resolveWakeTarget(ctx context.Context, reviewID string) (Termina
 	return nil, HostEndpoint{}, false
 }
 
+// Each local write advances the revision once. A larger jump includes
+// another client's changes, which must be recorded before apply marks them seen.
+func (a *Aside) applyFeedbackUpdate(r *Review, localWrites int) {
+	if r.Revision > a.review.Revision+localWrites {
+		if r.IsPR() {
+			a.captured = r.Snapshots[r.Current].Head
+		}
+		a.recordIncomingUpdate(r, a.review.Current, a.review.Revision)
+	}
+	a.apply(r)
+}
+
 func (a *Aside) exportFeedback() {
+	if a.editing.Peek() {
+		a.notifyWarning("Save or cancel the open comment before submitting")
+		a.refocusComposer()
+		return
+	}
 	if a.standby() {
 		a.notifyInfo("Open a review first (^t)")
 		return
 	}
+	a.exportFeedbackFor(nil)
+}
+
+func (a *Aside) exportFeedbackFor(draft *Review) {
 	prevRev := a.review.Revision
+	localWrites := 1
+	if draft != nil {
+		prevRev = draft.Revision
+		localWrites++
+	}
 	r, err := a.store.Submit(a.review.ID)
 	if err != nil {
+		if draft != nil {
+			a.applyFeedbackUpdate(draft, 1)
+		}
 		a.notifyError(err.Error())
 		return
 	}
-	// Pin the turn baseline for s ("changes since my last review") and dismiss any
-	// banner for this snapshot.
+	// Pin only the displayed snapshot. The latest snapshot is marked seen
+	// after processing incoming threads and the round banner.
 	_ = a.store.UpdateReviewUIState(r.ID, func(st *reviewUIState) {
-		st.LastReviewedSnapshot = r.Current
-		st.LastSeenSnapshot = r.Current
+		st.LastReviewedSnapshot = a.review.Current
 	})
-	if a.roundBanner != nil && a.roundBanner.ToSnapshot == r.Current {
+	if a.roundBanner != nil && a.roundBanner.ToSnapshot == a.review.Current {
 		a.roundBanner = nil
 	}
-	a.apply(r)
+	a.applyFeedbackUpdate(r, localWrites)
 
 	// Always copy markdown as a reliable fallback unless clipboard fails.
 	copyErr := a.copyFeedback(feedbackMarkdown(r, 0))
@@ -1522,7 +1593,9 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 		pending = &a.pending
 	}
 	a.fileUnified, a.fileSplit = unified, split
-	a.sections = reviewSections(unified, split, a.review, a.active, a.displayMode(), pending, a.activeThread, a.cardAnchor, a.isThreadVisibleInDiff)
+	a.navigation = nil
+	a.sectionMode = a.displayMode()
+	a.sections = reviewSections(unified, split, a.review, a.active, a.sectionMode, pending, a.activeThread, a.cardAnchor, a.isThreadVisibleInDiff)
 	a.threadBounds = nil
 	a.syncReviewNavigator()
 	for _, section := range a.sections {
@@ -1540,6 +1613,7 @@ func (a *Aside) setSections(unified *RenderedFile, split *SideBySideRenderedFile
 	if a.searching.Peek() {
 		a.updateSearchMatches(false)
 	}
+	a.remapCursor()
 	a.applyCursor()
 }
 
@@ -1553,34 +1627,37 @@ func (a *Aside) threadData(id string) (ReviewThread, bool) {
 }
 func (a *Aside) activeThreadData() (ReviewThread, bool) { return a.threadData(a.activeThread) }
 
-// Drafts are still the user's own text: e edits and x discards them.
-// Submitted threads are shared with agents, so they take replies and resolution.
+// A pending reply belongs to the user even on a submitted thread. While a
+// draft exists, e and x act on that draft alone.
 func (a *Aside) replyOrEdit() {
-	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
+	if thread, ok := a.activeThreadData(); ok && thread.hasDraft() {
 		a.beginEditDraft()
 		return
 	}
 	a.beginReply()
 }
 func (a *Aside) resolveOrDiscard() {
-	if thread, ok := a.activeThreadData(); ok && !thread.Submitted {
+	if thread, ok := a.activeThreadData(); ok && thread.hasDraft() {
 		a.discardDraft()
 		return
 	}
 	a.toggleResolved()
 }
 func (a *Aside) beginReply() {
-	a.beginThreadComposer(composeReply, "")
+	a.beginThreadComposer(composeReply)
 }
 func (a *Aside) beginEditDraft() {
-	thread, ok := a.activeThreadData()
-	if !ok || thread.Submitted {
-		a.notifyInfo("Only pending comments can be edited · e replies to submitted comments")
-		return
-	}
-	a.beginThreadComposer(composeEdit, thread.Messages[len(thread.Messages)-1].Body)
+	a.beginThreadComposer(composeEdit)
 }
-func (a *Aside) beginThreadComposer(mode composeMode, text string) {
+func draftText(drafts []ReviewMessage) string {
+	parts := make([]string, len(drafts))
+	for i, m := range drafts {
+		parts[i] = m.Body
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func (a *Aside) beginThreadComposer(mode composeMode) {
 	if a.editing.Peek() {
 		return
 	}
@@ -1589,17 +1666,25 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 		a.notifyInfo("Use [ or ] to select a comment first")
 		return
 	}
-	if mode == composeReply {
+	a.draftBase = thread.drafts()
+	if len(a.draftBase) > 0 {
+		mode = composeEdit
+	} else if mode == composeEdit {
+		a.notifyInfo("Only pending comments can be edited · e replies to submitted comments")
+		return
+	}
+	if thread.Submitted {
 		a.markThreadRead(thread.ID)
 	}
 	a.cursor = nil
 	a.clearSelection()
 	a.pending = thread.Anchor
 	a.compose = mode
+	a.playCue(composerCue, "")
 	a.discarding = ""
 	a.expandedResolved[thread.ID] = true
 	a.status.Set("")
-	a.editor.SetText(text)
+	a.editor.SetText(draftText(a.draftBase))
 	a.editing.Set(true)
 	a.resectionActive(true)
 	a.pendingScroll = thread.ID
@@ -1611,19 +1696,20 @@ func (a *Aside) beginThreadComposer(mode composeMode, text string) {
 // inside the card. A second x (or the confirm button) removes the draft.
 func (a *Aside) discardDraft() {
 	thread, ok := a.activeThreadData()
-	if a.editing.Peek() || !ok || thread.Submitted {
+	if a.editing.Peek() || !ok || !thread.hasDraft() {
 		return
 	}
 	if a.discarding != thread.ID {
 		a.cursor = nil
 		a.clearSelection()
 		a.discarding = thread.ID
-		a.status.Set("Discard this pending comment? x confirms · Esc keeps it")
+		a.draftBase = thread.drafts()
+		a.status.Set(thread.discardPrompt() + " x confirms · Esc keeps it")
 		a.bump()
 		t.RequestFocus("discard-confirm-" + thread.ID)
 		return
 	}
-	r, err := a.store.DiscardDraft(a.review.ID, thread.ID)
+	r, err := a.store.updateDraft(a.review.ID, thread.ID, a.draftBase, nil)
 	a.discarding = ""
 	if err != nil {
 		a.notifyError(err.Error())
@@ -1632,7 +1718,9 @@ func (a *Aside) discardDraft() {
 	}
 	a.cursor = nil
 	a.clearSelection()
-	a.activeThread = ""
+	if !thread.Submitted {
+		a.activeThread = ""
+	}
 	a.apply(r)
 	a.status.Set("Draft discarded")
 	t.RequestFocus(viewerScrollID)
@@ -1675,6 +1763,9 @@ func (a *Aside) toggleResolved() {
 			if err != nil {
 				a.notifyError(err.Error())
 				return
+			}
+			if thread.Status != "resolved" && !thread.PendingReopen {
+				a.playCue(resolveCue, thread.ID)
 			}
 			a.apply(r)
 			a.status.Set(msg)
@@ -1795,7 +1886,7 @@ func (a *Aside) finishRefreshPR(reviewID, previous string, background bool, r *R
 		a.syncRefreshShimmer()
 		return
 	}
-	if a.editing.Peek() || (a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines) {
+	if a.editing.Peek() || a.hasCharSelection() || a.selectionDragging() {
 		a.bump()
 		return
 	}
@@ -1820,7 +1911,7 @@ func threadIsUnread(thread ReviewThread, unread map[string]int) bool {
 	if unread == nil || !thread.Submitted || thread.Status == "resolved" || thread.PendingReopen {
 		return false
 	}
-	if len(thread.Messages) == 0 || thread.lastActor() == localUser || threadHasDraftReply(thread) {
+	if len(thread.Messages) == 0 || thread.lastActor() == localUser || thread.hasDraft() {
 		return false
 	}
 	rev, ok := unread[thread.ID]
@@ -2004,14 +2095,17 @@ func (a *Aside) receiveReview(r *Review) {
 		return
 	}
 	// A whole-line selection is restored from the cursor after the update; a
-	// character selection still defers it.
-	if a.view.selectionAnchor.Peek() != nil && a.view.SelectionTrack() != DiffSelectionTrackLines {
+	// character selection or active mouse drag still defers it.
+	if a.hasCharSelection() || a.selectionDragging() {
 		return
 	}
-	if !a.cursorValid() {
-		if anchor, head, ok := a.cursorRows(); ok {
-			a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.displayMode(), Anchor: anchor, Head: head}
+	if anchor, head, ok := a.cursorRows(); ok {
+		// A new snapshot or a header cannot identify the same source selection.
+		c := a.newCursor(anchor, head)
+		if r.Current != c.Snapshot || c.anchorLine == (cursorLine{}) || c.headLine == (cursorLine{}) {
+			return
 		}
+		a.cursor = c
 	}
 	prevSnapshot := a.review.Current
 	prevRev := a.review.Revision

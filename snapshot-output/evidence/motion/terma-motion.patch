@@ -1,0 +1,345 @@
+diff --git a/motion/motion.go b/motion/motion.go
+new file mode 100644
+index 0000000..63bc58e
+--- /dev/null
++++ b/motion/motion.go
+@@ -0,0 +1,137 @@
++// Package motion provides one-shot, paint-only color effects for Terma.
++// Start a clock in an event handler and share it across any number of providers.
++// A nil clock paints the resting color, including gradients.
++package motion
++
++import (
++	"math"
++	"time"
++
++	t "github.com/darrenburns/terma"
++)
++
++// Play starts a linear 0..1 clock on Terma's animation controller.
++// Pass a nonpositive duration to disable motion.
++func Play(duration time.Duration) *t.Animation[float64] {
++	if duration <= 0 {
++		return nil
++	}
++	a := t.NewAnimation(t.AnimationConfig[float64]{To: 1, Duration: duration})
++	a.Start()
++	return a
++}
++
++type pattern uint8
++
++const (
++	trace pattern = iota
++	bloom
++	gather
++	tide
++	prism
++	prismWash
++)
++
++// Effect is an immutable Terma ColorProvider. Its zero value is unset.
++type Effect struct {
++	clock               *t.Animation[float64]
++	base                t.ColorProvider
++	kind                pattern
++	tint, accent, crest t.Color
++	light               bool
++	strength, width     float64
++}
++
++func effect(kind pattern, clock *t.Animation[float64], base t.ColorProvider, tint t.Color) Effect {
++	return Effect{kind: kind, clock: clock, base: base, tint: tint, strength: 1, width: 1}
++}
++
++// Trace sends two fine highlights along the top and bottom of a border.
++func Trace(clock *t.Animation[float64], base t.ColorProvider, tint t.Color) Effect {
++	return effect(trace, clock, base, tint)
++}
++
++// Bloom diffuses a pool of color from the upper right corner.
++func Bloom(clock *t.Animation[float64], base t.ColorProvider, tint t.Color) Effect {
++	return effect(bloom, clock, base, tint)
++}
++
++// Gather brings two highlights together in the middle of a label or row.
++func Gather(clock *t.Animation[float64], base t.ColorProvider, tint t.Color) Effect {
++	return effect(gather, clock, base, tint)
++}
++
++// Tide sweeps a soft leading edge across a surface, leaving a fading wake.
++func Tide(clock *t.Animation[float64], base t.ColorProvider, tint t.Color) Effect {
++	return effect(tide, clock, base, tint)
++}
++
++// WithStrength scales the entire effect from 0 (rest) to 1 (full).
++func (e Effect) WithStrength(amount float64) Effect {
++	e.strength = clamp(amount)
++	return e
++}
++
++// WithWidth scales the highlight width relative to the preset. Default is 1.
++func (e Effect) WithWidth(scale float64) Effect {
++	if scale > 0 {
++		e.width = scale
++	}
++	return e
++}
++
++func (e Effect) IsSet() bool { return e.base != nil && e.base.IsSet() }
++
++func (e Effect) ColorAt(w, h, x, y int) t.Color {
++	if !e.IsSet() {
++		return t.Color{}
++	}
++	base := e.base.ColorAt(w, h, x, y)
++	if e.clock == nil || e.strength == 0 || e.clock.IsComplete() {
++		return base
++	}
++	p := e.clock.Value().Get()
++	if p <= 0 || p >= 1 {
++		return base
++	}
++	if e.kind == prism || e.kind == prismWash {
++		c := e.ripple(base, p, w, h, x, y)
++		if e.strength == 1 {
++			return c
++		}
++		return base.Blend(c, e.strength)
++	}
++
++	u := float64(x) / float64(max(1, w-1))
++	v := float64(y) / float64(max(1, h-1))
++	var alpha float64
++	switch e.kind {
++	case trace:
++		// Stagger the lower stroke by the time it takes to round the left edge.
++		d := u + .12*v - (1.36*(1-(1-p)*(1-p)) - .10)
++		alpha = bell(d, .085*e.width) * smooth(0, .08, p) * (1 - smooth(.56, 1, p))
++	case bloom:
++		dx := float64(w-1-x) / min(32., float64(max(1, w)))
++		dy := float64(y) / 4
++		spread := (.10 + .51*easeOut(p)) * e.width
++		alpha = bell(math.Hypot(dx, dy), spread) * smooth(0, .19, p) * (1 - smooth(.19, 1, p))
++	case gather:
++		d := math.Abs(2*u-1) - (1 - smooth(0, .67, p))
++		alpha = bell(d, (.24+.15*p)*e.width) * smooth(0, .13, p) * (1 - smooth(.48, 1, p))
++	case tide:
++		d := u - (1.38*(1-(1-p)*(1-p)) - .08)
++		alpha = (.70*bell(d, .079*e.width) + .30*bell(d+.18, .25*e.width)) * smooth(0, .09, p) * (1 - smooth(.42, 1, p))
++	}
++	return base.Blend(e.tint, alpha*e.strength)
++}
++
++func bell(d, sigma float64) float64 { return math.Exp(-(d * d) / (2 * sigma * sigma)) }
++func clamp(x float64) float64       { return min(1, max(0, x)) }
++func smooth(lo, hi, x float64) float64 {
++	u := clamp((x - lo) / (hi - lo))
++	return u * u * (3 - 2*u)
++}
++func easeOut(x float64) float64 {
++	u := 1 - clamp(x)
++	return 1 - u*u*u
++}
+diff --git a/motion/prism.go b/motion/prism.go
+new file mode 100644
+index 0000000..0338747
+--- /dev/null
++++ b/motion/prism.go
+@@ -0,0 +1,57 @@
++package motion
++
++import (
++	"math"
++
++	t "github.com/darrenburns/terma"
++)
++
++// Prism is a multicolor radial highlight for borders, starting near the top left.
++func Prism(clock *t.Animation[float64], base t.ColorProvider, theme t.ThemeData) Effect {
++	e := effect(prism, clock, base, theme.Primary)
++	e.accent, e.crest, e.light = theme.Accent, theme.Secondary, theme.IsLight
++	if !theme.IsLight {
++		e.crest = e.crest.Blend(theme.Text, .18)
++	}
++	return e
++}
++
++// PrismWash is Prism's softer companion for backgrounds behind text.
++func PrismWash(clock *t.Animation[float64], base t.ColorProvider, theme t.ThemeData) Effect {
++	e := effect(prismWash, clock, base, theme.Primary)
++	e.accent, e.crest, e.light = theme.Accent, theme.Secondary, theme.IsLight
++	return e
++}
++
++// Normalize both axes by width, compensating for tall terminal cells.
++func radial(w, h, x, y int, cx, cy float64) float64 {
++	fw, fh := float64(max(1, w-1)), float64(max(1, h-1))
++	return math.Hypot((float64(x)-cx*fw)/fw, (float64(y)-cy*fh)*(2.15*.52)/fw)
++}
++
++func (e Effect) ripple(base t.Color, p float64, w, h, x, y int) t.Color {
++	if e.kind == prism {
++		d := radial(w, h, x, y, .06, .20)
++		radius := easeOut(p/.82) * 1.36
++		ring := bell(d-radius, .13*e.width)
++		env := smooth(0, .06, p) * math.Pow(1-clamp((p-.12)/.88), 1.50)
++		inside := 1 - smooth(radius-.14, radius+.10, d)
++		core := e.tint.Blend(e.accent, clamp(d*.95))
++		return base.Blend(core, inside*env*.78).Blend(e.crest, ring*env*.98)
++	}
++
++	d := radial(w, h, x, y, .07, .35)
++	wave := clamp(p / .80)
++	radius := easeOut(wave) * 1.34
++	ring := bell(d-radius, (.11+.06*wave)*e.width)
++	ringEnv := smooth(0, .06, p) * math.Pow(1-clamp((p-.12)/.88), 1.65)
++	ringColor := e.crest.Blend(e.accent, .28*(1-wave))
++	inside := 1 - smooth(radius-.16, radius+.08, d)
++	coreEnv := smooth(0, .09, p) * math.Pow(1-clamp((p-.16)/.84), 1.65)
++	core := e.tint.Blend(e.accent, clamp(d*1.15))
++	peakCore, peakRing := .42, .41
++	if e.light {
++		peakCore, peakRing = .30, .30
++	}
++	return base.Blend(core, inside*bell(d, .65)*coreEnv*peakCore).Blend(ringColor, ring*ringEnv*peakRing)
++}
+diff --git a/motion/motion_test.go b/motion/motion_test.go
+new file mode 100644
+index 0000000..94b0fbf
+--- /dev/null
++++ b/motion/motion_test.go
+@@ -0,0 +1,54 @@
++package motion_test
++
++import (
++	"testing"
++	"time"
++
++	"github.com/darrenburns/terma/motion"
++	t "github.com/darrenburns/terma"
++)
++
++func TestEffectsShareClockAndRestoreGradient(tt *testing.T) {
++	theme := t.ThemeData{Primary: t.Hex("#ff9900"), Secondary: t.Hex("#8899ff"), Accent: t.Hex("#ff6677"), Text: t.White}
++	base := t.NewGradient(t.Black, t.Hex("#303030"))
++	clock := motion.Play(time.Second)
++	effects := []motion.Effect{
++		motion.Trace(clock, base, theme.Primary),
++		motion.Bloom(clock, base, theme.Primary),
++		motion.Gather(clock, base, theme.Primary),
++		motion.Tide(clock, base, theme.Primary),
++		motion.Prism(clock, base, theme),
++		motion.PrismWash(clock, base, theme),
++	}
++	for _, dt := range []time.Duration{0, 300 * time.Millisecond, 700 * time.Millisecond} {
++		clock.Advance(dt)
++		for i, e := range effects {
++			changed := false
++			for x := 0; x < 64; x++ {
++				rest := base.ColorAt(64, 1, x, 0)
++				if e.WithStrength(0).ColorAt(64, 1, x, 0) != rest {
++					tt.Fatal("zero strength changed the base")
++				}
++				if e.WithWidth(1.25).ColorAt(64, 1, x, 0) != rest {
++					changed = true
++				}
++			}
++			if changed != (dt == 300*time.Millisecond) {
++				tt.Errorf("effect %d, progress %.2f, changed %t", i, clock.Get(), changed)
++			}
++		}
++	}
++}
++
++func TestDisabledAndStopped(tt *testing.T) {
++	if motion.Play(0) != nil || (motion.Effect{}).IsSet() {
++		tt.Fatal("expected idle defaults")
++	}
++	clock := motion.Play(time.Second)
++	e := motion.Tide(clock, t.Black, t.White)
++	clock.Advance(time.Second / 3)
++	clock.Stop()
++	if e.ColorAt(1, 1, 0, 0) != t.Black || motion.Bloom(nil, t.Black, t.White).ColorAt(1, 1, 0, 0) != t.Black {
++		tt.Fatal("idle effect changed the base")
++	}
++}
+diff --git a/motion/example_test.go b/motion/example_test.go
+new file mode 100644
+index 0000000..8315567
+--- /dev/null
++++ b/motion/example_test.go
+@@ -0,0 +1,37 @@
++package motion_test
++
++import (
++	"time"
++
++	"github.com/darrenburns/terma/motion"
++	t "github.com/darrenburns/terma"
++)
++
++type notification struct {
++	clock t.Signal[*t.Animation[float64]]
++}
++
++func (n notification) replay() {
++	if old := n.clock.Peek(); old != nil && old.IsRunning() {
++		old.Stop()
++	}
++	n.clock.Set(motion.Play(1800 * time.Millisecond))
++}
++
++func (n notification) Build(ctx t.BuildContext) t.Widget {
++	theme, clock := ctx.Theme(), n.clock.Get()
++	return t.Column{
++		Style: t.Style{
++			Border:          t.RoundedBorder(motion.Prism(clock, theme.Border, theme)),
++			BackgroundColor: motion.PrismWash(clock, theme.Surface, theme).WithStrength(.65),
++		},
++		Children: []t.Widget{
++			t.Text{Content: "New message"},
++			t.Button{Label: "Replay", OnPress: n.replay},
++		},
++	}
++}
++
++func ExamplePrism() {
++	_ = t.Run(notification{clock: t.NewSignal[*t.Animation[float64]](nil)})
++}
+diff --git a/motion/README.md b/motion/README.md
+new file mode 100644
+index 0000000..08e5033
+--- /dev/null
++++ b/motion/README.md
+@@ -0,0 +1,30 @@
++# One-shot color effects for Terma
++
++Use a single linear clock to coordinate any number of borders, text labels and backgrounds. Pass a solid color or a gradient as the resting color. Each effect returns that exact color at both ends of the animation.
++
++```go
++// Setup
++clock := t.NewSignal[*t.Animation[float64]](nil)
++
++// In the save handler, once the write succeeds
++clock.Set(motion.Play(640 * time.Millisecond))
++
++// In Build
++glow := motion.Bloom(clock.Get(), theme.Surface, theme.Warning).WithStrength(.17)
++return t.Column{Style: t.Style{BackgroundColor: glow}, Children: children}
++```
++
++The signal changes once per event. Terma reads the animation value inside the color provider during paint. For repeated actions, stop the previous clock before replacing it, as shown in [the Prism example](example_test.go). Use the UI goroutine for animation calls. If an event already rebuilds the widget, a plain field can hold the clock.
++
++| Provider | Suggested use | Starting point |
++| --- | --- | --- |
++| `Trace(clock, base, tint)` | Two staggered strokes along a border | 560 ms, strength .82 |
++| `Bloom(clock, base, tint)` | A glow diffusing from the upper right | 640 ms, .17 on a surface |
++| `Gather(clock, base, tint)` | Highlights converge on a row | 520 ms, .22, width .65 |
++| `Tide(clock, base, tint)` | A soft sweep over a gradient | 720 ms, .24 |
++| `Prism(clock, base, theme)` | A multicolor wave across a border | 1800 ms, 1 |
++| `PrismWash(clock, base, theme)` | Coordinated, softer background for text | Share the Prism clock |
++
++`WithStrength(0…1)` scales the blend. `WithWidth(scale)` changes highlight width relative to its default of 1. Both return copies. Choose a tint from the current theme, or copy the theme and change its Primary, Secondary and Accent colors for Prism. A nil clock or a nonpositive duration disables the effect.
++
++For a custom lifecycle, pass an ordinary Terma `*Animation[float64]` running from 0 to 1. This lets the application attach its own callbacks. Keep event routing, content reveal and focus in the caller. Use Terma’s existing `Shimmer` for repeating indicators.

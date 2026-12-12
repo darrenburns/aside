@@ -57,9 +57,6 @@ func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 	}
 	for operation, description := range operations {
 		mcp.AddTool(server, &mcp.Tool{Name: "aside_" + operation, Description: description}, func(ctx context.Context, request *mcp.CallToolRequest, input ReviewRequest) (*mcp.CallToolResult, any, error) {
-			if operation == "status" && input.Status == "resolved" {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Agents may mark addressed; users resolve threads in Aside."}}}, nil, nil
-			}
 			repo, err := scope.resolve(input.Repo)
 			if err != nil {
 				// Allow repo-less PR URLs when the server is unbound and no repo was named.
@@ -105,11 +102,12 @@ func mcpWait(ctx context.Context, store ReviewStore, repo string, input ReviewRe
 	defer cancel()
 	result, err := waitForFeedback(ctx, store, repo, input.ID, input.Since, 250*time.Millisecond)
 	if errors.Is(err, context.DeadlineExceeded) {
-		r, readErr := store.Read(input.ID)
-		if readErr != nil {
-			return FeedbackResult{}, readErr
+		// A submission can land between the last poll and the deadline.
+		// Only advance the cursor together with the feedback at that revision.
+		result, err = readUserFeedback(store, repo, input.ID, input.Since)
+		if err == nil {
+			result.TimedOut = len(result.Threads) == 0
 		}
-		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: []ReviewThread{}, TimedOut: true}, nil
 	}
 	return result, err
 }

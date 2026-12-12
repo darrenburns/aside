@@ -14,16 +14,18 @@ import (
 const defaultConfigRelPath = "aside/config.yaml"
 
 const (
-	flagNameView           = "view"
-	flagNameTheme          = "theme"
-	flagNameIntralineStyle = "intraline-style"
-	flagNameLauncher       = "launcher"
-	flagNameReuseScope     = "reuse-scope"
-	flagNameNerdFonts      = "nerd-fonts"
+	flagNameView            = "view"
+	flagNameTheme           = "theme"
+	flagNameSidebarGradient = "sidebar-gradient"
+	flagNameIntralineStyle  = "intraline-style"
+	flagNameLauncher        = "launcher"
+	flagNameReuseScope      = "reuse-scope"
+	flagNameNerdFonts       = "nerd-fonts"
 )
 
 type startupConfig struct {
 	Sidebar          *bool   `yaml:"sidebar,omitempty"`
+	SidebarGradient  *string `yaml:"sidebar-gradient,omitempty"`
 	ShowSymbols      *bool   `yaml:"show-symbols,omitempty"`
 	Wrap             *bool   `yaml:"wrap,omitempty"`
 	IgnoreWhitespace *bool   `yaml:"ignore-whitespace,omitempty"`
@@ -85,6 +87,7 @@ type startupFlagValues struct {
 	OpenUnread                        bool
 	ViewMode                          string
 	ThemeName                         string
+	SidebarGradient                   string
 	IntralineStyle                    string
 	NerdFonts                         string
 }
@@ -161,6 +164,12 @@ func validateStartupConfig(path string, cfg startupConfig) error {
 		}
 	}
 
+	if cfg.SidebarGradient != nil {
+		if _, err := parseSidebarGradient(*cfg.SidebarGradient); err != nil {
+			return fmt.Errorf("invalid config value for key %q in %q: %w", flagNameSidebarGradient, path, err)
+		}
+	}
+
 	if cfg.IntralineStyle != nil {
 		if _, err := parseIntralineStyleMode(*cfg.IntralineStyle); err != nil {
 			return fmt.Errorf("invalid config value for key %q in %q: %w", flagNameIntralineStyle, path, err)
@@ -214,6 +223,9 @@ func applyStartupConfig(values startupFlagValues, cfg startupConfig, explicitlyS
 
 	if cfg.Theme != nil && !explicitlySet[flagNameTheme] {
 		values.ThemeName = *cfg.Theme
+	}
+	if cfg.SidebarGradient != nil && !explicitlySet[flagNameSidebarGradient] {
+		values.SidebarGradient = *cfg.SidebarGradient
 	}
 	if cfg.IntralineStyle != nil && !explicitlySet[flagNameIntralineStyle] {
 		values.IntralineStyle = *cfg.IntralineStyle

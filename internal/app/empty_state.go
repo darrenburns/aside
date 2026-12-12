@@ -895,7 +895,7 @@ func (a *Aside) threadSummarySpans(threads []ReviewThread, theme t.ThemeData) []
 			continue
 		}
 		switch {
-		case !thread.Submitted || thread.PendingReopen:
+		case thread.hasDraft() || thread.PendingReopen:
 			pending++
 		case thread.Status == "resolved":
 			resolved++
@@ -1139,6 +1139,7 @@ func (a *Aside) toggleDirSeen(dirPath string) {
 			}
 		}
 		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
+		a.playCue(seenCue, dirPath+"/")
 		a.notifySuccess(fmt.Sprintf("Marked %d %s in %s/ seen", len(paths), pluralize(len(paths), "file", "files"), dirPath))
 	}
 	a.bump()

@@ -147,9 +147,11 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 	if file == nil {
 		return nil, nil
 	}
-	lexer := chooseLexer(file)
+	var lexer chroma.Lexer
 	if syntax != nil {
 		lexer = syntax.lexer
+	} else {
+		lexer = chooseLexer(file)
 	}
 	totalLines := len(file.Headers)
 	for i := range file.Hunks {
@@ -811,9 +813,12 @@ func markIntralinePairedLines(removes []RenderedDiffLine, adds []RenderedDiffLin
 		return
 	}
 
+	var old, added intralineScratch
 	pairCount := min(len(removes), len(adds))
 	for idx := 0; idx < pairCount; idx++ {
-		removeMask, addMask, ok := intralinePairMasks(removes[idx], adds[idx])
+		old.reset(renderedLineText(removes[idx]))
+		added.reset(renderedLineText(adds[idx]))
+		removeMask, addMask, ok := intralinePairMasks(&old, &added)
 		if !ok {
 			break
 		}
@@ -828,23 +833,17 @@ const (
 	intralineMinPerSideWordCoverage  = 0.35
 )
 
-func intralinePairMasks(removeLine RenderedDiffLine, addLine RenderedDiffLine) (removeMask []bool, addMask []bool, ok bool) {
-	removeText := renderedLineText(removeLine)
-	addText := renderedLineText(addLine)
-	removeGraphemes := splitGraphemes(removeText)
-	addGraphemes := splitGraphemes(addText)
-	removeGraphemeCount := len(removeGraphemes)
-	addGraphemeCount := len(addGraphemes)
+func intralinePairMasks(old, added *intralineScratch) (removeMask []bool, addMask []bool, ok bool) {
 	// Empty vs non-empty is a hard divergence signal for run-wise pairing.
-	if (removeGraphemeCount == 0) != (addGraphemeCount == 0) {
+	if (len(old.graphemes) == 0) != (len(added.graphemes) == 0) {
 		return nil, nil, false
 	}
-	removeMask, addMask, ok = intralineChangeMasksFromGraphemes(removeText, addText, removeGraphemes, addGraphemes)
+	removeMask, addMask, ok = intralineChangeMasksFromChunks(old, added)
 	if !ok {
 		return nil, nil, false
 	}
 	if shouldSuppressIntralineMasks(removeMask, addMask) ||
-		shouldSuppressForWeakSharedWordSimilarity(removeGraphemes, addGraphemes, removeMask, addMask) {
+		shouldSuppressForWeakSharedWordSimilarity(old.graphemes, added.graphemes, removeMask, addMask) {
 		return nil, nil, false
 	}
 	return removeMask, addMask, true
@@ -914,84 +913,35 @@ func markSegmentsForIntraline(segments []RenderedSegment, mask []bool, mark Intr
 	}
 	marked := make([]RenderedSegment, 0, len(segments)+4)
 	graphemeIdx := 0
-	var curRole TokenRole
-	var curMark IntralineMarkKind
-	var buf strings.Builder
-	hasCur := false
-
-	flush := func() {
-		if !hasCur || buf.Len() == 0 {
-			return
-		}
-		marked = append(marked, RenderedSegment{
-			Text:      buf.String(),
-			Role:      curRole,
-			Intraline: curMark,
-		})
-		buf.Reset()
-	}
-
+	// Expand only boundaries where emphasis changes. Whole tokens and runs
+	// within tokens can share the original immutable string.
 	for _, segment := range segments {
-		if segment.Text == "" {
-			continue
-		}
-		if isASCIIString(segment.Text) {
-			text := segment.Text
-			i := 0
-			for i < len(text) {
-				intraline := IntralineMarkNone
-				if graphemeIdx < len(mask) && mask[graphemeIdx] {
-					intraline = mark
-				}
-				start := i
-				for i < len(text) {
-					m := IntralineMarkNone
-					if graphemeIdx < len(mask) && mask[graphemeIdx] {
-						m = mark
-					}
-					if m != intraline {
-						break
-					}
-					i++
-					graphemeIdx++
-				}
-				if hasCur && curRole == segment.Role && curMark == intraline {
-					buf.WriteString(text[start:i])
-				} else {
-					flush()
-					curRole = segment.Role
-					curMark = intraline
-					hasCur = true
-					buf.WriteString(text[start:i])
-				}
-			}
-			continue
-		}
-		remaining := segment.Text
-		for len(remaining) > 0 {
-			grapheme, _ := ansi.FirstGraphemeCluster(remaining, ansi.GraphemeWidth)
-			if grapheme == "" {
-				break
-			}
-
-			intraline := IntralineMarkNone
+		text := segment.Text
+		ascii := isASCIIString(text)
+		start, pos := 0, 0
+		current := IntralineMarkNone
+		for pos < len(text) {
+			next := IntralineMarkNone
 			if graphemeIdx < len(mask) && mask[graphemeIdx] {
-				intraline = mark
+				next = mark
 			}
-			if hasCur && curRole == segment.Role && curMark == intraline {
-				buf.WriteString(grapheme)
+			if next != current {
+				appendSegmentWithMark(&marked, segment.Role, current, text[start:pos])
+				current, start = next, pos
+			}
+			if ascii {
+				pos++
 			} else {
-				flush()
-				curRole = segment.Role
-				curMark = intraline
-				hasCur = true
-				buf.WriteString(grapheme)
+				grapheme, _ := ansi.FirstGraphemeCluster(text[pos:], ansi.GraphemeWidth)
+				if grapheme == "" {
+					break
+				}
+				pos += len(grapheme)
 			}
 			graphemeIdx++
-			remaining = remaining[len(grapheme):]
 		}
+		appendSegmentWithMark(&marked, segment.Role, current, text[start:pos])
 	}
-	flush()
 	return marked
 }
 
@@ -1102,7 +1052,7 @@ func sideBySideMetrics(rows []SideBySideRenderedRow) (leftNumWidth int, rightNum
 	}
 
 	leftNumWidth = gutterLeadWidth + len(strconv.Itoa(maxLeftLine))
-	rightNumWidth = len(strconv.Itoa(maxRightLine))
+	rightNumWidth = gutterPadWidth + len(strconv.Itoa(maxRightLine))
 	return leftNumWidth, rightNumWidth, leftMax, rightMax
 }
 
@@ -1162,11 +1112,17 @@ func lineNumberWidths(lines []RenderedDiffLine) (oldWidth int, newWidth int) {
 	return gutterLeadWidth + len(strconv.Itoa(maxOld)), len(strconv.Itoa(maxNew))
 }
 
-// gutterLeadWidth is a blank column kept at the left edge of each gutter (the
-// unified gutter, and each pane's in the split layout), in front of the first
-// line number. The bar that marks selected lines is drawn there, so it never
-// covers a digit.
-const gutterLeadWidth = 1
+// gutterEdgeWidth is the 1-cell column holding the vertical rail (change
+// border, selection bar, focused comment bar, or split divider).
+// gutterPadWidth is the 1-cell pad between that vertical rail and the first
+// line-number digit. Unified and split-left gutters own both (gutterLeadWidth);
+// split-right's rail lives in DividerX, so its number column reserves only
+// gutterPadWidth.
+const (
+	gutterEdgeWidth = 1
+	gutterPadWidth  = 1
+	gutterLeadWidth = gutterEdgeWidth + gutterPadWidth
+)
 
 func lineNumberText(number int, width int) string {
 	if number <= 0 {
@@ -1325,10 +1281,15 @@ func appendRoleText(segments *[]RenderedSegment, role TokenRole, text string) {
 }
 
 func renderedLineText(line RenderedDiffLine) string {
-	if len(line.Segments) == 0 {
-		return ""
+	if len(line.Segments) == 1 {
+		return line.Segments[0].Text
 	}
 	var builder strings.Builder
+	size := 0
+	for _, segment := range line.Segments {
+		size += len(segment.Text)
+	}
+	builder.Grow(size)
 	for _, segment := range line.Segments {
 		builder.WriteString(segment.Text)
 	}

@@ -1,0 +1,149 @@
+diff --git a/keybind.go b/keybind.go
+--- a/keybind.go
++++ b/keybind.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"slices"
+ 	"strings"
++	"unicode"
+ )
+ 
+ // Keybind represents a single declarative keybinding.
+@@ -48,17 +49,24 @@
+ 	return strings.Fields(key)
+ }
+ 
+-// startsChord reports whether key is the start of a longer chord among
+-// keybinds.
+-func startsChord(key string, keybinds []Keybind) bool {
+-	steps := keySteps(key)
++// chordPrefixes indexes the proper prefixes in a single widget's bindings.
++// Most widgets have only single keys. Skip splitting those and allocate the
++// index only if the widget has chords.
++func chordPrefixes(keybinds []Keybind) map[string]bool {
++	var prefixes map[string]bool
+ 	for _, kb := range keybinds {
+-		other := keySteps(kb.Key)
+-		if len(other) > len(steps) && slices.Equal(other[:len(steps)], steps) {
+-			return true
++		if strings.IndexFunc(kb.Key, unicode.IsSpace) < 0 {
++			continue
+ 		}
++		steps := keySteps(kb.Key)
++		for n := 1; n < len(steps); n++ {
++			if prefixes == nil {
++				prefixes = make(map[string]bool)
++			}
++			prefixes[strings.Join(steps[:n], " ")] = true
++		}
+ 	}
+-	return false
++	return prefixes
+ }
+ 
+ // keyStepMatches reports whether event is the key press step names.
+diff --git a/focus.go b/focus.go
+--- a/focus.go
++++ b/focus.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"reflect"
+ 	"slices"
++	"strings"
+ 
+ 	uv "github.com/darrenburns/ultraviolet"
+ )
+@@ -386,6 +387,7 @@
+ 	var keybinds []Keybind
+ 	claimed := make(map[string]bool) // first key presses an earlier widget handles
+ 	for i, list := range fm.keybindChain(nil) {
++		prefixes := chordPrefixes(list)
+ 		var firsts []string
+ 		for _, kb := range list {
+ 			steps := keySteps(kb.Key)
+@@ -396,7 +398,7 @@
+ 				continue
+ 			}
+ 			firsts = append(firsts, steps[0])
+-			if kb.Action != nil && startsChord(kb.Key, list) {
++			if kb.Action != nil && prefixes[strings.Join(steps, " ")] {
+ 				continue
+ 			}
+ 			keybinds = append(keybinds, kb)
+diff --git a/keybindbar.go b/keybindbar.go
+--- a/keybindbar.go
++++ b/keybindbar.go
+@@ -75,9 +75,10 @@
+ 	}
+ 
+ 	// A keybind with no action that starts other chords labels their group.
++	prefixes := chordPrefixes(keybinds)
+ 	groupLabels := make(map[string]bool)
+ 	for _, kb := range keybinds {
+-		if kb.Action == nil && startsChord(kb.Key, keybinds) {
++		if kb.Action == nil && prefixes[strings.Join(keySteps(kb.Key), " ")] {
+ 			groupLabels[kb.Key] = true
+ 		}
+ 	}
+diff --git a/keybind_prefix_test.go b/keybind_prefix_test.go
+new file mode 100644
+--- /dev/null
++++ b/keybind_prefix_test.go
+@@ -0,0 +1,57 @@
++package terma
++
++import (
++	"slices"
++	"testing"
++)
++
++type shortcutList []Keybind
++
++func (s shortcutList) Build(BuildContext) Widget { return Text{} }
++func (s shortcutList) Keybinds() []Keybind       { return s }
++
++func TestActiveKeybindPrefixes(t *testing.T) {
++	action := func() {}
++	list := shortcutList{
++		{Key: "g", Action: action},
++		{Key: "g g", Action: action},
++		{Key: "g\tg\u2003x", Action: action},
++		{Key: "G", Action: action},
++		{Key: "go", Action: action},
++		{Key: " ", Action: action},
++		{Key: "space f", Action: action},
++		{Key: "ctrl+k", Name: "Window"},
++		{Key: "ctrl+k  s", Action: action},
++		{Key: "\t ", Action: action},
++		{Key: "end", Action: action},
++	}
++	fm := NewFocusManager()
++	fm.SetRootWidget(list)
++	check := func(want []string) {
++		t.Helper()
++		var keys []string
++		for _, kb := range fm.ActiveKeybinds() {
++			keys = append(keys, kb.Key)
++		}
++		if !slices.Equal(keys, want) {
++			t.Fatalf("active keys = %q, want %q", keys, want)
++		}
++	}
++	check([]string{"g\tg\u2003x", "G", "go", " ", "space f", "ctrl+k", "ctrl+k  s", "end"})
++	// A widget can change its bindings without changing its identity.
++	list[2].Key = "x"
++	check([]string{"g g", "x", "G", "go", " ", "space f", "ctrl+k", "ctrl+k  s", "end"})
++}
++
++func BenchmarkActiveShortcuts(b *testing.B) {
++	var list shortcutList
++	for _, key := range "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" {
++		list = append(list, Keybind{Key: string(key), Action: func() {}})
++	}
++	fm := NewFocusManager()
++	fm.SetRootWidget(list)
++	b.ReportAllocs()
++	for b.Loop() {
++		fm.ActiveKeybinds()
++	}
++}

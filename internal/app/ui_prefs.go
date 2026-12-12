@@ -202,6 +202,9 @@ func saveStartupConfig(path string, cfg startupConfig) error {
 		return errors.New("no config file path available")
 	}
 	if existing, err := readStartupConfig(path, false); err == nil {
+		if cfg.SidebarGradient == nil && existing.SidebarGradient != nil {
+			cfg.SidebarGradient = existing.SidebarGradient
+		}
 		if cfg.OpenUnread == nil && existing.OpenUnread != nil {
 			cfg.OpenUnread = existing.OpenUnread
 		}

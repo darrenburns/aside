@@ -20,7 +20,13 @@ type DiffView struct {
 	commentTheme     t.ThemeData
 	Embedded         bool // The parent owns scrolling and positions this code section.
 	EmbeddedScroll   func(localX, localY int) (viewportY, viewportHeight int, scrollY func(int) bool, scrollX func(int) bool, ok bool)
+	// OnEmbeddedDrag updates a selection across sibling code sections in the
+	// parent scroll container for a pointer position relative to this section.
+	OnEmbeddedDrag   func(localX, localY int) bool
 	OnSelectionStart func()
+	// OnSelectionClear clears selection across sibling code sections when a
+	// press lands outside selectable content.
+	OnSelectionClear func()
 	// OnGutterSelect fires when a press that began in a line-number gutter is
 	// released, with that line (a click) or the dragged range selected.
 	OnGutterSelect func()
@@ -108,7 +114,11 @@ func (d DiffView) OnMouseDown(event t.MouseEvent) {
 
 	track, point, ok := d.selectionStartPoint(event)
 	if !ok {
-		d.State.ClearSelection()
+		if d.OnSelectionClear != nil {
+			d.OnSelectionClear()
+		} else {
+			d.State.ClearSelection()
+		}
 		return
 	}
 	if d.OnSelectionStart != nil {
@@ -134,6 +144,9 @@ func (d DiffView) OnMouseMove(event t.MouseEvent) {
 		if d.EmbeddedScroll != nil {
 			d.State.SetSelectionPointer(event.LocalX, event.LocalY)
 			d.runEmbeddedSelectionAutoscrollTick()
+			return
+		}
+		if d.OnEmbeddedDrag != nil && d.OnEmbeddedDrag(event.LocalX, event.LocalY) {
 			return
 		}
 		if point, ok := d.selectionDragPoint(event); ok {
@@ -329,12 +342,19 @@ func (d DiffView) selectionDragPoint(event t.MouseEvent) (DiffSelectionPoint, bo
 	if d.State == nil {
 		return DiffSelectionPoint{}, false
 	}
-	if d.State.SelectionTrack() == DiffSelectionTrackLines {
+	return d.selectionDragPointForTrack(d.State.SelectionTrack(), event)
+}
+
+func (d DiffView) selectionDragPointForTrack(track DiffSelectionTrack, event t.MouseEvent) (DiffSelectionPoint, bool) {
+	if d.State == nil {
+		return DiffSelectionPoint{}, false
+	}
+	if track == DiffSelectionTrackLines {
 		row, ok := d.rowAtMouse(event.LocalY, true)
 		return DiffSelectionPoint{Row: row, Lane: DiffSelectionLaneLines}, ok
 	}
 	if d.LayoutMode == DiffLayoutSideBySide {
-		return d.sideBySideSelectionDragPoint(event)
+		return d.sideBySideSelectionDragPointForTrack(track, event)
 	}
 	_, point, ok := d.unifiedSelectionPoint(event, false)
 	return point, ok
@@ -405,12 +425,18 @@ func (d DiffView) sideBySideSelectionStartPoint(event t.MouseEvent) (DiffSelecti
 }
 
 func (d DiffView) sideBySideSelectionDragPoint(event t.MouseEvent) (DiffSelectionPoint, bool) {
+	if d.State == nil {
+		return DiffSelectionPoint{}, false
+	}
+	return d.sideBySideSelectionDragPointForTrack(d.State.SelectionTrack(), event)
+}
+
+func (d DiffView) sideBySideSelectionDragPointForTrack(track DiffSelectionTrack, event t.MouseEvent) (DiffSelectionPoint, bool) {
 	sideBySide := d.currentSideBySide()
 	if sideBySide == nil {
 		return DiffSelectionPoint{}, false
 	}
 
-	track := d.State.SelectionTrack()
 	panes := sideBySidePaneLayout(d.State.ViewportWidth(), sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
 	rowIdx, row, wrapRow, ok := d.sideBySideRowAtMouseRow(event.LocalY, panes)
 	if !ok {
@@ -656,8 +682,10 @@ func (d DiffView) runSelectionAutoscrollTick() {
 		d.scrollSelectionX(deltaX)
 	}
 	clamped := d.clampSelectionViewportEvent(event)
-	if point, ok := d.selectionDragPoint(clamped); ok {
-		d.State.UpdateSelection(point)
+	if d.OnEmbeddedDrag == nil || !d.OnEmbeddedDrag(clamped.LocalX, clamped.LocalY) {
+		if point, ok := d.selectionDragPoint(clamped); ok {
+			d.State.UpdateSelection(point)
+		}
 	}
 	if deltaX == 0 && deltaY == 0 {
 		d.State.StopSelectionAutoscrollTimer()
@@ -677,8 +705,10 @@ func (d DiffView) runEmbeddedSelectionAutoscrollTick() {
 	localX, localY := d.State.SelectionPointer()
 	viewportY, viewportHeight, scrollY, scrollX, ok := d.EmbeddedScroll(localX, localY)
 	if !ok {
-		if point, ok := d.selectionDragPoint(t.MouseEvent{LocalX: localX, LocalY: localY}); ok {
-			d.State.UpdateSelection(point)
+		if d.OnEmbeddedDrag == nil || !d.OnEmbeddedDrag(localX, localY) {
+			if point, ok := d.selectionDragPoint(t.MouseEvent{LocalX: localX, LocalY: localY}); ok {
+				d.State.UpdateSelection(point)
+			}
 		}
 		d.State.StopSelectionAutoscrollTimer()
 		return
@@ -710,8 +740,10 @@ func (d DiffView) runEmbeddedSelectionAutoscrollTick() {
 	if viewportHeight > 0 {
 		clamped.LocalY += clampInt(viewportY, 0, viewportHeight-1) - viewportY
 	}
-	if point, ok := d.selectionDragPoint(clamped); ok {
-		d.State.UpdateSelection(point)
+	if d.OnEmbeddedDrag == nil || !d.OnEmbeddedDrag(clamped.LocalX, clamped.LocalY) {
+		if point, ok := d.selectionDragPoint(clamped); ok {
+			d.State.UpdateSelection(point)
+		}
 	}
 	if !scrolledY && !scrolledX {
 		d.State.StopSelectionAutoscrollTimer()
@@ -2523,11 +2555,7 @@ func (d DiffView) drawText(ctx *t.RenderContext, x int, y int, value string, rol
 }
 
 func (d DiffView) styleForRole(role TokenRole) t.Style {
-	span, ok := d.Palette.StyleForRole(role)
-	if !ok {
-		return t.Style{}
-	}
-	return styleFromSpanStyle(span)
+	return d.Palette.drawStyles[role]
 }
 
 func applyIntralineOverlay(base t.Style, overlay t.SpanStyle) t.Style {

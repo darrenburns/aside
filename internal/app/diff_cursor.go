@@ -1,17 +1,83 @@
 package app
 
 import (
+	"sort"
+
 	t "github.com/darrenburns/terma"
 )
 
 // diffCursor is the keyboard position in the active file: a whole hunk, or a
-// line that shift can extend from Anchor. Rows index the whole file in the
-// current layout rather than one code section, so the cursor survives comment
-// cards re-splitting the code and store updates rebuilding it.
+// line that shift can extend from Anchor. Anchor and Head index the rendered
+// file for navigation. Their source lines survive changes to folded context.
 type diffCursor struct {
-	Path, Snapshot string
-	Mode           DiffLayoutMode
-	Anchor, Head   int
+	Path, Snapshot, CompareFrom string
+	Mode                        DiffLayoutMode
+	Anchor, Head                int
+	anchorLine, headLine        cursorLine
+	revision                    int // Review revision these rendered rows belong to.
+}
+
+// A split replacement identifies both lines. Zero denotes a missing side.
+type cursorLine struct{ old, new int }
+
+func (a *Aside) cursorLineAt(row int) cursorLine {
+	var line cursorLine
+	if a.displayMode() == DiffLayoutSideBySide {
+		if a.fileSplit != nil && row >= 0 && row < len(a.fileSplit.Rows) {
+			r := a.fileSplit.Rows[row]
+			if r.Left != nil {
+				line.old = r.Left.LineNumber
+			}
+			if r.Right != nil {
+				line.new = r.Right.LineNumber
+			}
+		}
+	} else if a.fileUnified != nil && row >= 0 && row < len(a.fileUnified.Lines) {
+		r := a.fileUnified.Lines[row]
+		line = cursorLine{r.OldLine, r.NewLine}
+	}
+	return line
+}
+
+func (a *Aside) newCursor(anchor, head int) *diffCursor {
+	return &diffCursor{
+		Path: a.active, Snapshot: a.review.Current, CompareFrom: a.compareFrom, Mode: a.displayMode(), revision: a.review.Revision,
+		Anchor: anchor, Head: head, anchorLine: a.cursorLineAt(anchor), headLine: a.cursorLineAt(head),
+	}
+}
+
+// Resolve the endpoints independently so extending a reverse selection keeps
+// moving the same end. Never substitute a nearby row for a missing line.
+func (a *Aside) remapCursor() {
+	if !a.cursorValid() {
+		return
+	}
+	c := a.cursor
+	resolve := func(row int, line cursorLine) (int, bool) {
+		if line == (cursorLine{}) {
+			return 0, false
+		}
+		if a.cursorLineAt(row) == line {
+			return row, true
+		}
+		side, target := "new", line.new
+		if target == 0 {
+			side, target = "old", line.old
+		}
+		row, exact := a.findFileRowForLine(side, target)
+		return row, exact && a.cursorLineAt(row) == line
+	}
+	anchor, okAnchor := resolve(c.Anchor, c.anchorLine)
+	head, okHead := resolve(c.Head, c.headLine)
+	if !okAnchor || !okHead {
+		a.cursor = nil
+		return
+	}
+	c.revision = a.review.Revision
+	if anchor != c.Anchor || head != c.Head {
+		c.Anchor, c.Head = anchor, head
+		a.pendingCursorReveal = true
+	}
 }
 
 type diffRow struct {
@@ -19,24 +85,40 @@ type diffRow struct {
 	Changed bool
 }
 
+// Code rows and hunk boundaries are fixed until setSections replaces the
+// displayed model. Build the index only when keyboard navigation starts.
+type cursorIndex struct {
+	rows  []diffRow
+	hunks [][2]int
+}
+
+func (a *Aside) cursorIndex() ([]diffRow, [][2]int) {
+	if a.navigation == nil {
+		rows := a.diffRows()
+		a.navigation = &cursorIndex{rows: rows, hunks: diffHunks(rows)}
+	}
+	return a.navigation.rows, a.navigation.hunks
+}
+
 func (a *Aside) diffRows() []diffRow {
-	var rows []diffRow
 	if a.displayMode() == DiffLayoutSideBySide {
 		if a.fileSplit == nil {
 			return nil
 		}
-		for _, row := range a.fileSplit.Rows {
+		rows := make([]diffRow, len(a.fileSplit.Rows))
+		for i, row := range a.fileSplit.Rows {
 			r := diffRow{Header: row.Shared != nil || (row.Left == nil && row.Right == nil)}
 			r.Changed = (row.Left != nil && row.Left.Kind == RenderedLineRemove) || (row.Right != nil && row.Right.Kind == RenderedLineAdd)
-			rows = append(rows, r)
+			rows[i] = r
 		}
 		return rows
 	}
 	if a.fileUnified == nil {
 		return nil
 	}
-	for _, line := range a.fileUnified.Lines {
-		rows = append(rows, diffRow{Header: line.OldLine == 0 && line.NewLine == 0, Changed: line.Kind == RenderedLineAdd || line.Kind == RenderedLineRemove})
+	rows := make([]diffRow, len(a.fileUnified.Lines))
+	for i, line := range a.fileUnified.Lines {
+		rows[i] = diffRow{Header: line.OldLine == 0 && line.NewLine == 0, Changed: line.Kind == RenderedLineAdd || line.Kind == RenderedLineRemove}
 	}
 	return rows
 }
@@ -65,12 +147,7 @@ func diffHunks(rows []diffRow) [][2]int {
 
 // hunkAt returns the hunk containing row, or the next one after it.
 func hunkAt(hunks [][2]int, row int) int {
-	for i, h := range hunks {
-		if row <= h[1] {
-			return i
-		}
-	}
-	return len(hunks) - 1
+	return min(len(hunks)-1, sort.Search(len(hunks), func(i int) bool { return row <= hunks[i][1] }))
 }
 
 func firstChangedRow(rows []diffRow, hunk [2]int) int {
@@ -84,7 +161,7 @@ func firstChangedRow(rows []diffRow, hunk [2]int) int {
 
 func (a *Aside) cursorValid() bool {
 	c := a.cursor
-	return c != nil && c.Path == a.active && c.Snapshot == a.review.Current && c.Mode == a.displayMode()
+	return c != nil && c.Path == a.active && c.Snapshot == a.review.Current && c.CompareFrom == a.compareFrom && c.Mode == a.displayMode()
 }
 
 // cursorRows continues from the keyboard cursor, or from the latest mouse
@@ -93,13 +170,8 @@ func (a *Aside) cursorRows() (anchor, head int, ok bool) {
 	if a.cursorValid() {
 		return a.cursor.Anchor, a.cursor.Head, true
 	}
-	for _, section := range a.sections {
-		if section.Code == nil || section.Code != a.view {
-			continue
-		}
-		if track, start, end, ok := section.Code.normalizedSelection(); ok && track != DiffSelectionTrackNone {
-			return section.Start + start.Row, section.Start + end.Row, true
-		}
+	if track, start, end, ok := a.normalizedFileSelection(); ok && track != DiffSelectionTrackNone {
+		return start.Row, end.Row, true
 	}
 	return 0, 0, false
 }
@@ -108,8 +180,7 @@ func (a *Aside) moveCursor(delta int, extend bool) {
 	if a.editing.Peek() {
 		return
 	}
-	rows := a.diffRows()
-	hunks := diffHunks(rows)
+	rows, hunks := a.cursorIndex()
 	if len(hunks) == 0 {
 		a.notifyInfo("No changes to navigate in this file")
 		return
@@ -154,13 +225,12 @@ func (a *Aside) toggleCursorMode() {
 		return
 	}
 	if a.cursor == nil && a.activeThread != "" {
-		if thread, ok := a.activeThreadData(); ok && thread.Submitted && thread.Status == "resolved" {
+		if thread, ok := a.activeThreadData(); ok && thread.resolvedForDisplay() {
 			a.toggleThreadExpanded(thread.ID)
 			return
 		}
 	}
-	rows := a.diffRows()
-	hunks := diffHunks(rows)
+	rows, hunks := a.cursorIndex()
 	if len(hunks) == 0 {
 		a.notifyInfo("No changes to navigate in this file")
 		return
@@ -190,23 +260,24 @@ func (a *Aside) cursorEscape() {
 }
 
 func (a *Aside) setCursor(anchor, head int) {
-	a.cursor = &diffCursor{Path: a.active, Snapshot: a.review.Current, Mode: a.displayMode(), Anchor: anchor, Head: head}
+	a.cursor = a.newCursor(anchor, head)
 	a.applyCursor()
 	// Selecting rows does not move any code, so the last layout still places
 	// them: scroll now, in the same frame as the move. Code that has not been
 	// laid out yet is revealed after its layout instead.
 	if offset, ok := a.cursorRevealOffset(); ok {
+		// The footer and code widgets subscribe to the selection signals.
+		// Terma can retain the sidebar and comment cards on a cursor move.
 		a.scroll.Offset.Set(offset)
 		a.pendingCursorReveal = false
 	} else {
 		a.pendingCursorReveal = true
+		a.bump()
 	}
-	a.bump()
 }
 
-// applyCursor turns the cursor into a whole-line selection in the code section
-// that holds it. A comment card inside a hunk splits it, so only that
-// section's part is selected.
+// applyCursor projects the cursor onto every code section it spans, keeping
+// a.view on the focused section so scrolling reveals the active end.
 func (a *Aside) applyCursor() {
 	if a.editing.Peek() || !a.cursorValid() {
 		return
@@ -222,18 +293,17 @@ func (a *Aside) applyCursor() {
 			continue
 		}
 		n := a.sectionRowCount(section)
-		if focus < section.Start || focus >= section.Start+n {
-			continue
+		if focus >= section.Start && focus < section.Start+n {
+			a.view = section.Code
+			break
 		}
-		a.selectCode(section.Code)
-		first, last := max(lo, section.Start)-section.Start, min(hi, section.Start+n-1)-section.Start
-		if a.lineCursor {
-			section.Code.SelectLines(first, last)
-		} else {
-			section.Code.SelectHunk(first, last)
-		}
-		return
 	}
+	a.applyFileSelection(
+		DiffSelectionTrackLines,
+		DiffSelectionPoint{Row: lo, Lane: DiffSelectionLaneLines},
+		DiffSelectionPoint{Row: hi, Lane: DiffSelectionLaneLines},
+		!a.lineCursor,
+	)
 }
 
 func (a *Aside) sectionRowCount(section reviewSection) int {

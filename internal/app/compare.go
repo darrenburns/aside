@@ -34,11 +34,16 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 		return nil, err
 	}
 	paths := map[string]bool{}
-	for _, file := range fromDoc.Files {
-		paths[file.DisplayPath] = true
-	}
-	for _, file := range toDoc.Files {
-		paths[file.DisplayPath] = true
+	// A rename changes two paths even when its contents are identical.
+	for _, doc := range []*DiffDocument{fromDoc, toDoc} {
+		for _, file := range doc.Files {
+			if file.OldPath != "" {
+				paths[file.OldPath] = true
+			}
+			if file.NewPath != "" {
+				paths[file.NewPath] = true
+			}
+		}
 	}
 	// Files outside both diffs can still differ when the base commit moved.
 	if fromTree, toTree := snapshotTree(from), snapshotTree(to); fromTree != toTree && r.Repo != "" {
@@ -173,7 +178,7 @@ func diffTexts(path string, oldLines, newLines []string, hasOld, hasNew bool) (*
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", oldName, newName)
+	cmd := exec.CommandContext(ctx, "git", gitDiffArgs("--no-index", "--", oldName, newName)...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	var exit *exec.ExitError
