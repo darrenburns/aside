@@ -129,9 +129,9 @@ func (a *Aside) overviewCardFrame(theme t.ThemeData, leftTitle, rightTitle strin
 }
 
 // buildReviewOverviewCard renders the first-open / no-file-open card, covering
-// both active reviews (with summary, needs-attention, notable files, active
-// elsewhere, and key hints) and context-aware empty states (clean tree, empty
-// filter, empty round compare, or whitespace-only hidden).
+// both active reviews (with summary, needs-attention, notable files, and active
+// elsewhere) and context-aware empty states (clean tree, empty filter, empty
+// round compare, or whitespace-only hidden).
 func (a *Aside) buildReviewOverviewCard(b *overviewBuild) t.Widget {
 	theme, wide := b.theme, b.wide
 	hasFiles := len(a.paths) > 0
@@ -170,9 +170,6 @@ func (a *Aside) buildReviewOverviewCard(b *overviewBuild) t.Widget {
 			children = append(children, section...)
 		}
 	}
-
-	children = append(children, messageDivider{theme: theme})
-	children = append(children, a.buildOverviewKeyHints(theme, wide, hasFiles)...)
 
 	return a.overviewCardFrame(theme, leftTitle, rightTitle, children)
 }
@@ -603,34 +600,6 @@ func (a *Aside) buildEmptyReasonSection(b *overviewBuild) []t.Widget {
 	return rows
 }
 
-type overviewHint struct {
-	key, desc string
-}
-
-func (a *Aside) buildOverviewKeyHints(theme t.ThemeData, wide bool, hasFiles bool) []t.Widget {
-	var pairs []overviewHint
-	if hasFiles {
-		pairs = []overviewHint{
-			{"n / u", "Next / unseen file"},
-			{"/", "Filter files"},
-			{"a", "All / changed files"},
-			{"Ctrl+T", "Switch review"},
-			{"t", "Switch theme"},
-			{"Ctrl+P", "Command palette"},
-		}
-	} else {
-		pairs = []overviewHint{
-			{"a", "Browse all files"},
-			{"Ctrl+R", "Refresh snapshot"},
-			{"/", "Filter files"},
-			{"Ctrl+T", "Switch review"},
-			{"t", "Switch theme"},
-			{"Ctrl+P", "Command palette"},
-		}
-	}
-	return keyHintGrid(pairs, wide, theme)
-}
-
 // buildDirectoryCard renders the live Directory Overview when a directory node
 // is highlighted in the sidebar file tree.
 func (a *Aside) buildDirectoryCard(b *overviewBuild) t.Widget {
@@ -763,15 +732,6 @@ func (a *Aside) buildDirectoryCard(b *overviewBuild) t.Widget {
 			children = append(children, section...)
 		}
 	}
-
-	// Contextual hints.
-	children = append(children, messageDivider{theme: theme})
-	children = append(children, keyHintGrid([]overviewHint{
-		{"Enter", "Open first file"},
-		{"m", "Toggle dir seen"},
-		{"u", "Next unseen file"},
-		{"y", "Copy dir path"},
-	}, wide, theme)...)
 
 	return a.overviewCardFrame(theme, leftTitle, rightTitle, children)
 }
@@ -926,37 +886,6 @@ func (a *Aside) threadSummarySpans(threads []ReviewThread, theme t.ThemeData) []
 		addPart(fmt.Sprintf("○ %d resolved", resolved), theme.TextMuted)
 	}
 	return spans
-}
-
-func keyHintGrid(pairs []overviewHint, wide bool, theme t.ThemeData) []t.Widget {
-	renderCell := func(key, desc string) t.Widget {
-		return ellipsisText{
-			Text: t.Text{
-				Spans: []t.Span{
-					t.StyledSpan(key, t.SpanStyle{Foreground: theme.Primary, Bold: true}),
-					t.ColorSpan("  "+desc, theme.TextMuted),
-				},
-				Style: t.Style{Width: t.Flex(1)},
-			},
-		}
-	}
-	if !wide {
-		rows := make([]t.Widget, 0, len(pairs))
-		for _, p := range pairs {
-			rows = append(rows, renderCell(p.key, p.desc))
-		}
-		return rows
-	}
-	rows := make([]t.Widget, 0, (len(pairs)+1)/2)
-	for i := 0; i < len(pairs); i += 2 {
-		left := renderCell(pairs[i].key, pairs[i].desc)
-		var right t.Widget = t.Spacer{Width: t.Flex(1)}
-		if i+1 < len(pairs) {
-			right = renderCell(pairs[i+1].key, pairs[i+1].desc)
-		}
-		rows = append(rows, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{left, right}})
-	}
-	return rows
 }
 
 func pluralize(n int, singular, plural string) string {

@@ -209,6 +209,8 @@ type workspace struct {
 	openGaps      map[string]map[int]bool
 	compareFrom   string
 	comparisons   map[string]*DiffDocument
+	binaryMeta    map[string]*binaryFileInfo
+	activeBinary  *binaryFileInfo
 	sections      []reviewSection
 	sectionMode   DiffLayoutMode
 	threadBounds  map[string]t.Rect
@@ -340,6 +342,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.shownOutdated = map[string]bool{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	w.lineMaps, w.shownLarge = map[string]lineMap{}, map[string]bool{}
+	w.binaryMeta = map[string]*binaryFileInfo{}
 	w.scroll.OnScrollUp = func(int) bool {
 		if w.scroll.GetOffset() > 0 {
 			a.clearOverscroll()
@@ -709,8 +712,14 @@ func safeText(s string) string {
 }
 func (a *Aside) apply(r *Review) {
 	prevSnapshot := ""
+	prevCapture := time.Time{}
 	if a.review != nil {
 		prevSnapshot = a.review.Current
+		prevCapture = a.review.LastCapture
+	}
+	captureChanged := prevSnapshot != r.Current || !prevCapture.Equal(r.LastCapture)
+	if captureChanged {
+		a.binaryMeta = nil
 	}
 	a.review = r
 	a.watchedRev.Store(int64(r.Revision))
@@ -736,6 +745,8 @@ func (a *Aside) apply(r *Review) {
 		if !missingPath {
 			if a.active == "" {
 				a.syncReviewNavigator()
+			} else if captureChanged && a.activeBinary != nil {
+				a.renderActive(true)
 			} else if a.keptLinesSignature(a.active) == a.renderedKeepSig {
 				a.resectionActive(true)
 			} else {
@@ -905,11 +916,29 @@ func (a *Aside) filterFiles(forceRender bool) {
 	}
 }
 
+func (a *Aside) showingBinaryPlaceholder() bool {
+	return !a.showingOverview() && a.activeBinary != nil && a.activeBinary.Path == a.active
+}
+
+func (a *Aside) showingCenteredBinaryPlaceholder() bool {
+	return a.showingBinaryPlaceholder() && len(a.sections) == 1 && a.sections[0].Code != nil
+}
+
+func messageIndicatesBinary(message []string) bool {
+	for _, line := range message {
+		if strings.Contains(strings.ToLower(line), "binary file") {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Aside) renderActive(preserve bool) {
 	y := a.scroll.Offset.Peek()
 	file := a.files[a.active]
 	if file == nil {
 		a.clearSelection()
+		a.activeBinary = nil
 		a.fileUnified = nil
 		a.fileSplit = nil
 		a.navigation = nil
@@ -922,11 +951,20 @@ func (a *Aside) renderActive(preserve bool) {
 	}
 	var unified *RenderedFile
 	var split *SideBySideRenderedFile
+	a.activeBinary = nil
 	if view, message := a.viewFile(file); view != nil {
 		unified, split = buildRenderedPairWithSyntax(view, true, a.fileSyntax(file))
 	} else {
 		unified = buildMetaRenderedFile(file.DisplayPath, message)
 		split = buildSideBySideFromRendered(unified)
+		switch {
+		case file.IsBinary:
+			a.activeBinary = a.inspectBinaryFile(file, "")
+		case file.Note == "Cannot compare this file: binary file":
+			a.activeBinary = a.inspectBinaryFile(file, "Binary files cannot be compared line by line across snapshots.")
+		case file.Note == "" && !a.largeDiffHidden(file) && len(file.Hunks) == 0 && messageIndicatesBinary(message):
+			a.activeBinary = a.inspectBinaryFile(file, "")
+		}
 	}
 	a.renderedKeepSig = a.keptLinesSignature(a.active)
 	a.setSections(unified, split)
@@ -1217,6 +1255,10 @@ func (a *Aside) beginComment() {
 	}
 	if a.showingOverview() {
 		a.notifyInfo("Open a file first to leave a comment")
+		return
+	}
+	if a.showingBinaryPlaceholder() {
+		a.beginFileComment()
 		return
 	}
 	anchor, err := a.selectionAnchor()

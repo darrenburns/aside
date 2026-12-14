@@ -198,10 +198,16 @@ func (a *Aside) buildReviewContent() t.Widget {
 			continue
 		}
 		state := section.Code
-		var code t.Widget = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
-		if a.largeDiffHidden(a.files[a.active]) {
+		var code t.Widget
+		if a.showingBinaryPlaceholder() {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
-			code = largeDiffPlaceholder{app: a, message: code}
+			code = binaryPlaceholder{app: a, info: a.activeBinary}
+		} else {
+			code = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+			if a.largeDiffHidden(a.files[a.active]) {
+				// One child per section keeps OnLayout's bounds aligned with a.sections.
+				code = largeDiffPlaceholder{app: a, message: code}
+			}
 		}
 		children = append(children, code)
 	}

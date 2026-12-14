@@ -337,6 +337,27 @@ func (a *Aside) footerContent(jumpActive, composerBlurred bool) (footerLeftState
 		return footerLeftState{}, hints
 	}
 
+	if a.showingBinaryPlaceholder() {
+		seenLabel := "seen"
+		if a.isSeen(a.active) {
+			seenLabel = "unseen"
+		}
+		hints := []footerHint{
+			{key: "C", label: "comment on file", action: a.beginFileComment},
+			{key: "m", label: seenLabel, action: a.markSeen},
+			{key: "n/p", label: "files", action: func() { a.nextFile(1) }},
+			{key: "y", label: "copy path", action: a.copySelectionOrPath},
+			{key: "/", label: "filter", action: a.openFilter},
+		}
+		if a.reviewList.ItemCount() > 0 {
+			hints = append(hints, footerHint{key: "o", label: "comments", action: a.focusReviewNavigator})
+		}
+		if unread > 0 || len(a.worktrees) > 1 {
+			hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
+		}
+		return footerLeftState{}, hints
+	}
+
 	hints := []footerHint{
 		{key: "j/k", label: "hunks"},
 		{key: "c", label: "comment", action: a.beginComment},

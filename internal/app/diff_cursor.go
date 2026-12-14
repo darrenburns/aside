@@ -180,6 +180,14 @@ func (a *Aside) moveCursor(delta int, extend bool) {
 	if a.editing.Peek() {
 		return
 	}
+	if a.showingBinaryPlaceholder() {
+		if delta > 0 {
+			a.scroll.ScrollDown(1)
+		} else if delta < 0 {
+			a.scroll.ScrollUp(1)
+		}
+		return
+	}
 	rows, hunks := a.cursorIndex()
 	if len(hunks) == 0 {
 		a.notifyInfo("No changes to navigate in this file")
@@ -229,6 +237,10 @@ func (a *Aside) toggleCursorMode() {
 			a.toggleThreadExpanded(thread.ID)
 			return
 		}
+	}
+	if a.showingBinaryPlaceholder() {
+		a.beginFileComment()
+		return
 	}
 	rows, hunks := a.cursorIndex()
 	if len(hunks) == 0 {

@@ -79,7 +79,8 @@ func viewerReceivesScrollKeys(focusedID string) bool {
 	if focusedID == viewerScrollID || focusedID == viewerScrollViewID ||
 		focusedID == editorID || focusedID == "aside-save-comment" ||
 		focusedID == "aside-cancel-comment" || focusedID == "show-large-diff" ||
-		strings.HasPrefix(focusedID, overviewFocusPrefix) {
+		strings.HasPrefix(focusedID, overviewFocusPrefix) ||
+		strings.HasPrefix(focusedID, binaryFocusPrefix) {
 		return true
 	}
 	for _, prefix := range []string{"reply-", "resolve-", "collapse-", "next-step-", "edit-", "discard-", "submit-", "collapsed-"} {
@@ -117,17 +118,26 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 			viewportChildren = []t.Widget{a.buildOverviewPane(ctx, theme, thumb)}
 		} else {
 			content := a.buildReviewContent()
-			viewportChildren = []t.Widget{
-				t.Scrollable{
-					ID:                  viewerScrollViewID,
-					State:               a.scroll,
-					ScrollbarThumbColor: thumb,
-					MouseWheel:          a.handleViewerScrollableWheel,
-					MouseDown:           func(t.MouseEvent) { a.clearOverscroll() },
-					Style:               t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)},
-					Child:               content,
-				},
-				t.Spacer{},
+			scrollable := t.Scrollable{
+				ID:                  viewerScrollViewID,
+				State:               a.scroll,
+				ScrollbarThumbColor: thumb,
+				MouseWheel:          a.handleViewerScrollableWheel,
+				MouseDown:           func(t.MouseEvent) { a.clearOverscroll() },
+				Style:               t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)},
+				Child:               content,
+			}
+			if a.showingCenteredBinaryPlaceholder() {
+				viewportChildren = []t.Widget{
+					t.Column{
+						MainAlign:  t.MainAxisCenter,
+						CrossAlign: t.CrossAxisCenter,
+						Style:      t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background},
+						Children:   []t.Widget{scrollable},
+					},
+				}
+			} else {
+				viewportChildren = []t.Widget{scrollable, t.Spacer{}}
 			}
 		}
 		viewport := reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: viewportChildren}, app: a}
@@ -692,6 +702,9 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 		}
 		file := a.files[a.active]
 		meta = changeStatSpans(file.Additions, file.Deletions, theme)
+		if len(meta) == 0 && a.showingBinaryPlaceholder() {
+			meta = []t.Span{t.ColorSpan("binary", theme.TextMuted)}
+		}
 		for i, p := range a.paths {
 			if p == a.active {
 				meta = append(meta, t.ColorSpan(fmt.Sprintf("  %d/%d", i+1, len(a.paths)), theme.TextMuted))
