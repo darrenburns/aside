@@ -10,6 +10,7 @@ import (
 	uv "github.com/darrenburns/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	t "github.com/darrenburns/terma"
+	"github.com/darrenburns/terma/fx"
 	"github.com/darrenburns/terma/layout"
 )
 
@@ -17,6 +18,7 @@ import (
 type DiffView struct {
 	CommentRanges    []DiffCommentRange
 	SearchHighlights DiffSearchHighlights
+	Beacon           *diffBeacon
 	commentTheme     t.ThemeData
 	Embedded         bool // The parent owns scrolling and positions this code section.
 	EmbeddedScroll   func(localX, localY int) (viewportY, viewportHeight int, scrollY func(int) bool, scrollX func(int) bool, ok bool)
@@ -1498,6 +1500,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		wrapLineIdx, wrapRowOffset, wrapOK = lookupWrapOffset(wrapOffsets, firstContentRow)
 	}
 	gutterCols := min(gutterWidth, ctx.Width)
+	beaconTop, beaconBot := -1, -1
 	for row := visibleStart; row < visibleEnd; row++ {
 		contentRow := row
 		if d.VerticalScroll == nil {
@@ -1631,6 +1634,17 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			d.drawCommentAffordance(ctx, row, 0, 1, rendered.OldNumWidth+1+rendered.NewNumWidth, gutterCols, gutterBg, hasGutterBg)
 		}
 		d.renderContentLine(ctx, row, lineIdx, gutterWidth, line, contentScrollX, d.rowSelectionTint(selected, gutterHovered))
+		if d.Beacon != nil && d.Beacon.cue != nil && lineIdx >= d.Beacon.startRow && lineIdx <= d.Beacon.endRow {
+			if beaconTop < 0 {
+				beaconTop = row
+			}
+			beaconBot = row
+		}
+	}
+	if beaconTop >= 0 {
+		theme := ctx.Theme()
+		ctx.DrawBackdrop(0, beaconTop, ctx.Width, beaconBot-beaconTop+1,
+			fx.BeaconBackdrop(d.Beacon.cue, theme.Primary, theme).WithOrigin(d.Beacon.originX))
 	}
 }
 
@@ -1653,6 +1667,7 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 		}
 		wrapItemIdx, wrapRowOffset, wrapOK = lookupWrapOffset(wrapOffsets, firstContentRow)
 	}
+	beaconTop, beaconBot := -1, -1
 	for row := visibleStart; row < visibleEnd; row++ {
 		contentRow := row
 		if d.VerticalScroll == nil {
@@ -1686,6 +1701,12 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 
 		if line.Shared != nil {
 			d.renderSideSharedRow(ctx, row, rowIdx, *line.Shared, wrapRow, scrollX, blankLine)
+			if d.Beacon != nil && d.Beacon.cue != nil && rowIdx >= d.Beacon.startRow && rowIdx <= d.Beacon.endRow {
+				if beaconTop < 0 {
+					beaconTop = row
+				}
+				beaconBot = row
+			}
 			continue
 		}
 
@@ -1711,6 +1732,17 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 		if hoverEmit.active {
 			d.drawSplitGutterHoverRail(ctx, sideBySide, hoverEmit, panes, row, contentRow, rowIdx, line, selected, rowHovered, oldGapFocused, newGapFocused)
 		}
+		if d.Beacon != nil && d.Beacon.cue != nil && rowIdx >= d.Beacon.startRow && rowIdx <= d.Beacon.endRow {
+			if beaconTop < 0 {
+				beaconTop = row
+			}
+			beaconBot = row
+		}
+	}
+	if beaconTop >= 0 {
+		theme := ctx.Theme()
+		ctx.DrawBackdrop(0, beaconTop, ctx.Width, beaconBot-beaconTop+1,
+			fx.BeaconBackdrop(d.Beacon.cue, theme.Primary, theme).WithOrigin(d.Beacon.originX))
 	}
 
 	if d.State != nil && d.State.SideDividerOverlayVisible() {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	t "github.com/darrenburns/terma"
+	"github.com/darrenburns/terma/fx"
 )
 
 type asideRoot struct {
@@ -118,7 +119,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 			viewportChildren = []t.Widget{a.buildOverviewPane(ctx, theme, thumb)}
 		} else {
 			content := a.buildReviewContent()
-			scrollable := t.Scrollable{
+			var scrollWidget t.Widget = t.Scrollable{
 				ID:                  viewerScrollViewID,
 				State:               a.scroll,
 				ScrollbarThumbColor: thumb,
@@ -127,17 +128,27 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 				Style:               t.Style{Width: t.Flex(1), Height: t.Auto, MaxHeight: t.Percent(100)},
 				Child:               content,
 			}
+			if a.cue.active(largeDiffCue, a.active) {
+				scrollWidget = fx.Unveil{
+					Cue:       a.cue.cue,
+					Surface:   theme.Background,
+					Direction: fx.RevealTopDown,
+					Cascade:   0.25,
+					EdgeTint:  theme.Primary,
+					Child:     scrollWidget,
+				}
+			}
 			if a.showingCenteredBinaryPlaceholder() {
 				viewportChildren = []t.Widget{
 					t.Column{
 						MainAlign:  t.MainAxisCenter,
 						CrossAlign: t.CrossAxisCenter,
 						Style:      t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background},
-						Children:   []t.Widget{scrollable},
+						Children:   []t.Widget{scrollWidget},
 					},
 				}
 			} else {
-				viewportChildren = []t.Widget{scrollable, t.Spacer{}}
+				viewportChildren = []t.Widget{scrollWidget, t.Spacer{}}
 			}
 		}
 		viewport := reviewViewport{Column: t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Children: viewportChildren}, app: a}
@@ -455,7 +466,7 @@ func (a *Aside) buildRoundBanner(theme t.ThemeData) t.Widget {
 		actionLabel = "s view full diff"
 	}
 	bg := theme.Surface.Blend(theme.Primary, .12)
-	return t.Row{
+	row := t.Row{
 		ID:      "aside-round-banner",
 		Spacing: 2,
 		Style:   t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: bg},
@@ -465,6 +476,17 @@ func (a *Aside) buildRoundBanner(theme t.ThemeData) t.Widget {
 			t.Text{ID: "aside-round-dismiss", Content: "Dismiss", Click: func(t.MouseEvent) { a.dismissRoundBanner() }, Style: t.Style{ForegroundColor: theme.TextMuted}},
 		},
 	}
+	if a.cue.active(roundBannerCue, b.ToSnapshot) {
+		return fx.Unveil{
+			Cue:       a.cue.cue,
+			Surface:   theme.Background,
+			Direction: fx.RevealLeftToRight,
+			Cascade:   0.30,
+			EdgeTint:  theme.Primary,
+			Child:     row,
+		}
+	}
+	return row
 }
 func changeStatSpans(add, del int, theme t.ThemeData) []t.Span {
 	spans := []t.Span{}
@@ -758,8 +780,9 @@ func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {
 		if path == "" {
 			path = a.activeDir + "/"
 		}
-		bg = a.cue.seenBackground(theme, bg, path)
-		children = append(children, t.Text{Content: "✓ ", Style: t.Style{ForegroundColor: theme.Success, Bold: true}})
+		var checkFg t.ColorProvider
+		bg, checkFg = a.cue.seenColors(theme, bg, path)
+		children = append(children, t.Text{Content: "✓ ", Style: t.Style{ForegroundColor: checkFg, Bold: true}})
 	}
 	children = append(children,
 		viewerPathText{Text: t.Text{Content: title, Style: t.Style{Width: t.Flex(1), Bold: true, ForegroundColor: theme.Text}}, FullPath: title, EllipsisColor: theme.TextMuted},

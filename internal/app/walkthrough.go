@@ -675,6 +675,7 @@ func (a *Aside) toggleWalkthroughStepDone(thread ReviewThread) {
 	}
 	a.walkthroughDone[w.ID][thread.ID] = true
 	delete(a.expandedResolved, thread.ID)
+	a.playCue(resolveCue, thread.ID)
 	a.persistWalkthroughState()
 	a.syncReviewNavigator()
 	a.bump()

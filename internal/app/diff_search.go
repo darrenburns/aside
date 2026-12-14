@@ -258,6 +258,8 @@ func (a *Aside) stepSearchMatch(delta int) {
 	}
 	a.searchIndex = (a.searchIndex + delta + len(a.searchMatches)) % len(a.searchMatches)
 	a.revealSearchMatch()
+	m := a.searchMatches[a.searchIndex]
+	a.playBeacon(a.active, m.FileRow, m.FileRow, 0.5)
 	a.bump()
 }
 
@@ -456,6 +458,7 @@ func (a *Aside) executeJumpToLine(raw string) {
 	a.jumping.Set(false)
 	a.lineCursor = true
 	a.setCursor(row, row)
+	a.playBeacon(a.active, row, row, 0.5)
 	a.pendingAnchorScroll = &sourceScrollTarget{Side: side, Line: target}
 	if !exact {
 		a.notifyInfo(fmt.Sprintf("Line %d not in %s side · jumped to nearest line", target, side))

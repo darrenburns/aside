@@ -135,6 +135,7 @@ func (a *Aside) revealLargeDiff() bool {
 	if a.editing.Peek() || !a.showLargeDiff(a.active) {
 		return false
 	}
+	a.playCue(largeDiffCue, a.active)
 	a.renderActive(true)
 	a.bump()
 	return true

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/darrenburns/aside/motion"
 	t "github.com/darrenburns/terma"
+	"github.com/darrenburns/terma/fx"
 	uv "github.com/darrenburns/ultraviolet"
 	"github.com/stretchr/testify/require"
 )
@@ -63,7 +63,7 @@ func TestCommentArrivalStartsOnIncomingThreadAndFadesWithoutFirstFrameFlicker(tt
 	arrival := a.arrivalFor(newID)
 	require.NotNil(tt, arrival, "newly arrived thread must start an arrival animation")
 	require.Equal(tt, 0, arrival.firstNewMessage)
-	require.False(tt, arrival.fadeDone)
+	require.False(tt, arrival.fadeDone())
 
 	// Frame 0 (p == 0): card interior content MUST start fully veiled at Surface
 	// so there is zero first-frame flash before the fade-in begins.
@@ -90,7 +90,7 @@ func TestCommentArrivalStartsOnIncomingThreadAndFadesWithoutFirstFrameFlicker(tt
 
 	// Advance halfway through fade-in (180ms): content must be partially visible
 	// AND border & sidebar must show Prism Horizon Ripple tinting.
-	arrival.anim.Advance(180 * time.Millisecond)
+	arrival.cue.Advance(180 * time.Millisecond)
 	bufMid, _ := renderAsideBuffer(a, 120, 36)
 	fgMid, found := findTextCell(bufMid, cardEntry.Bounds, "N")
 	require.True(tt, found)
@@ -130,16 +130,16 @@ func TestCommentArrivalStartsOnIncomingThreadAndFadesWithoutFirstFrameFlicker(tt
 	}
 	require.True(tt, borderHasGlow, "comment box border must display Prism Horizon Ripple highlight")
 
-	// Advance past fade-in completion (total 500ms): veil unmounts, ripple continues.
-	arrival.anim.Advance(320 * time.Millisecond)
-	require.True(tt, arrival.fadeDone, "fade veil must mark done once fade-in completes")
+	// Advance past fade-in completion (total 500ms): veil completes, ripple continues.
+	arrival.cue.Advance(320 * time.Millisecond)
+	require.True(tt, arrival.fadeDone(), "fade veil must report done once fade-in completes")
 	bufFaded, _ := renderAsideBuffer(a, 120, 36)
 	fgFaded, found := findTextCell(bufFaded, cardEntry.Bounds, "N")
 	require.True(tt, found)
 	require.Equal(tt, theme.Text.Hex(), fgFaded.Hex(), "content must reach full theme.Text contrast after fade-in")
 
 	// Advance to full completion (total 1800ms): animation cleans up cleanly.
-	arrival.anim.Advance(1350 * time.Millisecond)
+	arrival.cue.Advance(1350 * time.Millisecond)
 	require.Nil(tt, a.arrivalFor(newID), "arrival entry must clean up on completion")
 }
 
@@ -205,24 +205,22 @@ func TestCommentArrivalProvidersReturnRestingAtBoundariesAcrossThemes(tt *testin
 		theme, ok := t.GetTheme(name)
 		require.True(tt, ok, name)
 		restingBorder := commentAnchorColor(theme, false)
-		arrival := &threadArrival{
-			anim: t.NewAnimation(t.AnimationConfig[float64]{From: 0, To: 1, Duration: commentArrivalDuration}),
-		}
-		arrival.anim.Start()
-		bp := motion.Prism(arrival.anim, restingBorder, theme)
-		np := motion.PrismWash(arrival.anim, theme.Background, theme)
+		cue := fx.NewCue(commentArrivalDuration)
+		cue.Play()
+		bp := fx.Prism(cue, restingBorder, theme)
+		np := fx.PrismWash(cue, theme.Background, theme)
 
 		// At p=0, border and nav start smoothly at resting colors.
 		require.Equal(tt, restingBorder.Hex(), bp.ColorAt(70, 10, 10, 0).Hex(), name)
 		require.Equal(tt, theme.Background.Hex(), np.ColorAt(30, 2, 5, 0).Hex(), name)
 
 		// At mid-animation, both visibly deviate from resting colors.
-		arrival.anim.Advance(450 * time.Millisecond)
+		cue.Advance(450 * time.Millisecond)
 		require.NotEqual(tt, restingBorder.Hex(), bp.ColorAt(70, 10, 14, 0).Hex(), name)
 		require.NotEqual(tt, theme.Background.Hex(), np.ColorAt(30, 2, 8, 0).Hex(), name)
 
 		// At completion, both return identically to resting colors.
-		arrival.anim.Advance(commentArrivalDuration)
+		cue.Advance(commentArrivalDuration)
 		require.Equal(tt, restingBorder.Hex(), bp.ColorAt(70, 10, 14, 0).Hex(), name)
 		require.Equal(tt, theme.Background.Hex(), np.ColorAt(30, 2, 8, 0).Hex(), name)
 	}
@@ -291,7 +289,7 @@ func TestCommentArrivalRetainedRendererMultiFrameMonotonicFadeIn(tt *testing.T) 
 	// against Surface must grow monotonically (no double-blending, no flicker).
 	prevDist := d0
 	for frame := 1; frame <= 25; frame++ {
-		arrival.anim.Advance(16 * time.Millisecond)
+		arrival.cue.Advance(16 * time.Millisecond)
 		renderer.Render(a)
 		dist := arrivalColorDist(findM(), theme.Surface)
 		require.GreaterOrEqual(tt, dist, prevDist-0.5, "frame %d must not flicker darker", frame)
@@ -300,12 +298,12 @@ func TestCommentArrivalRetainedRendererMultiFrameMonotonicFadeIn(tt *testing.T) 
 	require.Greater(tt, prevDist, 100.0, "text must reach near-full brightness by 400ms")
 
 	// Finish fade-in + ripple cleanly.
-	arrival.anim.Advance(200 * time.Millisecond)
+	arrival.cue.Advance(200 * time.Millisecond)
 	renderer.Render(a)
-	require.True(tt, arrival.fadeDone)
+	require.True(tt, arrival.fadeDone())
 	require.Equal(tt, theme.Text.Hex(), findM().Hex())
 
-	arrival.anim.Advance(1400 * time.Millisecond)
+	arrival.cue.Advance(1400 * time.Millisecond)
 	renderer.Render(a)
 	require.Nil(tt, a.arrivalFor(newID))
 }

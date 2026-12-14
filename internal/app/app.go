@@ -174,7 +174,9 @@ type workspace struct {
 	unreadThreads map[string]int            // Per-thread unread agent revisions until visited/resolved.
 	cue           localCue
 	submit        *submitFeedback           // Active inline submit confirmation & effect replacing the submit CTA.
-	arrivals      map[string]*threadArrival // Active arrival ripple & fade-in animations per thread.
+	beacon        landingBeacon
+	dispatches    *fx.Cues                  // Active Ascent handoff animations per submitted thread.
+	arrivals      map[string]*threadArrival // Active arrival ripple & unveil animations per thread.
 	tree         *t.TreeState[DiffTreeNodeData]
 	treeScroll   *t.ScrollState
 	scroll       *t.ScrollState
@@ -293,7 +295,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 		reviewRatio = prefs.ReviewSplitRatio
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
-	a.reducedMotion = os.Getenv("ASIDE_REDUCED_MOTION") == "1"
+	a.reducedMotion = fx.ReducedMotionFromEnv("ASIDE_REDUCED_MOTION")
 	a.overview = newOverviewLists()
 	a.toasts = t.NewToastState(t.ToastOptions{MaxVisible: 3, Timeout: 4 * time.Second})
 	a.awaitingShimmer = t.NewShimmerState(2 * time.Second)
@@ -331,6 +333,8 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w.navTabUnderline = a.newNavTabUnderline()
 	w.positions, w.seen = map[browsePositionKey]browsePosition{}, a.store.SeenFiles(r.ID)
 	w.unreadThreads = map[string]int{}
+	w.dispatches = fx.NewCues(fx.DefaultAscentDuration)
+	w.dispatches.SetReducedMotion(a.reducedMotion)
 	w.arrivals = map[string]*threadArrival{}
 	st := a.store.LoadReviewUIState(r.ID)
 	if len(st.UnreadThreads) > 0 {
@@ -1514,9 +1518,19 @@ func (a *Aside) exportFeedback() {
 func (a *Aside) exportFeedbackFor(draft *Review) {
 	prevRev := a.review.Revision
 	localWrites := 1
+	pendingSource := a.review
 	if draft != nil {
 		prevRev = draft.Revision
+		pendingSource = draft
 		localWrites++
+	}
+	var submittedIDs []string
+	if pendingSource != nil {
+		for _, thread := range pendingSource.Threads {
+			if !thread.Submitted || thread.hasDraft() || thread.PendingReopen {
+				submittedIDs = append(submittedIDs, thread.ID)
+			}
+		}
 	}
 	r, err := a.store.Submit(a.review.ID)
 	if err != nil {
@@ -1535,6 +1549,7 @@ func (a *Aside) exportFeedbackFor(draft *Review) {
 		a.roundBanner = nil
 	}
 	a.applyFeedbackUpdate(r, localWrites)
+	a.playDispatchAscent(submittedIDs)
 
 	// Always copy markdown as a reliable fallback unless clipboard fails.
 	copyErr := a.copyFeedback(feedbackMarkdown(r, 0))
@@ -2090,6 +2105,7 @@ func (a *Aside) recordIncomingUpdate(r *Review, prevSnapshot string, prevRev int
 		Files:        files,
 		Replies:      replies,
 	}
+	a.playCue(roundBannerCue, r.Current)
 }
 
 func (a *Aside) dismissRoundBanner() {

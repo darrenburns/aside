@@ -308,6 +308,8 @@ func (a *Aside) focusComment(id string) {
 		if a.discarding != id {
 			a.discarding = ""
 		}
+		prevThread := a.activeThread
+		prevFile := a.active
 		a.cursor = nil
 		a.clearSelection()
 		if thread.Anchor.Path != a.active {
@@ -323,6 +325,9 @@ func (a *Aside) focusComment(id string) {
 			a.renderActive(true) // A comment's code should be on screen with it.
 		} else {
 			a.resectionActive(true)
+		}
+		if prevThread != id || prevFile != thread.Anchor.Path {
+			a.playBeaconForAnchor(thread.Anchor)
 		}
 		a.scrollToThread(id)
 		a.status.Set("")

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/darrenburns/aside/motion"
 	t "github.com/darrenburns/terma"
+	"github.com/darrenburns/terma/fx"
 )
 
 // Review sections interleave code renderers and real, independently laid out
@@ -203,7 +203,7 @@ func (a *Aside) buildReviewContent() t.Widget {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = binaryPlaceholder{app: a, info: a.activeBinary}
 		} else {
-			code = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+			code = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Beacon: a.sectionBeacon(section), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
 			if a.largeDiffHidden(a.files[a.active]) {
 				// One child per section keeps OnLayout's bounds aligned with a.sections.
 				code = largeDiffPlaceholder{app: a, message: code}
@@ -1020,7 +1020,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	editing := c.app.editing.Get() && c.app.activeThread == thread.ID && c.app.compose != composeNew
 	messages := thread.Messages
 	arrival := c.app.arrivalFor(thread.ID)
-	fadeReplyOnly := arrival != nil && !arrival.fadeDone && arrival.firstNewMessage > 0 && arrival.firstNewMessage < len(messages)
+	fadeReplyOnly := arrival != nil && !arrival.fadeDone() && arrival.firstNewMessage > 0 && arrival.firstNewMessage < len(messages)
 	var newReplyChildren []t.Widget
 	for i, message := range messages {
 		if editing && c.app.compose == composeEdit && (!thread.Submitted || message.Draft) {
@@ -1148,7 +1148,7 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			children = append(children, t.Row{Spacing: 2, Click: focusClick, Style: t.Style{Width: t.Flex(1)}, Children: actions})
 		}
 	}
-	if arrival != nil && !arrival.fadeDone && arrival.firstNewMessage == 0 {
+	if arrival != nil && !arrival.fadeDone() && arrival.firstNewMessage == 0 {
 		children = wrapArrivalCardContent(children, arrival, theme.Surface, focusClick)
 	}
 	var surface t.ColorProvider = theme.Surface
@@ -1156,9 +1156,11 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	if arrival == nil {
 		if editing {
 			borderColor = c.app.cue.composerBorder(theme, border)
+		} else if dispatchCue := c.app.dispatchCue(thread.ID); dispatchCue != nil {
+			borderColor = fx.Ascent(dispatchCue, border, theme.Warning, theme.Info, theme)
+			surface = fx.AscentWash(dispatchCue, theme.Surface, theme.Warning, theme.Info, theme)
 		} else if c.app.cue.active(draftCue, thread.ID) && hasDraft {
-			borderColor = motion.Bloom(c.app.cue.clock, border, theme.Warning.Blend(theme.Text, .32)).WithStrength(.82)
-			surface = motion.Bloom(c.app.cue.clock, theme.Surface, theme.Warning).WithStrength(.17)
+			borderColor = c.app.cue.draftBorder(theme, border, thread.ID)
 		}
 	}
 	var cardBorder t.Border
@@ -1192,9 +1194,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 	if focused {
 		barBg = theme.Surface.Blend(theme.Primary, .14)
 	}
-	if c.app.cue.active(resolveCue, thread.ID) {
-		barBg = motion.Gather(c.app.cue.clock, barBg, theme.Success).WithStrength(.22).WithWidth(.65)
-	}
+	barBg, badgeFg := c.app.cue.resolvedColors(theme, barBg, thread.ID)
 	author := ""
 	if len(thread.Messages) > 0 {
 		author = safeText(thread.Messages[0].Author)
@@ -1238,7 +1238,7 @@ func (c reviewCard) buildCollapsed(theme t.ThemeData, border t.Color, focused bo
 				t.Spacer{Width: t.Cells(1)},
 				ellipsisText{Text: t.Text{ID: "anchor-" + thread.ID, Spans: spans, Click: expand, Style: t.Style{Width: t.Flex(1)}}},
 				t.Spacer{Width: t.Cells(1)},
-				t.Text{Content: badgeText, Click: expand, Style: t.Style{Bold: true, ForegroundColor: theme.Success, BackgroundColor: theme.Background}},
+				t.Text{Content: badgeText, Click: expand, Style: t.Style{Bold: true, ForegroundColor: badgeFg, BackgroundColor: theme.Background}},
 			},
 		},
 		app:      c.app,
