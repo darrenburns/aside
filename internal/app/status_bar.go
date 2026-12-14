@@ -97,6 +97,7 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 		rightWidgets = append(rightWidgets, refreshBtn)
 	}
 
+	var activeSubmit *submitFeedback
 	if pending := pendingSubmitCount(a.review); pending > 0 && !a.editing.Get() && !a.standby() {
 		submitBtn := t.Label(fmt.Sprintf("f Submit (%d)", pending), t.LabelWarning, theme)
 		submitBtn.ID = "aside-submit-cta"
@@ -104,6 +105,11 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 		submitBtn.Style.Pointer = t.PointerPointer
 		submitBtn.Click = func(t.MouseEvent) { a.exportFeedback() }
 		rightWidgets = append(rightWidgets, submitBtn)
+	} else if fb := a.activeSubmitFeedback(); fb != nil && !a.editing.Get() && !a.standby() {
+		activeSubmit = fb
+		tw := a.termWidth.Get()
+		narrow := tw > 0 && tw < 76
+		rightWidgets = append(rightWidgets, newSubmitFeedbackPill(a, fb, theme, narrow))
 	}
 
 	palKeyColor, palTextColor := theme.Primary, theme.Text
@@ -133,6 +139,7 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 		theme:     theme,
 		leftState: leftState,
 		hints:     hints,
+		submit:    activeSubmit,
 	}
 	slot.Text.Click = slot.handleClick
 	children := make([]t.Widget, 0, 1+len(rightWidgets))
@@ -400,6 +407,7 @@ type footerHintsSlot struct {
 	theme     t.ThemeData
 	leftState footerLeftState
 	hints     []footerHint
+	submit    *submitFeedback
 }
 
 func (f footerHintsSlot) Build(t.BuildContext) t.Widget {
@@ -468,6 +476,7 @@ func (f footerHintsSlot) Render(ctx *t.RenderContext) {
 	if ctx.Width <= 0 {
 		return
 	}
+	paintSubmitFooterBg(ctx, theme, f.submit)
 	x := f.leftStateStart()
 	switch f.leftState.kind {
 	case footerLeftJump:

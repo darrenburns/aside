@@ -42,6 +42,7 @@ func TestLocalMotionRepaintsAndSettles(tt *testing.T) {
 			check(draftCue, "pending")
 			require.False(tt, a.review.Threads[0].Submitted)
 			a.exportFeedback()
+			p.Advance(4 * time.Second)
 			id := a.review.Threads[0].ID
 			p.Click("resolve-" + id)
 			check(resolveCue, "RESOLVED")

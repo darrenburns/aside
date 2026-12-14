@@ -96,6 +96,7 @@ type Aside struct {
 	themeBeforePreview     string
 	sidebarGradient        t.Signal[string]
 	sidebarGradientPreview t.Signal[string] // empty outside a palette preview
+	submitSeq              uint64
 	hardWrap               t.Signal[bool]
 	hideSigns           t.Signal[bool]
 	hideResolved        t.Signal[bool]
@@ -172,6 +173,7 @@ type workspace struct {
 	roundBanner   *roundUpdateBanner
 	unreadThreads map[string]int            // Per-thread unread agent revisions until visited/resolved.
 	cue           localCue
+	submit        *submitFeedback           // Active inline submit confirmation & effect replacing the submit CTA.
 	arrivals      map[string]*threadArrival // Active arrival ripple & fade-in animations per thread.
 	tree         *t.TreeState[DiffTreeNodeData]
 	treeScroll   *t.ScrollState
@@ -722,6 +724,9 @@ func (a *Aside) apply(r *Review) {
 		a.binaryMeta = nil
 	}
 	a.review = r
+	if pendingSubmitCount(r) > 0 {
+		a.clearSubmitFeedback()
+	}
 	a.watchedRev.Store(int64(r.Revision))
 	pruneWorkspaceUnreadThreads(a.store, a.workspace)
 	a.syncWalkthroughOnApply(prevSnapshot)
@@ -1536,7 +1541,8 @@ func (a *Aside) exportFeedbackFor(draft *Review) {
 
 	// Avoid double-waking if an agent is already blocked in `aside review wait`.
 	if a.store.HasActiveWaiter(r.ID) {
-		a.notifySuccess("Feedback submitted · woke waiting agent")
+		a.status.Set("Feedback submitted · woke waiting agent")
+		a.startSubmitFeedback("Sent to agent", "Sent", false)
 		return
 	}
 
@@ -1559,32 +1565,35 @@ func (a *Aside) exportFeedbackFor(draft *Review) {
 		return ep, nil
 	}
 
+	formatOutcome := func(ep HostEndpoint, sendErr error) (fullStatus, inlineMsg, shortMsg string, warning bool) {
+		if sendErr == nil {
+			target := fmt.Sprintf("%s:%s", ep.Host, ep.Endpoint)
+			return "Feedback submitted · sent to " + target, "Sent to agent", "Sent", false
+		}
+		if copyErr != nil {
+			return "Feedback submitted · " + copyErr.Error(), "Copy failed", "Copy failed", true
+		}
+		return "Feedback submitted · copied for your agent (also available via aside review feedback)", "Copied", "Copied", false
+	}
+
 	if a.async {
+		w := a.workspace
+		a.status.Set("Feedback submitted")
+		seq := a.startSubmitFeedback("Submitted", "Submitted", false)
 		go func() {
 			ep, sendErr := send()
 			t.Dispatch(func() {
-				if sendErr == nil {
-					a.notifySuccess(fmt.Sprintf("Feedback submitted · sent to %s:%s", ep.Host, ep.Endpoint))
-					return
-				}
-				if copyErr != nil {
-					a.notifyWarning("Feedback submitted · " + copyErr.Error())
-					return
-				}
-				a.notifySuccess("Feedback submitted · copied for your agent (also available via aside review feedback)")
+				fullStatus, inlineMsg, shortMsg, warning := formatOutcome(ep, sendErr)
+				a.status.Set(fullStatus)
+				a.updateSubmitFeedback(w, seq, inlineMsg, shortMsg, warning)
 			})
 		}()
 		return
 	}
-	if ep, sendErr := send(); sendErr == nil {
-		a.notifySuccess(fmt.Sprintf("Feedback submitted · sent to %s:%s", ep.Host, ep.Endpoint))
-		return
-	}
-	if copyErr != nil {
-		a.notifyWarning("Feedback submitted · " + copyErr.Error())
-		return
-	}
-	a.notifySuccess("Feedback submitted · copied for your agent (also available via aside review feedback)")
+	ep, sendErr := send()
+	fullStatus, inlineMsg, shortMsg, warning := formatOutcome(ep, sendErr)
+	a.status.Set(fullStatus)
+	a.startSubmitFeedback(inlineMsg, shortMsg, warning)
 }
 
 // nextThread follows the active navigator tab's order: narrative step order
