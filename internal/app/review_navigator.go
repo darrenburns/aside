@@ -730,10 +730,10 @@ func (a *Aside) buildNavigatorTabBar(theme t.ThemeData, showingWalkthrough bool,
 	wtUnread := a.walkthroughUnreadCount(activeWT)
 	w := a.sidebarInnerWidth()
 
-	wtLabel, cmLabel, activePad := "Walkthrough", "Comments", " "
+	wtLabel, cmLabel, spacing := "Walkthrough", "Comments", 2
 	switch {
 	case w < 17:
-		wtLabel, cmLabel, activePad = "G", "C", ""
+		wtLabel, cmLabel, spacing = "G", "C", 1
 	case w < 24:
 		wtLabel, cmLabel = "Guide", "Cmts"
 	case w < 31:
@@ -743,8 +743,7 @@ func (a *Aside) buildNavigatorTabBar(theme t.ThemeData, showingWalkthrough bool,
 	wtSpans := []t.Span{}
 	wtStyle := t.Style{Pointer: t.PointerPointer}
 	if showingWalkthrough {
-		wtStyle.BackgroundColor = theme.Surface
-		wtSpans = append(wtSpans, t.StyledSpan(activePad+wtLabel, t.SpanStyle{Foreground: theme.Primary, Bold: true}))
+		wtSpans = append(wtSpans, t.StyledSpan(wtLabel, t.SpanStyle{Foreground: theme.Primary, Bold: true}))
 		if total > 0 {
 			countColor := theme.TextMuted
 			if done == total {
@@ -754,9 +753,6 @@ func (a *Aside) buildNavigatorTabBar(theme t.ThemeData, showingWalkthrough bool,
 		}
 		if wtUnread > 0 && w >= 17 {
 			wtSpans = append(wtSpans, t.ColorSpan(" ●", theme.Accent))
-		}
-		if activePad != "" {
-			wtSpans = append(wtSpans, t.PlainSpan(activePad))
 		}
 	} else {
 		wtSpans = append(wtSpans, t.ColorSpan(wtLabel, theme.TextMuted))
@@ -795,30 +791,36 @@ func (a *Aside) buildNavigatorTabBar(theme t.ThemeData, showingWalkthrough bool,
 		}
 	}
 	if !showingWalkthrough {
-		cmStyle.BackgroundColor = theme.Surface
-		cmSpans = append(cmSpans, t.StyledSpan(activePad+cmLabel, t.SpanStyle{Foreground: theme.Primary, Bold: true}))
+		cmSpans = append(cmSpans, t.StyledSpan(cmLabel, t.SpanStyle{Foreground: theme.Primary, Bold: true}))
 	} else {
 		cmSpans = append(cmSpans, t.ColorSpan(cmLabel, theme.TextMuted))
 	}
 	if cmCountText != "" {
 		cmSpans = append(cmSpans, t.ColorSpan(cmCountText, cmCountColor))
 	}
-	if !showingWalkthrough && activePad != "" {
-		cmSpans = append(cmSpans, t.PlainSpan(activePad))
-	}
 
 	wtClick := func(t.MouseEvent) { a.setNavTab(navTabWalkthrough) }
 	cmClick := func(t.MouseEvent) { a.setNavTab(navTabComments) }
 
-	return t.Row{
-		ID:    "aside-nav-tabs",
-		Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)},
+	if a.navTabUnderline == nil {
+		a.navTabUnderline = a.newNavTabUnderline()
+	}
+	a.navTabUnderline.Color = theme.Primary
+	a.navTabUnderline.Track = theme.Border
+
+	activeIdx := 1
+	if showingWalkthrough {
+		activeIdx = 0
+	}
+	return a.navTabUnderline.Wrap(t.Row{
+		ID:      "aside-nav-tabs",
+		Spacing: spacing,
+		Style:   t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)},
 		Children: []t.Widget{
 			t.Text{ID: walkthroughTabID, Spans: wtSpans, Click: wtClick, Style: wtStyle},
-			t.Spacer{Width: t.Cells(1)},
 			t.Text{ID: commentsTabID, Spans: cmSpans, Click: cmClick, Style: cmStyle},
 		},
-	}
+	}, activeIdx)
 }
 
 // shortStepAnchorLabel formats an anchor concisely for narrow sidebar rows

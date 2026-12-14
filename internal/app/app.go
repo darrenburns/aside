@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	t "github.com/darrenburns/terma"
+	"github.com/darrenburns/terma/fx"
 )
 
 type DiffLayoutMode int
@@ -240,6 +241,7 @@ type workspace struct {
 
 	// Walkthrough tab and local read/hide state (see walkthrough.go).
 	navTab                navTabKind
+	navTabUnderline       *fx.ElasticUnderline
 	activeWalkthroughID   string
 	latestWalkthroughID   string
 	walkthroughHidden     bool
@@ -322,6 +324,7 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	w := &workspace{review: r, tree: t.NewTreeState[DiffTreeNodeData](nil), treeScroll: t.NewScrollState(), scroll: t.NewScrollState(), view: NewDiffViewState(nil), editor: t.NewTextAreaState(""), filter: t.NewTextInputState(""), diffSearch: t.NewTextInputState(""), jumpInput: t.NewTextInputState(""), editing: t.NewSignal(false), filtering: t.NewSignal(false), searching: t.NewSignal(false), jumping: t.NewSignal(false), allFiles: t.NewSignal(false)}
 	w.reviewList = t.NewListState[ReviewThread](nil)
 	w.reviewListScroll = t.NewScrollState()
+	w.navTabUnderline = a.newNavTabUnderline()
 	w.positions, w.seen = map[browsePositionKey]browsePosition{}, a.store.SeenFiles(r.ID)
 	w.unreadThreads = map[string]int{}
 	w.arrivals = map[string]*threadArrival{}
@@ -355,6 +358,14 @@ func (a *Aside) newWorkspace(r *Review) *workspace {
 	return w
 }
 
+func (a *Aside) newNavTabUnderline() *fx.ElasticUnderline {
+	u := &fx.ElasticUnderline{}
+	if a.reducedMotion {
+		u.Duration = -1
+	}
+	return u
+}
+
 // displayMode is the layout actually rendered: split falls back to unified
 // when the viewer pane is too narrow to show two readable columns.
 func (a *Aside) displayMode() DiffLayoutMode {
@@ -368,6 +379,9 @@ func (a *Aside) displayMode() DiffLayoutMode {
 func (a *Aside) activate(w *workspace) {
 	a.deactivateJump()
 	a.resetOverscroll()
+	if a.workspace != nil && a.navTabUnderline != nil {
+		a.navTabUnderline.Stop()
+	}
 	a.workspace = w
 	id := w.review.ID
 	a.watchedRev.Store(int64(w.review.Revision))

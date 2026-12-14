@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	t "github.com/darrenburns/terma"
 	uv "github.com/darrenburns/ultraviolet"
@@ -481,4 +482,99 @@ func TestWalkthroughOverviewAndCardsRender(tt *testing.T) {
 	narrowScreen := t.RenderToPlainString(a, 65, 24)
 	require.Contains(tt, narrowScreen, "G 0/3")
 	require.Contains(tt, narrowScreen, "C 1")
+}
+
+func TestWalkthroughTabUnderlineAnimation(tt *testing.T) {
+	tt.Setenv("ASIDE_REDUCED_MOTION", "")
+	t.SetTheme(t.ThemeNameObsidianTide)
+	theme, ok := t.GetTheme(t.ThemeNameObsidianTide)
+	require.True(tt, ok)
+
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	r = publishSampleWalkthrough(tt, store, r)
+
+	a := NewAside(store, r, DefaultAsideInitialState())
+	p := t.NewPilot(tt, a, 120, 34)
+
+	wtBounds, ok := p.Bounds(walkthroughTabID)
+	require.True(tt, ok)
+	cmBounds, ok := p.Bounds(commentsTabID)
+	require.True(tt, ok)
+	require.Equal(tt, wtBounds.Y, cmBounds.Y)
+	trackY := wtBounds.Y + 1
+
+	fgAt := func(x, y int) t.Color {
+		cell := p.Buffer().CellAt(x, y)
+		require.NotNil(tt, cell)
+		require.Equal(tt, "━", cell.Content)
+		return t.FromANSI(cell.Style.Fg)
+	}
+
+	// Initially settled under Walkthrough.
+	require.Equal(tt, theme.Primary, fgAt(wtBounds.X, trackY))
+	require.Equal(tt, theme.Primary, fgAt(wtBounds.X+wtBounds.Width-1, trackY))
+	require.Equal(tt, theme.Border, fgAt(cmBounds.X, trackY))
+
+	// Click Comments tab: underline animates across the gap with paint-only frames.
+	p.Click(commentsTabID)
+	require.Equal(tt, navTabComments, a.navTab)
+	require.True(tt, p.HasActiveAnimations())
+
+	p.Advance(110 * time.Millisecond)
+	require.Equal(tt, 0, p.Stats().BuildCount)
+	require.Equal(tt, 0, p.Stats().LayoutCount)
+	// Mid-flight, the elastic underline covers the gap between tabs.
+	require.Equal(tt, theme.Primary, fgAt(wtBounds.X+wtBounds.Width, trackY))
+
+	p.Advance(time.Second)
+	require.False(tt, p.HasActiveAnimations())
+	require.Equal(tt, theme.Border, fgAt(wtBounds.X, trackY))
+	require.Equal(tt, theme.Primary, fgAt(cmBounds.X, trackY))
+	require.Equal(tt, theme.Primary, fgAt(cmBounds.X+cmBounds.Width-1, trackY))
+
+	// Tab positions stay stationary across selection changes.
+	wtAfter, ok := p.Bounds(walkthroughTabID)
+	require.True(tt, ok)
+	cmAfter, ok := p.Bounds(commentsTabID)
+	require.True(tt, ok)
+	require.Equal(tt, wtBounds, wtAfter)
+	require.Equal(tt, cmBounds, cmAfter)
+
+	// Switch back to Walkthrough via click.
+	p.Click(walkthroughTabID)
+	require.Equal(tt, navTabWalkthrough, a.navTab)
+	require.True(tt, p.HasActiveAnimations())
+	p.Advance(time.Second)
+	require.False(tt, p.HasActiveAnimations())
+	require.Equal(tt, theme.Primary, fgAt(wtBounds.X, trackY))
+	require.Equal(tt, theme.Border, fgAt(cmBounds.X, trackY))
+}
+
+func TestWalkthroughTabUnderlineReducedMotion(tt *testing.T) {
+	tt.Setenv("ASIDE_REDUCED_MOTION", "1")
+	t.SetTheme(t.ThemeNameObsidianTide)
+	theme, ok := t.GetTheme(t.ThemeNameObsidianTide)
+	require.True(tt, ok)
+
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	r = publishSampleWalkthrough(tt, store, r)
+
+	a := NewAside(store, r, DefaultAsideInitialState())
+	p := t.NewPilot(tt, a, 120, 34)
+
+	wtBounds, ok := p.Bounds(walkthroughTabID)
+	require.True(tt, ok)
+	cmBounds, ok := p.Bounds(commentsTabID)
+	require.True(tt, ok)
+	trackY := wtBounds.Y + 1
+
+	p.Click(commentsTabID)
+	require.Equal(tt, navTabComments, a.navTab)
+	require.False(tt, p.HasActiveAnimations())
+	require.Equal(tt, theme.Border, t.FromANSI(p.Buffer().CellAt(wtBounds.X, trackY).Style.Fg))
+	require.Equal(tt, theme.Primary, t.FromANSI(p.Buffer().CellAt(cmBounds.X, trackY).Style.Fg))
 }
