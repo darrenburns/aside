@@ -30,7 +30,46 @@ func (a *Aside) restorePosition(fallback int) {
 const (
 	narrowSplitSidebarHideWidth = 104
 	minSplitViewerWidth         = 80
+	narrowSplitToastMessage     = "Split view needs 80+ cols · showing unified"
 )
+
+func (a *Aside) wantsNarrowSplitFallback() bool {
+	termW := a.termWidth.Peek()
+	return termW > 0 && termW < minSplitViewerWidth
+}
+
+func (a *Aside) showNarrowSplitToast() {
+	a.dismissNarrowSplitToast()
+	a.narrowSplitToastID = a.notify(t.ToastInfo, narrowSplitToastMessage)
+}
+
+func (a *Aside) dismissNarrowSplitToast() {
+	if a.narrowSplitToastID != 0 && a.toasts != nil {
+		a.toasts.Dismiss(a.narrowSplitToastID)
+		a.narrowSplitToastID = 0
+	}
+	if a.status.Peek() == narrowSplitToastMessage {
+		a.status.Set("")
+	}
+}
+
+func (a *Aside) syncNarrowSplitFallback() {
+	if a.mode.Peek() != DiffLayoutSideBySide {
+		return
+	}
+	wantFallback := a.wantsNarrowSplitFallback()
+	if wantFallback == a.narrowSplitFallback {
+		return
+	}
+	a.narrowSplitFallback = wantFallback
+	a.resectionActive(true)
+	if wantFallback {
+		a.showNarrowSplitToast()
+	} else {
+		a.dismissNarrowSplitToast()
+	}
+	a.bump()
+}
 
 func (a *Aside) toggleLayout() {
 	a.clearOverscroll()
@@ -50,21 +89,21 @@ func (a *Aside) toggleLayout() {
 			a.sidebarVisible.Set(false)
 			a.sidebarAutoHidden = true
 		}
-		availW := termW
-		if availW > 0 && a.sidebarVisible.Peek() {
-			availW = int(float64(termW) * (1.0 - a.split.DividerPosition.Peek()))
-		}
-		if availW > 0 && availW < minSplitViewerWidth {
+		// Use the same terminal-width rule as reviewViewport.OnLayout so the
+		// toggle never announces a unified fallback that layout immediately lifts.
+		if a.wantsNarrowSplitFallback() {
 			a.narrowSplitFallback = true
-			a.notifyInfo("Split view needs 80+ cols · showing unified")
+			a.showNarrowSplitToast()
 		} else {
 			a.narrowSplitFallback = false
+			a.dismissNarrowSplitToast()
 			if a.sidebarAutoHidden {
 				a.notifyInfo("Split view · sidebar hidden (b)")
 			}
 		}
 	} else {
 		a.narrowSplitFallback = false
+		a.dismissNarrowSplitToast()
 		if a.sidebarAutoHidden {
 			a.sidebarAutoHidden = false
 			a.sidebarVisible.Set(true)

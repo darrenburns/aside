@@ -147,6 +147,7 @@ type Aside struct {
 	wideViewer           t.Signal[bool]
 	sidebarAutoHidden    bool
 	narrowSplitFallback  bool
+	narrowSplitToastID   t.ToastID
 	lastSavedPrefs       uiPrefs
 	reviewViewportWidth  int
 	// awaitingShimmer animates "awaiting agent" labels; see syncAwaitingShimmer.
@@ -376,7 +377,7 @@ func (a *Aside) newNavTabUnderline() *fx.ElasticUnderline {
 }
 
 // displayMode is the layout actually rendered: split falls back to unified
-// when the viewer pane is too narrow to show two readable columns.
+// when the terminal is too narrow to show two readable columns.
 func (a *Aside) displayMode() DiffLayoutMode {
 	if a.mode.Peek() == DiffLayoutSideBySide && a.narrowSplitFallback {
 		return DiffLayoutUnified
@@ -651,13 +652,13 @@ func (a *Aside) openReviewInPlace(r *Review) {
 	a.show(w)
 }
 
-func (a *Aside) notify(severity t.ToastSeverity, msg string) {
+func (a *Aside) notify(severity t.ToastSeverity, msg string) t.ToastID {
 	msg = strings.TrimSpace(msg)
 	a.status.Set(msg)
 	if msg == "" || a.toasts == nil {
-		return
+		return 0
 	}
-	a.toasts.Notify(t.Toast{Message: msg, Severity: severity})
+	return a.toasts.Notify(t.Toast{Message: msg, Severity: severity})
 }
 
 func (a *Aside) notifyInfo(msg string)    { a.notify(t.ToastInfo, msg) }
