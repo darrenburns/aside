@@ -204,7 +204,7 @@ func (d DiffView) OnPointerMove(event t.MouseEvent) {
 		return
 	}
 	lane, inGutter := d.gutterLaneAt(event.LocalX)
-	d.State.SetHover(row, lane, inGutter)
+	d.State.SetHoverAt(row, d.mouseContentRow(event.LocalY), lane, inGutter)
 }
 
 // OnHover clears the hovered row when the pointer leaves this code.
@@ -1485,6 +1485,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 
 	oldGaps, newGaps, firstBoth := d.unifiedCommentOverlays(rendered)
 	hover := d.currentHover()
+	hoverEmit := d.unifiedGutterHoverEmission(rendered, hover)
 	wrapWidth := max(1, ctx.Width-gutterWidth)
 	var wrapOffsets []int
 	wrapLineIdx, wrapRowOffset, wrapOK := 0, 0, false
@@ -1622,6 +1623,10 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		if selected && gutterCols > 0 {
 			d.drawSelectionBar(ctx, 0, row, gutterBg, hasGutterBg)
 		}
+		if hoverEmit.active && gutterCols > 0 {
+			focusedBar := focusedComment || oldGaps[lineIdx].Focused || newGaps[lineIdx].Focused
+			d.drawUnifiedGutterHoverRail(ctx, rendered, hoverEmit, row, contentRow, lineIdx, line, selected, focusedBar, gutterBg, hasGutterBg)
+		}
 		if !continuation && gutterHovered {
 			d.drawCommentAffordance(ctx, row, 0, 1, rendered.OldNumWidth+1+rendered.NewNumWidth, gutterCols, gutterBg, hasGutterBg)
 		}
@@ -1636,6 +1641,8 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 
 	panes := sideBySidePaneLayout(ctx.Width, sideBySide, d.HideChangeSigns, d.sideBySideSplitRatio())
 	oldGaps, newGaps := d.splitCommentOverlays(sideBySide)
+	hover := d.currentHover()
+	hoverEmit := d.splitGutterHoverEmission(sideBySide, hover)
 	var wrapOffsets []int
 	wrapItemIdx, wrapRowOffset, wrapOK := 0, 0, false
 	if d.HardWrap {
@@ -1682,20 +1689,27 @@ func (d DiffView) renderSideBySide(ctx *t.RenderContext, sideBySide *SideBySideR
 			continue
 		}
 
-		rowHovered := d.renderSidePairedRow(ctx, row, rowIdx, panes, sideBySide, line, wrapRow, scrollX, blankLine)
+		rowHovered := d.renderSidePairedRow(ctx, row, rowIdx, panes, sideBySide, line, hover, wrapRow, scrollX, blankLine)
+		selected := d.State.LineSelected(rowIdx)
+		var oldGapFocused, newGapFocused bool
 		if len(oldGaps) > 0 || len(newGaps) > 0 {
 			gapBg := d.commentTheme.Background
-			if d.State.LineSelected(rowIdx) {
+			if selected {
 				gapBg = d.lineSelectionBackground(RenderedLineContext)
 			} else if rowHovered {
 				gapBg = d.gutterHoverBackground(gapBg, false)
 			}
 			if mark, ok := oldGaps[rowIdx]; ok {
+				oldGapFocused = mark.Focused
 				d.renderGapRail(ctx, row, panes.LeftPaneX+sideNumWidthForPane(true, sideBySide), panes.LeftPaneX, mark, gapBg)
 			}
 			if mark, ok := newGaps[rowIdx]; ok {
+				newGapFocused = mark.Focused
 				d.renderGapRail(ctx, row, panes.RightPaneX+sideNumWidthForPane(false, sideBySide), panes.DividerX, mark, gapBg)
 			}
+		}
+		if hoverEmit.active {
+			d.drawSplitGutterHoverRail(ctx, sideBySide, hoverEmit, panes, row, contentRow, rowIdx, line, selected, rowHovered, oldGapFocused, newGapFocused)
 		}
 	}
 
@@ -1837,8 +1851,7 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 	d.renderSegmentsWithSearch(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, false), d.searchSpansFor(rowIdx, "shared"))
 }
 
-func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, wrapRow int, scrollX int, blankLine string) bool {
-	hover := d.currentHover()
+func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, hover diffHover, wrapRow int, scrollX int, blankLine string) bool {
 	leftAffordance := d.commentHovered(hover, rowIdx, DiffSelectionLaneLeft) && line.Left != nil && line.Left.LineNumber > 0
 	rightAffordance := d.commentHovered(hover, rowIdx, DiffSelectionLaneRight) && line.Right != nil && line.Right.LineNumber > 0
 	rowHovered := leftAffordance || rightAffordance

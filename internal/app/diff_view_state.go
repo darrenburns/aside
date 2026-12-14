@@ -46,12 +46,14 @@ type DiffSelectionPoint struct {
 
 // diffHover is the row the pointer rests on. Gutter records whether the
 // pointer is inside a line-number gutter; Lane names which split pane's
-// gutter that is, and DiffSelectionLaneNone otherwise.
+// gutter that is, and DiffSelectionLaneNone otherwise. VisualRow tracks the
+// pointer's visual content row so wrapped lines follow the cursor smoothly.
 type diffHover struct {
-	Row    int
-	Lane   DiffSelectionLane
-	Gutter bool
-	Active bool
+	Row       int
+	VisualRow int
+	Lane      DiffSelectionLane
+	Gutter    bool
+	Active    bool
 }
 
 // DiffViewState tracks scroll state and rendered diff content for DiffView.
@@ -538,10 +540,16 @@ func (s *DiffViewState) SelectHunk(start, end int) {
 // SetHover records the row under a resting pointer, and whether it lies in a
 // line-number gutter (and which split pane's gutter).
 func (s *DiffViewState) SetHover(row int, lane DiffSelectionLane, gutter bool) {
+	s.SetHoverAt(row, row, lane, gutter)
+}
+
+// SetHoverAt records both the logical diff row and the visual content row under
+// a resting pointer.
+func (s *DiffViewState) SetHoverAt(row, visualRow int, lane DiffSelectionLane, gutter bool) {
 	if s == nil || !s.hover.IsValid() {
 		return
 	}
-	s.hover.Set(diffHover{Row: row, Lane: lane, Gutter: gutter, Active: true})
+	s.hover.Set(diffHover{Row: row, VisualRow: visualRow, Lane: lane, Gutter: gutter, Active: true})
 }
 
 // ClearHover forgets the hovered row, when the pointer leaves the code.

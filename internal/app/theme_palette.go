@@ -21,6 +21,7 @@ type ThemePalette struct {
 	lineStyles         map[RenderedLineKind]t.Style
 	gutterStyles       map[RenderedLineKind]t.Style
 	changeBorderColors map[RenderedLineKind]t.Color
+	gutterHover        gutterHoverPalette
 	intralineStyles    map[intralineStyleKey]t.SpanStyle
 	selectionBg        t.Color
 }
@@ -32,8 +33,11 @@ type intralineStyleKey struct {
 
 type themePaletteCacheKey struct {
 	name       string
+	isLight    bool
 	background t.Color
 	primary    t.Color
+	secondary  t.Color
+	accent     t.Color
 	text       t.Color
 	surface    t.Color
 }
@@ -46,8 +50,11 @@ var (
 func NewThemePalette(theme t.ThemeData) ThemePalette {
 	key := themePaletteCacheKey{
 		name:       theme.Name,
+		isLight:    theme.IsLight,
 		background: theme.Background,
 		primary:    theme.Primary,
+		secondary:  theme.Secondary,
+		accent:     theme.Accent,
 		text:       theme.Text,
 		surface:    theme.Surface,
 	}
@@ -114,6 +121,7 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 			RenderedLineAdd:    theme.Success.WithAlpha(changeBorderAlpha),
 			RenderedLineRemove: theme.Error.WithAlpha(changeBorderAlpha),
 		},
+		gutterHover: newGutterHoverPalette(theme),
 		intralineStyles: map[intralineStyleKey]t.SpanStyle{
 			{mark: IntralineMarkAdd, mode: IntralineStyleModeBackground}:    {Background: addIntralineBg},
 			{mark: IntralineMarkRemove, mode: IntralineStyleModeBackground}: {Background: removeIntralineBg},

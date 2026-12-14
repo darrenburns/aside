@@ -314,6 +314,7 @@ func TestHoveredGutterShowsCommentAffordanceAndSubtleHighlight(tt *testing.T) {
 
 		// On an added-only row, hovering the blank left side does not teleport [+]
 		// to the right pane or highlight the row; hovering the right gutter does both.
+		view.OnHover(t.HoverEvent{Type: t.HoverLeave})
 		addedBefore, addedBeforeBuf := renderRow(view, width, height, addedOnly)
 		view.OnPointerMove(t.MouseEvent{LocalX: panes.LeftPaneX + 1, LocalY: addedOnly})
 		addedBlank, addedBlankBuf := renderRow(view, width, height, addedOnly)
