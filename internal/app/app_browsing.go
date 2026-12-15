@@ -142,6 +142,11 @@ func (a *Aside) escape() {
 		return
 	}
 	a.filtering.Set(false)
+	if a.hasAnySelection() {
+		a.cursor = nil
+		a.clearSelection()
+		return
+	}
 	if a.filter.GetText() != "" {
 		a.clearFilter()
 		return
@@ -375,7 +380,7 @@ func (a *Aside) seenProgress() (seen, total int) {
 }
 func (a *Aside) browseKeybinds() []t.Keybind {
 	return []t.Keybind{
-		{Key: "ctrl+p", Name: "Commands", Action: a.openPalette},
+		{Key: "ctrl+p", Name: "Commands", Hidden: true, Action: a.openPalette},
 		{Key: "t", Name: "Themes", Hidden: true, Action: a.openThemes},
 		{Key: "b", Name: "Toggle sidebar", Hidden: true, Action: a.toggleSidebar},
 		{Key: "w", Name: "Toggle line wrap", Hidden: true, Action: a.toggleWrap},

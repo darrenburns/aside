@@ -152,8 +152,8 @@ func TestReviewNavigatorUsesListKeysAndIndependentScroll(tt *testing.T) {
 	renderer.Render(a)
 	entry := renderer.WidgetByID(reviewListID)
 	require.NotNil(tt, entry)
-	list, ok := entry.EventWidget.(t.List[ReviewThread])
-	require.True(tt, ok, "navigation is supplied by Terma's List")
+	list, ok := entry.EventWidget.(reviewNavList)
+	require.True(tt, ok, "navigation is supplied by Terma's List via reviewNavList")
 	for _, key := range list.Keybinds() {
 		if key.Key == "end" {
 			key.Action()
@@ -206,6 +206,7 @@ func TestReviewNavigatorSummaryHandlesBlankLinesAndControls(tt *testing.T) {
 
 func TestSnapshotAsideReviewNavigator(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
+	tt.Cleanup(func() { t.RequestFocus("") })
 	a := navigatorFixture(tt, 3)
 	r, err := a.store.Update(a.review.ID, nil, func(r *Review) error {
 		r.Threads[0].Messages[0].Body = "Handle empty input before formatting."
@@ -219,6 +220,7 @@ func TestSnapshotAsideReviewNavigator(tt *testing.T) {
 	a.apply(r)
 	a.focusComment(r.Threads[1].ID)
 	a.reviewSplit.SetPosition(.35)
+	t.RequestFocus(reviewListID)
 	t.AssertSnapshot(tt, a, 120, 40, "Review navigator shows current-file summaries, selected range, resolved state and local draft")
 }
 

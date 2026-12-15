@@ -450,14 +450,88 @@ func (a *Aside) cursorKeybinds() []t.Keybind {
 	if a.editing.Get() {
 		return nil
 	}
+	if _, ok := a.activeDiscardThread(); ok {
+		return []t.Keybind{
+			{Key: "x", Name: "confirm discard", Action: a.discardDraft},
+			{Key: "escape", Name: "keep", Action: func() { a.cancelDiscard() }},
+		}
+	}
+	if a.largeDiffHidden(a.files[a.active]) {
+		return []t.Keybind{
+			{Key: "enter", Name: "show diff", Action: func() { a.revealLargeDiff() }},
+		}
+	}
+	if a.showingBinaryPlaceholder() {
+		return []t.Keybind{
+			{Key: "down", Name: "Scroll down", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+			{Key: "j", Name: "Scroll down", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+			{Key: "up", Name: "Scroll up", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+			{Key: "k", Name: "Scroll up", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+			{Key: "enter", Name: "Comment on file", Hidden: true, Action: a.toggleCursorMode},
+		}
+	}
+	_, hunks := a.cursorIndex()
+	if len(hunks) == 0 {
+		return nil
+	}
+	if _, err := a.selectionAnchor(); err == nil {
+		if a.cursorValid() && a.lineCursor {
+			return []t.Keybind{
+				{Key: "c", Name: "comment", Action: a.beginComment},
+				{Key: "shift+up", Name: "extend", Action: func() { a.moveCursor(-1, true) }},
+				{Key: "shift+down", Name: "extend", Action: func() { a.moveCursor(1, true) }},
+				{Key: "enter", Name: "hunks", Action: a.toggleCursorMode},
+				{Key: "y", Name: "copy", Action: a.copySelectionOrPath},
+				{Key: "escape", Name: "back", Action: a.cursorEscape},
+				{Key: "down", Name: "Next line", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+				{Key: "j", Name: "Next line", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+				{Key: "up", Name: "Previous line", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+				{Key: "k", Name: "Previous line", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+			}
+		}
+		if a.cursorValid() {
+			return []t.Keybind{
+				{Key: "c", Name: "comment", Action: a.beginComment},
+				{Key: "enter", Name: "lines", Action: a.toggleCursorMode},
+				{Key: "y", Name: "copy", Action: a.copySelectionOrPath},
+				{Key: "escape", Name: "clear", Action: a.cursorEscape},
+				{Key: "down", Name: "Next hunk", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+				{Key: "j", Name: "Next hunk", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+				{Key: "up", Name: "Previous hunk", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+				{Key: "k", Name: "Previous hunk", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+				{Key: "shift+down", Name: "Extend selection down", Hidden: true, Action: func() { a.moveCursor(1, true) }},
+				{Key: "shift+up", Name: "Extend selection up", Hidden: true, Action: func() { a.moveCursor(-1, true) }},
+			}
+		}
+		return []t.Keybind{
+			{Key: "c", Name: "comment", Action: a.beginComment},
+			{Key: "y", Name: "copy", Action: a.copySelectionOrPath},
+			{Key: "escape", Name: "clear", Action: a.cursorEscape},
+			{Key: "down", Name: "Next hunk", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+			{Key: "j", Name: "Next hunk", Hidden: true, Action: func() { a.moveCursor(1, false) }},
+			{Key: "up", Name: "Previous hunk", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+			{Key: "k", Name: "Previous hunk", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
+			{Key: "shift+down", Name: "Extend selection down", Hidden: true, Action: func() { a.moveCursor(1, true) }},
+			{Key: "shift+up", Name: "Extend selection up", Hidden: true, Action: func() { a.moveCursor(-1, true) }},
+			{Key: "enter", Name: "Hunks/lines", Hidden: true, Action: a.toggleCursorMode},
+		}
+	}
+	hideHunks := a.activeThread != ""
+	enterLabel, enterHidden := "Hunks/lines", true
+	if a.cursor == nil && a.activeThread != "" {
+		if thread, ok := a.activeThreadData(); ok && thread.resolvedForDisplay() && a.isThreadCollapsed(thread) {
+			enterLabel, enterHidden = "expand", false
+		}
+	}
+	escLabel, escHidden := a.escapeHint()
 	return []t.Keybind{
+		{Key: "j", Name: "hunks", Hidden: hideHunks, Action: func() { a.moveCursor(1, false) }},
+		{Key: "k", Name: "hunks", Hidden: hideHunks, Action: func() { a.moveCursor(-1, false) }},
 		{Key: "down", Name: "Next hunk", Hidden: true, Action: func() { a.moveCursor(1, false) }},
-		{Key: "j", Name: "Next hunk", Hidden: true, Action: func() { a.moveCursor(1, false) }},
 		{Key: "up", Name: "Previous hunk", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
-		{Key: "k", Name: "Previous hunk", Hidden: true, Action: func() { a.moveCursor(-1, false) }},
 		{Key: "shift+down", Name: "Extend selection down", Hidden: true, Action: func() { a.moveCursor(1, true) }},
 		{Key: "shift+up", Name: "Extend selection up", Hidden: true, Action: func() { a.moveCursor(-1, true) }},
-		{Key: "enter", Name: "Hunks/lines", Hidden: true, Action: a.toggleCursorMode},
-		{Key: "escape", Name: "Back", Hidden: true, Action: a.cursorEscape},
+		{Key: "enter", Name: enterLabel, Hidden: enterHidden, Action: a.toggleCursorMode},
+		{Key: "escape", Name: escLabel, Hidden: escHidden, Action: a.cursorEscape},
 	}
 }

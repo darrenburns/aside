@@ -142,7 +142,9 @@ func TestAsideInlineBlocksPreserveCodeCoordinates(tt *testing.T) {
 }
 func TestSnapshotAsideUnified(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
+	tt.Cleanup(func() { t.RequestFocus("") })
 	a := appFixture(tt)
+	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 110, 26, "Aside file browser and unified diff, with no repository mutation controls")
 }
 func TestSnapshotAsideSplitFinding(tt *testing.T) {

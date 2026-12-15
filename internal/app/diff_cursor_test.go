@@ -68,10 +68,20 @@ func TestHunkNavigationSelectsWholeHunks(tt *testing.T) {
 	anchor, err = a.selectionAnchor()
 	require.NoError(tt, err)
 	require.Equal(tt, "OLD 20–24 → NEW 20–25", anchor.Label())
+	tt.Cleanup(func() { t.RequestFocus("") })
+	t.RequestFocus(viewerScrollID)
 	footer := strings.Split(t.RenderToPlainString(a, 120, 24), "\n")[23]
 	require.Contains(tt, footer, "OLD 20–24 → NEW 20–25")
 	require.Contains(tt, footer, "c comment")
 	require.Contains(tt, footer, "Enter lines")
+
+	// When the file tree has focus instead of the diff viewer, Enter does not
+	// switch cursor modes, so the footer drops Enter lines.
+	t.RequestFocus(filesTreeID)
+	treeFooter := strings.Split(t.RenderToPlainString(a, 120, 24), "\n")[23]
+	require.Contains(tt, treeFooter, "OLD 20–24 → NEW 20–25")
+	require.Contains(tt, treeFooter, "c comment")
+	require.NotContains(tt, treeFooter, "Enter lines")
 
 	a.moveCursor(1, false)
 	start, _ = selectedFileRows(tt, a)
@@ -167,14 +177,17 @@ func TestCursorKeysBelongToTheDiffContent(tt *testing.T) {
 
 func TestSnapshotAsideHunkCursor(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
+	tt.Cleanup(func() { t.RequestFocus("") })
 	a := calcApp(tt)
 	a.moveCursor(1, false)
 	a.moveCursor(1, false)
+	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 100, 24, "Keyboard hunk mode: the second hunk is selected as whole lines")
 }
 
 func TestSnapshotAsideSplitLineCursor(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
+	tt.Cleanup(func() { t.RequestFocus("") })
 	a := calcApp(tt)
 	a.mode.Set(DiffLayoutSideBySide)
 	a.renderActive(false)
@@ -182,6 +195,7 @@ func TestSnapshotAsideSplitLineCursor(tt *testing.T) {
 	a.moveCursor(1, false)
 	a.toggleCursorMode()
 	a.moveCursor(1, true)
+	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 110, 24, "Split view line cursor extended across a replacement, both sides tinted")
 }
 
@@ -246,7 +260,9 @@ func TestLineSelectionTintsIntralineHighlights(tt *testing.T) {
 
 func TestSnapshotAsideHunkCursorIntraline(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
+	tt.Cleanup(func() { t.RequestFocus("") })
 	a := calcApp(tt)
 	a.moveCursor(1, false)
+	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 100, 16, "The selected first hunk tints its intraline change (- to +) along with the rows")
 }

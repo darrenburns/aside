@@ -3482,14 +3482,12 @@
   <rect x="906.8" y="576.4" width="8.4" height="19.6" fill="#2C4157"/>
   <rect x="915.2" y="576.4" width="8.4" height="19.6" fill="#2C4157"/>
   <rect x="923.6" y="576.4" width="8.4" height="19.6" fill="#2C4157"/>
-  <text x="16.4" y="586.2" fill="#33607E">j/k</text>
-  <text x="50.0" y="586.2" fill="#425469">hunks</text>
-  <text x="108.8" y="586.2" fill="#33607E">c</text>
-  <text x="125.6" y="586.2" fill="#425469">comment</text>
-  <text x="201.2" y="586.2" fill="#33607E">C</text>
-  <text x="218.0" y="586.2" fill="#425469">file</text>
-  <text x="268.4" y="586.2" fill="#33607E">/</text>
-  <text x="285.2" y="586.2" fill="#425469">filter</text>
-  <text x="831.2" y="586.2" fill="#3A6A89">^p</text>
-  <text x="856.4" y="586.2" fill="#687787">Commands</text>
+  <text x="16.4" y="586.2" fill="#33607E">↑/↓</text>
+  <text x="50.0" y="586.2" fill="#425469">navigate</text>
+  <text x="134.0" y="586.2" fill="#33607E">Enter</text>
+  <text x="184.4" y="586.2" fill="#425469">select</text>
+  <text x="251.6" y="586.2" fill="#33607E">Esc</text>
+  <text x="285.2" y="586.2" fill="#425469">close</text>
+  <text x="831.2" y="586.2" fill="#3B5067">^p</text>
+  <text x="856.4" y="586.2" fill="#3B5067">Commands</text>
 </svg>

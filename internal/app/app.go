@@ -89,6 +89,7 @@ type Aside struct {
 	lexerMatches lexerMatchCache
 
 	palette            *t.CommandPaletteState
+	paletteNested      t.Signal[bool]
 	switcher           *t.CommandPaletteState
 	jump               *t.JumpState
 	overview           overviewLists
@@ -265,6 +266,7 @@ type workspace struct {
 	jumping               t.Signal[bool]
 	pendingAnchorScroll   *sourceScrollTarget
 	pendingScrollToBottom bool
+	footerHintsWidth      int
 }
 
 // standbyReview is the placeholder workspace used when plain `aside` is
@@ -319,6 +321,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	a.viewerWidth = t.NewSignal(0)
 	a.wideViewer = t.NewSignal(false)
 	a.palette = t.NewCommandPaletteState("Commands", nil)
+	a.paletteNested = t.NewSignal(false)
 	a.switcher = t.NewCommandPaletteState("Reviews", nil)
 	a.jump = t.NewJumpState()
 	a.activate(a.newWorkspace(r))
@@ -1017,6 +1020,7 @@ func (a *Aside) selectFile(path string) {
 	a.active = path
 	a.activeDir = ""
 	a.activeThread = ""
+	a.discarding = ""
 	if p, ok := a.treePaths[path]; ok {
 		a.tree.CursorPath.Set(p)
 	}
@@ -1055,43 +1059,138 @@ func (a *Aside) nextFile(delta int) {
 	}
 	a.selectFile(a.paths[(i+delta+len(a.paths))%len(a.paths)])
 }
+func (a *Aside) activeDiscardThread() (ReviewThread, bool) {
+	if a.discarding == "" {
+		return ReviewThread{}, false
+	}
+	thread, ok := a.threadData(a.discarding)
+	if !ok || !thread.hasDraft() {
+		return ReviewThread{}, false
+	}
+	return thread, true
+}
+
+func (a *Aside) threadActionLabels(thread ReviewThread) (editLabel, actionLabel string) {
+	if thread.hasDraft() {
+		return "edit", "discard"
+	}
+	if isUntouchedGuideThread(a.review, thread) {
+		if w := a.activeWalkthrough(); w != nil && a.isWalkthroughStepDone(w, thread) {
+			return "reply", "unread"
+		}
+		return "reply", "done"
+	}
+	if thread.Status == "resolved" && !thread.PendingReopen {
+		return "reply", "reopen"
+	}
+	return "reply", "resolve"
+}
+
+func (a *Aside) navigatorHintLabel() string {
+	if a.navTab == navTabWalkthrough && a.walkthroughVisible() {
+		return "walkthrough"
+	}
+	return "comments"
+}
+
+func (a *Aside) escapeHint() (label string, hidden bool) {
+	if _, ok := a.activeDiscardThread(); ok {
+		return "keep", false
+	}
+	if a.hasAnySelection() {
+		return "clear", false
+	}
+	if a.filter.GetText() != "" {
+		return "clear filter", false
+	}
+	return "Clear selection", true
+}
+
+func (a *Aside) seenHintLabel() string {
+	if a.active == "" && a.activeDir != "" {
+		if seen, total := a.dirSeenProgress(a.activeDir); total > 0 && seen == total {
+			return "unseen"
+		}
+		return "seen"
+	}
+	if a.active != "" && a.isSeen(a.active) {
+		return "unseen"
+	}
+	return "seen"
+}
+
 func (a *Aside) Keybinds() []t.Keybind {
 	if a.palette.Visible.Get() || a.switcher.Visible.Get() {
 		return nil
 	}
 	// Switching keeps a draft or filter in its own workspace for your return.
-	switchKey := t.Keybind{Key: "ctrl+t", Name: "Switch review", Action: a.openSwitcher}
-	refreshKey := t.Keybind{Key: "ctrl+r", Name: "Refresh", Action: a.refresh}
+	switchKey := t.Keybind{Key: "ctrl+t", Name: "Switch review", Hidden: true, Action: a.openSwitcher}
+	refreshKey := t.Keybind{Key: "ctrl+r", Name: "Refresh", Hidden: true, Action: a.refresh}
 	if a.editing.Get() {
 		// Focus can leave an open composer by mouse. These reach the app only
 		// then: inside the composer its own Esc and Ctrl+S run first.
-		return []t.Keybind{switchKey,
-			{Key: "escape", Name: "Back to comment", Hidden: true, Action: a.refocusComposer},
-			{Key: "ctrl+s", Name: "Save comment", Hidden: true, Action: a.saveComment},
+		return []t.Keybind{
+			{Key: "escape", Name: "return to draft", Action: a.refocusComposer},
+			{Key: "ctrl+s", Name: "save draft", Action: a.saveComment},
+			switchKey,
 		}
 	}
 	if a.promptFocused() {
 		return []t.Keybind{switchKey, refreshKey}
 	}
-	return append(a.browseKeybinds(), append([]t.Keybind{switchKey, refreshKey}, []t.Keybind{
-		{Key: "q", Name: "Quit", Action: t.Quit},
-		{Key: "escape", Name: "Clear selection", Hidden: true, Action: a.escape},
-		{Key: "c", Name: "Comment", Action: a.beginComment},
+	if a.standby() {
+		var binds []t.Keybind
+		if len(a.worktrees) > 0 {
+			binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "open review", Action: a.openSwitcher})
+		} else {
+			binds = append(binds, switchKey)
+		}
+		binds = append(binds,
+			t.Keybind{Key: "q", Name: "quit", Action: t.Quit},
+			t.Keybind{Key: "ctrl+p", Name: "Commands", Hidden: true, Action: a.openPalette},
+			t.Keybind{Key: "t", Name: "Themes", Hidden: true, Action: a.openThemes},
+		)
+		return binds
+	}
+
+	visible := a.contextualRootKeybinds()
+	seen := make(map[string]bool, len(visible))
+	out := make([]t.Keybind, 0, len(visible)+44)
+	add := func(kb t.Keybind) {
+		if seen[kb.Key] {
+			return
+		}
+		seen[kb.Key] = true
+		out = append(out, kb)
+	}
+	for _, kb := range visible {
+		add(kb)
+	}
+	for _, kb := range a.browseKeybinds() {
+		add(kb)
+	}
+	add(switchKey)
+	add(refreshKey)
+	escLabel, escHidden := a.escapeHint()
+	for _, kb := range []t.Keybind{
+		{Key: "q", Name: "Quit", Hidden: true, Action: t.Quit},
+		{Key: "escape", Name: escLabel, Hidden: escHidden, Action: a.escape},
+		{Key: "c", Name: "Comment", Hidden: true, Action: a.beginComment},
 		{Key: "C", Name: "File comment", Hidden: true, Action: a.beginFileComment},
-		{Key: "f", Name: "Copy feedback", Action: a.exportFeedback},
+		{Key: "f", Name: "Copy feedback", Hidden: true, Action: a.exportFeedback},
 		{Key: "v", Name: "Split/unified", Hidden: true, Action: a.toggleLayout},
 		{Key: "n", Name: "Next file", Hidden: true, Action: func() { a.nextFile(1) }},
 		{Key: "p", Name: "Previous file", Hidden: true, Action: func() { a.nextFile(-1) }},
 		{Key: "u", Name: "Next unseen file", Hidden: true, Action: a.nextUnseenFile},
-		{Key: "/", Name: "Filter", Action: a.openFilter},
+		{Key: "/", Name: "Filter", Hidden: true, Action: a.openFilter},
 		{Key: "ctrl+f", Name: "Find in file", Hidden: true, Action: a.openDiffSearch},
 		{Key: "ctrl+g", Name: "Go to line", Hidden: true, Action: a.openJumpToLine},
 		{Key: ":", Name: "Go to line", Hidden: true, Action: a.openJumpToLine},
 		{Key: "W", Name: "Ignore whitespace", Hidden: true, Action: a.toggleIgnoreWhitespace},
 		{Key: "H", Name: "Hide/show resolved", Hidden: true, Action: a.toggleHideResolved},
 		{Key: "a", Name: "All/changed files", Hidden: true, Action: a.toggleAllFiles},
-		{Key: "]", Name: "Next comment", Hidden: true, Action: func() { a.nextThread(1) }},
 		{Key: "[", Name: "Previous comment", Hidden: true, Action: func() { a.nextThread(-1) }},
+		{Key: "]", Name: "Next comment", Hidden: true, Action: func() { a.nextThread(1) }},
 		{Key: "o", Name: "Review navigator", Hidden: true, Action: a.focusReviewNavigator},
 		{Key: "T", Name: "Walkthrough / comments tab", Hidden: true, Action: a.toggleNavTab},
 		{Key: "e", Name: "Reply or edit pending", Hidden: true, Action: a.replyOrEdit},
@@ -1100,7 +1199,176 @@ func (a *Aside) Keybinds() []t.Keybind {
 		{Key: "z", Name: "Whole file", Hidden: true, Action: a.toggleWholeFile},
 		{Key: "s", Name: "Compare with previous snapshot", Hidden: true, Action: a.toggleCompare},
 		{Key: "G", Name: "Open PR in GitHub", Hidden: true, Action: a.openPRInGitHub},
-	}...)...)
+	} {
+		add(kb)
+	}
+	return out
+}
+
+// contextualRootKeybinds returns the root-level shortcuts that are immediately
+// usable and contextually relevant in the current non-editing, non-prompt state.
+// Focused child widgets (such as the file tree, diff viewer, or comment cards)
+// appear ahead of these in ActiveKeybinds() and shadow any key they own.
+func (a *Aside) contextualRootKeybinds() []t.Keybind {
+	if _, ok := a.activeDiscardThread(); ok {
+		return []t.Keybind{
+			{Key: "x", Name: "confirm discard", Action: a.discardDraft},
+			{Key: "escape", Name: "keep", Action: func() { a.cancelDiscard() }},
+		}
+	}
+
+	if !a.showingOverview() && a.active != "" && a.view != nil {
+		if _, err := a.selectionAnchor(); err == nil {
+			return []t.Keybind{
+				{Key: "c", Name: "comment", Action: a.beginComment},
+				{Key: "y", Name: "copy", Action: a.copySelectionOrPath},
+				{Key: "escape", Name: "clear", Action: a.escape},
+			}
+		}
+	}
+
+	unread, _ := a.unreadElsewhere()
+
+	if a.activeThread != "" {
+		if thread, ok := a.threadData(a.activeThread); ok {
+			outdated := thread.Anchor.Snapshot != a.review.Current
+			outdatedShown := outdated && a.shownOutdated[thread.ID]
+			onWalkthrough := a.navTab == navTabWalkthrough && a.walkthroughVisible()
+			nav := a.navigatorThreads()
+
+			var binds []t.Keybind
+			if len(nav) > 1 {
+				pos := 0
+				for i, th := range nav {
+					if th.ID == thread.ID {
+						pos = i + 1
+						break
+					}
+				}
+				navLabel := fmt.Sprintf("threads (%d/%d)", pos, len(nav))
+				if pos == 0 {
+					navLabel = "threads"
+				}
+				if onWalkthrough {
+					if pos > 0 {
+						navLabel = fmt.Sprintf("step %d/%d", pos, len(nav))
+					} else {
+						navLabel = "steps"
+					}
+				}
+				binds = append(binds,
+					t.Keybind{Key: "[", Name: navLabel, Action: func() { a.nextThread(-1) }},
+					t.Keybind{Key: "]", Name: navLabel, Action: func() { a.nextThread(1) }},
+				)
+			}
+			editLabel, actionLabel := a.threadActionLabels(thread)
+			binds = append(binds,
+				t.Keybind{Key: "e", Name: editLabel, Action: a.replyOrEdit},
+				t.Keybind{Key: "x", Name: actionLabel, Action: a.resolveOrDiscard},
+			)
+			if outdated && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
+				lbl := "old code"
+				if outdatedShown {
+					lbl = "hide old"
+				}
+				binds = append(binds, t.Keybind{Key: "O", Name: lbl, Action: a.toggleOutdatedCode})
+			}
+			if onWalkthrough {
+				binds = append(binds, t.Keybind{Key: "T", Name: "comments", Action: a.toggleNavTab})
+			} else if unread > 0 {
+				binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
+			}
+			return binds
+		}
+	}
+
+	if a.showingOverview() {
+		if a.activeDir != "" {
+			binds := []t.Keybind{
+				{Key: "m", Name: a.seenHintLabel(), Action: a.markSeen},
+				{Key: "/", Name: "filter", Action: a.openFilter},
+				{Key: "y", Name: "copy path", Action: a.copySelectionOrPath},
+			}
+			if unread > 0 || len(a.worktrees) > 1 {
+				binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
+			}
+			return binds
+		}
+		if len(a.paths) > 0 {
+			binds := []t.Keybind{
+				{Key: "/", Name: "filter", Action: a.openFilter},
+			}
+			if a.reviewList.ItemCount() > 0 {
+				binds = append(binds, t.Keybind{Key: "o", Name: a.navigatorHintLabel(), Action: a.focusReviewNavigator})
+			}
+			if unread > 0 || len(a.worktrees) > 1 {
+				binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
+			}
+			return binds
+		}
+		var binds []t.Keybind
+		switch {
+		case a.filter.GetText() != "":
+			binds = append(binds, t.Keybind{Key: "escape", Name: "clear filter", Action: a.clearFilter})
+			if !a.allFiles.Get() {
+				binds = append(binds, t.Keybind{Key: "a", Name: "search all files", Action: a.toggleAllFiles})
+			}
+		case a.compareFrom != "":
+			binds = append(binds, t.Keybind{Key: "s", Name: "show full review", Action: a.toggleCompare})
+		case a.ignoreWhitespace.Get():
+			binds = append(binds, t.Keybind{Key: "W", Name: "show whitespace", Action: a.toggleIgnoreWhitespace})
+		case !a.allFiles.Get():
+			binds = append(binds, t.Keybind{Key: "a", Name: "browse all files", Action: a.toggleAllFiles})
+			if !a.activeStale() && !a.isRefreshingActive() {
+				binds = append(binds, t.Keybind{Key: "ctrl+r", Name: "refresh", Action: a.refresh})
+			}
+		default:
+			if !a.activeStale() && !a.isRefreshingActive() {
+				binds = append(binds, t.Keybind{Key: "ctrl+r", Name: "refresh", Action: a.refresh})
+			}
+		}
+		if unread > 0 || len(a.worktrees) > 1 {
+			binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
+		}
+		return binds
+	}
+
+	if a.showingBinaryPlaceholder() {
+		binds := []t.Keybind{
+			{Key: "C", Name: "comment on file", Action: a.beginFileComment},
+			{Key: "m", Name: a.seenHintLabel(), Action: a.markSeen},
+		}
+		if len(a.paths) > 1 {
+			binds = append(binds,
+				t.Keybind{Key: "n", Name: "files", Action: func() { a.nextFile(1) }},
+				t.Keybind{Key: "p", Name: "files", Action: func() { a.nextFile(-1) }},
+			)
+		}
+		binds = append(binds,
+			t.Keybind{Key: "y", Name: "copy path", Action: a.copySelectionOrPath},
+			t.Keybind{Key: "/", Name: "filter", Action: a.openFilter},
+		)
+		if a.reviewList.ItemCount() > 0 {
+			binds = append(binds, t.Keybind{Key: "o", Name: a.navigatorHintLabel(), Action: a.focusReviewNavigator})
+		}
+		if unread > 0 || len(a.worktrees) > 1 {
+			binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
+		}
+		return binds
+	}
+
+	binds := []t.Keybind{
+		{Key: "C", Name: "file", Action: a.beginFileComment},
+		{Key: "m", Name: a.seenHintLabel(), Action: a.markSeen},
+		{Key: "/", Name: "filter", Action: a.openFilter},
+	}
+	if a.reviewList.ItemCount() > 0 {
+		binds = append(binds, t.Keybind{Key: "o", Name: a.navigatorHintLabel(), Action: a.focusReviewNavigator})
+	}
+	if unread > 0 || len(a.worktrees) > 1 {
+		binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
+	}
+	return binds
 }
 
 func openBrowserURL(url string) error {

@@ -2630,11 +2630,13 @@
   <rect x="822.8" y="458.8" width="8.4" height="19.6" fill="#2E445C"/>
   <rect x="831.2" y="458.8" width="8.4" height="19.6" fill="#2E445C"/>
   <rect x="839.6" y="458.8" width="8.4" height="19.6" fill="#2E445C"/>
-  <text x="16.4" y="468.6" class="bold" fill="#5CC8FF">a</text>
-  <text x="33.2" y="468.6" fill="#8EA2BA">all</text>
-  <text x="66.8" y="468.6" fill="#8EA2BA">files</text>
-  <text x="125.6" y="468.6" class="bold" fill="#5CC8FF">^r</text>
-  <text x="150.8" y="468.6" fill="#8EA2BA">refresh</text>
+  <text x="16.4" y="468.6" class="bold" fill="#5CC8FF">Enter/Esc</text>
+  <text x="100.4" y="468.6" fill="#8EA2BA">clear</text>
+  <text x="150.8" y="468.6" fill="#8EA2BA">filter</text>
+  <text x="218.0" y="468.6" class="bold" fill="#5CC8FF">a</text>
+  <text x="234.8" y="468.6" fill="#8EA2BA">search</text>
+  <text x="293.6" y="468.6" fill="#8EA2BA">all</text>
+  <text x="327.2" y="468.6" fill="#8EA2BA">files</text>
   <text x="747.2" y="468.6" class="bold" fill="#5CC8FF">^p</text>
   <text x="772.4" y="468.6" fill="#F5F5F6">Commands</text>
 </svg>

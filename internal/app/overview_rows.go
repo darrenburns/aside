@@ -459,12 +459,18 @@ func (b overviewButton) Keybinds() []t.Keybind {
 // focus to the stop above or below.
 type overviewList struct {
 	t.List[overviewRow]
-	nav *overviewNav
-	row int
+	nav         *overviewNav
+	row         int
+	selectLabel string
 }
 
 func (l overviewList) Keybinds() []t.Keybind {
 	binds := l.List.Keybinds()
+	count := l.State.ItemCount()
+	selectLabel := l.selectLabel
+	if selectLabel == "" {
+		selectLabel = "open"
+	}
 	for i := range binds {
 		move := binds[i].Action
 		// The list sits partway down the pane's scroll content, so the pane,
@@ -475,7 +481,15 @@ func (l overviewList) Keybinds() []t.Keybind {
 		}
 		switch binds[i].Key {
 		case "enter":
+			if count > 0 {
+				binds[i].Name = selectLabel
+				binds[i].Hidden = false
+			}
 		case "up", "k":
+			if binds[i].Key == "k" && count > 1 {
+				binds[i].Name = "navigate"
+				binds[i].Hidden = false
+			}
 			binds[i].Action = func() {
 				if l.State.CursorIndex.Peek() <= 0 {
 					l.nav.vertical(l.row, 0, -1)
@@ -484,6 +498,10 @@ func (l overviewList) Keybinds() []t.Keybind {
 				follow()
 			}
 		case "down", "j":
+			if binds[i].Key == "j" && count > 1 {
+				binds[i].Name = "navigate"
+				binds[i].Hidden = false
+			}
 			binds[i].Action = func() {
 				if l.State.CursorIndex.Peek() >= l.State.ItemCount()-1 {
 					l.nav.vertical(l.row, 0, 1)
@@ -506,6 +524,10 @@ func (a *Aside) overviewListSection(b *overviewBuild, name, heading string, stat
 	}
 	id := overviewFocusPrefix + name
 	b.nav.lists[id] = state
+	selectLabel := "open"
+	if name == "elsewhere" {
+		selectLabel = "switch"
+	}
 	list := overviewList{
 		List: t.List[overviewRow]{
 			ID:              id,
@@ -515,8 +537,9 @@ func (a *Aside) overviewListSection(b *overviewBuild, name, heading string, stat
 			OnSelect:        a.activateOverviewRow,
 			Style:           t.Style{Width: t.Flex(1)},
 		},
-		nav: b.nav,
-		row: b.nav.addRow(id),
+		nav:         b.nav,
+		row:         b.nav.addRow(id),
+		selectLabel: selectLabel,
 	}
 	focused := b.ctx.IsFocused(list)
 	list.RenderItem = func(row overviewRow, cursor, _ bool) t.Widget {

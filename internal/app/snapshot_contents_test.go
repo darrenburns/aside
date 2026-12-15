@@ -410,7 +410,9 @@ func TestSnapshotPickerListsEarlierSnapshots(tt *testing.T) {
 
 func TestSnapshotAsideGapHeaders(tt *testing.T) {
 	t.SetTheme(t.ThemeNameObsidianTide)
+	tt.Cleanup(func() { t.RequestFocus("") })
 	a := stableContentApp(tt)
+	t.RequestFocus(viewerScrollID)
 	t.AssertSnapshot(tt, a, 100, 26, "Hidden unchanged runs become ↕ Show N lines headers; the collapsed view is exactly the captured diff")
 }
 

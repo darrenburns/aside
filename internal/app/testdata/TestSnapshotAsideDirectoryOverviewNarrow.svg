@@ -2150,13 +2150,14 @@
   <rect x="587.6" y="498.0" width="8.4" height="19.6" fill="#2E445C"/>
   <text x="16.4" y="507.8" class="bold" fill="#5CC8FF">Enter</text>
   <text x="66.8" y="507.8" fill="#8EA2BA">open</text>
-  <text x="117.2" y="507.8" class="bold" fill="#5CC8FF">m</text>
-  <text x="134.0" y="507.8" fill="#8EA2BA">seen</text>
-  <text x="184.4" y="507.8" class="bold" fill="#5CC8FF">/</text>
-  <text x="201.2" y="507.8" fill="#8EA2BA">filter</text>
-  <text x="268.4" y="507.8" class="bold" fill="#5CC8FF">y</text>
-  <text x="285.2" y="507.8" fill="#8EA2BA">copy</text>
-  <text x="327.2" y="507.8" fill="#8EA2BA">path</text>
+  <text x="117.2" y="507.8" class="bold" fill="#5CC8FF">j/k</text>
+  <text x="150.8" y="507.8" fill="#8EA2BA">files</text>
+  <text x="209.6" y="507.8" class="bold" fill="#5CC8FF">h/l</text>
+  <text x="243.2" y="507.8" fill="#8EA2BA">fold</text>
+  <text x="293.6" y="507.8" class="bold" fill="#5CC8FF">m</text>
+  <text x="310.4" y="507.8" fill="#8EA2BA">seen</text>
+  <text x="360.8" y="507.8" class="bold" fill="#5CC8FF">/</text>
+  <text x="377.6" y="507.8" fill="#8EA2BA">filter</text>
   <text x="495.2" y="507.8" class="bold" fill="#5CC8FF">^p</text>
   <text x="520.4" y="507.8" fill="#F5F5F6">Commands</text>
 </svg>

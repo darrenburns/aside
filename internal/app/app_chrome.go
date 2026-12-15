@@ -549,6 +549,54 @@ func (l fileTreeLabel) Render(ctx *t.RenderContext) {
 	ellipsisText{Text: t.Text{Spans: name}}.Render(ctx)
 }
 
+// fileTreeWidget wraps Terma's Tree so the footer shows the tree's real keys
+// (and only when they apply to the current tree and cursor node).
+type fileTreeWidget struct {
+	t.Tree[DiffTreeNodeData]
+	app *Aside
+}
+
+func (w fileTreeWidget) Keybinds() []t.Keybind {
+	binds := w.Tree.Keybinds()
+	if _, discarding := w.app.activeDiscardThread(); discarding {
+		return binds
+	}
+	multiNode := len(w.app.paths) > 1 || (len(w.app.paths) == 1 && len(w.app.dirTreePaths) > 0)
+	editing := w.app.editing.Peek()
+	cursor, hasCursor := w.State.CursorNode()
+	hasDirs := len(w.app.dirTreePaths) > 0
+	for i := range binds {
+		switch binds[i].Key {
+		case "j", "k":
+			if multiNode {
+				binds[i].Name = "files"
+				binds[i].Hidden = false
+			}
+		case "enter":
+			if editing || !hasCursor {
+				continue
+			}
+			if cursor.IsDir {
+				if tp, ok := w.app.dirTreePaths[cursor.Path]; ok && w.State.IsCollapsed(tp) {
+					binds[i].Name = "expand"
+				} else {
+					binds[i].Name = "open"
+				}
+				binds[i].Hidden = false
+			} else if w.app.largeDiffHidden(w.app.files[cursor.Path]) {
+				binds[i].Name = "show diff"
+				binds[i].Hidden = false
+			}
+		case "h", "l":
+			if !editing && hasDirs {
+				binds[i].Name = "fold"
+				binds[i].Hidden = false
+			}
+		}
+	}
+	return binds
+}
+
 func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	fileTree := t.Tree[DiffTreeNodeData]{ID: filesTreeID, State: a.tree, ScrollState: a.treeScroll, NodeID: func(n DiffTreeNodeData) string { return n.NodeKey }, HasChildren: func(n DiffTreeNodeData) bool { return n.IsDir },
 		OnCursorChange: func(n DiffTreeNodeData) {
@@ -696,19 +744,24 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		top = append(top, t.Text{Content: fmt.Sprintf(" %d/%d seen · %d%%", seen, total, 100*seen/max(1, total)), Style: t.Style{ForegroundColor: theme.Success}})
 	}
 	if a.filtering.Get() || a.filter.GetText() != "" {
+		escLabel := "close"
+		if a.filter.GetText() != "" {
+			escLabel = "clear filter"
+		}
+		multiFile := len(a.paths) > 1
 		// An explicitly transparent background keeps the sidebar gradient behind
 		// both text and padding; an unset background defaults to Surface.
 		top = append(top, t.TextInput{ID: filterID, State: a.filter, Placeholder: "Filter files…", Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), ForegroundColor: theme.Text, BackgroundColor: theme.Background.WithAlpha(0)},
 			OnChange: func(string) { a.onFilterChange() }, Blur: a.promptBlurred(func() { a.filtering.Set(false) }), ExtraKeybinds: []t.Keybind{
-				{Key: "escape", Name: "Clear filter", Action: a.clearFilter},
-				{Key: "enter", Name: "Browse", Action: func() { a.filtering.Set(false); t.RequestFocus(filesTreeID) }},
-				{Key: "down", Hidden: true, Action: func() { a.nextFile(1) }},
-				{Key: "up", Hidden: true, Action: func() { a.nextFile(-1) }},
+				{Key: "enter", Name: "browse", Action: func() { a.filtering.Set(false); t.RequestFocus(filesTreeID) }},
+				{Key: "up", Name: "files", Hidden: !multiFile, Action: func() { a.nextFile(-1) }},
+				{Key: "down", Name: "files", Hidden: !multiFile, Action: func() { a.nextFile(1) }},
+				{Key: "escape", Name: escLabel, Action: a.clearFilter},
 			}})
 	}
 	focusedID := a.focusedWidgetID(ctx)
 	treeThumb := scrollbarThumbColor(theme, focusedID == filesTreeID || focusedID == "aside-tree-scroll")
-	files := t.Dock{Top: top, Body: t.Scrollable{ID: "aside-tree-scroll", State: a.treeScroll, ScrollbarThumbColor: treeThumb, ScrollbarTrackColor: t.RGBA(0, 0, 0, 0), Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: fileTree}}
+	files := t.Dock{Top: top, Body: t.Scrollable{ID: "aside-tree-scroll", State: a.treeScroll, ScrollbarThumbColor: treeThumb, ScrollbarTrackColor: t.RGBA(0, 0, 0, 0), Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: fileTreeWidget{Tree: fileTree, app: a}}}
 	return a.buildReviewSidebar(ctx, theme, files)
 }
 func (a *Aside) viewerTitle(theme t.ThemeData) t.Widget {

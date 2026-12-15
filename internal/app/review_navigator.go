@@ -271,12 +271,61 @@ func (p reviewNavigatorPane) Keybinds() []t.Keybind {
 	if p.app.editing.Get() || !p.app.hasWalkthroughs() {
 		return nil
 	}
-	return []t.Keybind{
-		{Key: "left", Name: "Walkthrough tab", Hidden: true, Action: p.app.toggleNavTab},
-		{Key: "right", Name: "Comments tab", Hidden: true, Action: p.app.toggleNavTab},
-		{Key: "h", Name: "Walkthrough tab", Hidden: true, Action: p.app.toggleNavTab},
-		{Key: "l", Name: "Comments tab", Hidden: true, Action: p.app.toggleNavTab},
+	label := "walkthrough"
+	if p.app.navTab == navTabWalkthrough && p.app.walkthroughVisible() {
+		label = "comments"
 	}
+	_, discarding := p.app.activeDiscardThread()
+	return []t.Keybind{
+		{Key: "h", Name: label, Hidden: discarding, Action: p.app.toggleNavTab},
+		{Key: "l", Name: label, Hidden: discarding, Action: p.app.toggleNavTab},
+		{Key: "left", Name: label, Hidden: true, Action: p.app.toggleNavTab},
+		{Key: "right", Name: label, Hidden: true, Action: p.app.toggleNavTab},
+		{Key: "T", Name: label, Hidden: true, Action: p.app.toggleNavTab},
+	}
+}
+
+// reviewNavList wraps Terma's List so the footer reflects the navigator's
+// actual navigation keys rather than duplicating [/] from the root app.
+type reviewNavList struct {
+	t.List[ReviewThread]
+	app *Aside
+}
+
+func (l reviewNavList) Keybinds() []t.Keybind {
+	binds := l.List.Keybinds()
+	if _, discarding := l.app.activeDiscardThread(); discarding {
+		return binds
+	}
+	count := l.State.ItemCount()
+	idx := l.State.CursorIndex.Peek()
+	if idx < 0 || idx >= count {
+		idx = 0
+	}
+	navLabel := fmt.Sprintf("threads (%d/%d)", idx+1, count)
+	if l.app.navTab == navTabWalkthrough && l.app.walkthroughVisible() {
+		navLabel = fmt.Sprintf("step %d/%d", idx+1, count)
+	}
+	for i := range binds {
+		switch binds[i].Key {
+		case "j", "k":
+			if count > 1 {
+				binds[i].Name = navLabel
+				binds[i].Hidden = false
+			}
+		case "enter":
+			if count > 0 {
+				binds[i].Name = "view"
+				binds[i].Hidden = false
+			}
+		}
+	}
+	// Shadow Aside's [/] so j/k isn't duplicated while this list has focus.
+	binds = append(binds,
+		t.Keybind{Key: "[", Name: navLabel, Hidden: true, Action: func() { l.app.nextThread(-1) }},
+		t.Keybind{Key: "]", Name: navLabel, Hidden: true, Action: func() { l.app.nextThread(1) }},
+	)
+	return binds
 }
 
 func (a *Aside) sidebarInnerWidth() int {
@@ -661,7 +710,7 @@ func (a *Aside) buildReviewSidebar(ctx t.BuildContext, theme t.ThemeData, files 
 
 	focusedID := a.focusedWidgetID(ctx)
 	navThumb := scrollbarThumbColor(theme, focusedID == reviewListID || focusedID == reviewListScrollID)
-	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, ScrollbarThumbColor: navThumb, ScrollbarTrackColor: t.RGBA(0, 0, 0, 0), Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: list}
+	var body t.Widget = t.Scrollable{ID: reviewListScrollID, State: a.reviewListScroll, ScrollbarThumbColor: navThumb, ScrollbarTrackColor: t.RGBA(0, 0, 0, 0), Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Child: reviewNavList{List: list, app: a}}
 	if len(items) == 0 {
 		emptyMsg := "No open comments · press H to show resolved"
 		if hasWT && !showingWalkthrough && resolvedCount == 0 {

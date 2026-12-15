@@ -5089,13 +5089,14 @@
   <rect x="982.4" y="694.0" width="8.4" height="19.6" fill="#2E445C"/>
   <rect x="990.8" y="694.0" width="8.4" height="19.6" fill="#2E445C"/>
   <text x="16.4" y="703.8" class="bold" fill="#5CC8FF">Enter</text>
-  <text x="66.8" y="703.8" fill="#8EA2BA">review</text>
-  <text x="134.0" y="703.8" class="bold" fill="#5CC8FF">/</text>
-  <text x="150.8" y="703.8" fill="#8EA2BA">filter</text>
-  <text x="218.0" y="703.8" class="bold" fill="#5CC8FF">o</text>
-  <text x="234.8" y="703.8" fill="#8EA2BA">comments</text>
-  <text x="318.8" y="703.8" class="bold" fill="#5CC8FF">^t</text>
-  <text x="344.0" y="703.8" fill="#8EA2BA">switch</text>
+  <text x="66.8" y="703.8" fill="#8EA2BA">next</text>
+  <text x="108.8" y="703.8" fill="#8EA2BA">unseen</text>
+  <text x="176.0" y="703.8" class="bold" fill="#5CC8FF">/</text>
+  <text x="192.8" y="703.8" fill="#8EA2BA">filter</text>
+  <text x="260.0" y="703.8" class="bold" fill="#5CC8FF">o</text>
+  <text x="276.8" y="703.8" fill="#8EA2BA">comments</text>
+  <text x="360.8" y="703.8" class="bold" fill="#5CC8FF">^t</text>
+  <text x="386.0" y="703.8" fill="#8EA2BA">switch</text>
   <text x="898.4" y="703.8" class="bold" fill="#5CC8FF">^p</text>
   <text x="923.6" y="703.8" fill="#F5F5F6">Commands</text>
 </svg>

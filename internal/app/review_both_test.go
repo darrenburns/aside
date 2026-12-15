@@ -158,6 +158,7 @@ func TestSnapshotAsideTwoSidedExplanation(tt *testing.T) {
 		name := map[DiffLayoutMode]string{DiffLayoutUnified: "Unified", DiffLayoutSideBySide: "Split"}[mode]
 		tt.Run(name, func(tt *testing.T) {
 			terma.SetTheme(terma.ThemeNameObsidianTide)
+			tt.Cleanup(func() { terma.RequestFocus("") })
 			a := appFixture(tt)
 			r, err := a.store.Publish(a.review.ID, "agent", []AnnotationInput{bothAnnotation(a.review, "change")}, true)
 			require.NoError(tt, err)
@@ -165,6 +166,7 @@ func TestSnapshotAsideTwoSidedExplanation(tt *testing.T) {
 			a.mode.Set(mode)
 			a.renderActive(false)
 			a.focusComment(r.Threads[0].ID)
+			terma.RequestFocus(viewerScrollID)
 			terma.AssertSnapshot(tt, a, 110, 26, "An explanation anchored to the whole change: removed line 4 and added lines 4–5")
 		})
 	}

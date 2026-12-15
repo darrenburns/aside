@@ -41,7 +41,10 @@ func TestAsideThemesReadability(tt *testing.T) {
 func snapshotAsideTheme(tt *testing.T, name string) {
 	tt.Helper()
 	previous := t.CurrentThemeName()
-	tt.Cleanup(func() { t.SetTheme(previous) })
+	tt.Cleanup(func() {
+		t.SetTheme(previous)
+		t.RequestFocus("")
+	})
 	t.SetTheme(name)
 	a := navigatorFixture(tt, 2)
 	r, err := a.store.Update(a.review.ID, nil, func(r *Review) error {
@@ -56,6 +59,7 @@ func snapshotAsideTheme(tt *testing.T, name string) {
 	a.renderActive(false)
 	a.focusComment(r.Threads[0].ID)
 	a.reviewSplit.SetPosition(.4)
+	t.RequestFocus(filesTreeID)
 	t.AssertSnapshot(tt, a, 120, 36, name+": split diff, selection gutter, comment cards and review navigator")
 }
 

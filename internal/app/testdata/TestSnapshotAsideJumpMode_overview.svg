@@ -4639,10 +4639,8 @@
   <text x="108.8" y="664.6" class="bold" fill="#3C7FA3">/</text>
   <text x="125.6" y="664.6" class="bold" fill="#3C7FA3">0–9</text>
   <text x="159.2" y="664.6" fill="#5A687A">jump</text>
-  <text x="209.6" y="664.6" class="bold" fill="#3C7FA3">Backspace</text>
-  <text x="293.6" y="664.6" fill="#5A687A">undo</text>
-  <text x="344.0" y="664.6" class="bold" fill="#3C7FA3">Esc</text>
-  <text x="377.6" y="664.6" fill="#5A687A">cancel</text>
+  <text x="209.6" y="664.6" class="bold" fill="#3C7FA3">Esc</text>
+  <text x="243.2" y="664.6" fill="#5A687A">cancel</text>
   <text x="898.4" y="664.6" class="bold" fill="#3C4C5E">^p</text>
   <text x="923.6" y="664.6" fill="#3C4C5E">Commands</text>
 </svg>

@@ -352,13 +352,13 @@ func (a *Aside) buildViewerPromptBar(theme t.ThemeData) t.Widget {
 			},
 			Blur: a.promptBlurred(a.endDiffSearch),
 			ExtraKeybinds: []t.Keybind{
-				{Key: "enter", Name: "Next match", Action: func() { a.stepSearchMatch(1) }},
+				{Key: "enter", Name: "next", Hidden: len(a.searchMatches) == 0, Action: func() { a.stepSearchMatch(1) }},
 				{Key: "down", Hidden: true, Action: func() { a.stepSearchMatch(1) }},
 				{Key: "ctrl+n", Hidden: true, Action: func() { a.stepSearchMatch(1) }},
-				{Key: "shift+enter", Name: "Previous match", Action: func() { a.stepSearchMatch(-1) }},
+				{Key: "shift+enter", Name: "prev", Hidden: len(a.searchMatches) == 0, Action: func() { a.stepSearchMatch(-1) }},
 				{Key: "up", Hidden: true, Action: func() { a.stepSearchMatch(-1) }},
 				{Key: "ctrl+p", Hidden: true, Action: func() { a.stepSearchMatch(-1) }},
-				{Key: "escape", Name: "Close search", Action: a.closeDiffSearch},
+				{Key: "escape", Name: "close", Action: a.closeDiffSearch},
 			},
 		}
 		children := []t.Widget{
@@ -383,8 +383,8 @@ func (a *Aside) buildViewerPromptBar(theme t.ThemeData) t.Widget {
 			Style:       t.Style{Width: t.Flex(1), BackgroundColor: theme.Background, ForegroundColor: theme.Text},
 			Blur:        a.promptBlurred(a.endJumpToLine),
 			ExtraKeybinds: []t.Keybind{
-				{Key: "enter", Name: "Jump", Action: func() { a.executeJumpToLine(a.jumpInput.GetText()) }},
-				{Key: "escape", Name: "Cancel", Action: a.closeJumpToLine},
+				{Key: "enter", Name: "jump", Action: func() { a.executeJumpToLine(a.jumpInput.GetText()) }},
+				{Key: "escape", Name: "cancel", Action: a.closeJumpToLine},
 			},
 		}
 		return t.Row{Spacing: 1, Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface}, Children: []t.Widget{

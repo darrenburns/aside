@@ -26,6 +26,7 @@ func (a *Aside) openPalette() {
 	}
 	a.palette.SetItems(a.paletteItems())
 	a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
+	a.paletteNested.Set(false)
 	a.palette.Open()
 }
 func (a *Aside) openThemes() {
@@ -38,6 +39,7 @@ func (a *Aside) openThemes() {
 	}
 	a.beginThemePreview()
 	a.palette.PushLevel("Themes", a.themeItems())
+	a.paletteNested.Set(a.palette.IsNested())
 	a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 	for i, item := range a.palette.CurrentLevel().Items {
 		if name, ok := item.Data.(string); ok && name == t.CurrentThemeName() {
@@ -92,6 +94,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		if len(a.review.Walkthroughs) > 1 {
 			items = append(items, t.CommandPaletteItem{Label: "Switch walkthrough…", Action: func() {
 				a.palette.PushLevel("Walkthroughs", a.walkthroughItems())
+				a.paletteNested.Set(a.palette.IsNested())
 				a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 			}})
 		}
@@ -131,6 +134,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	if snapshots := a.snapshotItems(); len(snapshots) > 0 {
 		items = append(items, t.CommandPaletteItem{Label: "Compare with an earlier snapshot…", Action: func() {
 			a.palette.PushLevel("Snapshots", a.snapshotItems())
+			a.paletteNested.Set(a.palette.IsNested())
 			a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 		}})
 	}
@@ -299,6 +303,7 @@ func (a *Aside) sidebarGradientItems() []t.CommandPaletteItem {
 	return items
 }
 func (a *Aside) previewTheme(item t.CommandPaletteItem) {
+	a.paletteNested.Set(a.palette.IsNested())
 	level := a.palette.CurrentLevel()
 	if level == nil {
 		a.dismissPalette()
@@ -324,6 +329,7 @@ func (a *Aside) previewTheme(item t.CommandPaletteItem) {
 	}
 }
 func (a *Aside) dismissPalette() {
+	a.paletteNested.Set(false)
 	a.sidebarGradientPreview.Set("")
 	if a.themeBeforePreview != "" {
 		t.SetTheme(a.themeBeforePreview)
@@ -414,6 +420,7 @@ func (a *Aside) openPairPicker() {
 		return
 	}
 	a.palette.PushLevel("Pair with agent", items)
+	a.paletteNested.Set(a.palette.IsNested())
 	a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 	t.RequestFocus(paletteID + "-input")
 }

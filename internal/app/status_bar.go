@@ -31,13 +31,180 @@ type footerHint struct {
 }
 
 func footerKey(key string) string {
-	if strings.EqualFold(key, "ctrl+enter") {
+	switch strings.ToLower(key) {
+	case "ctrl+enter":
 		return "^Enter"
+	case "escape":
+		return "Esc"
+	case "enter":
+		return "Enter"
+	case "shift+enter":
+		return "Shift+Enter"
+	case "shift+up":
+		return "Shift+↑"
+	case "shift+down":
+		return "Shift+↓"
+	case "up":
+		return "↑"
+	case "down":
+		return "↓"
+	case "left":
+		return "←"
+	case "right":
+		return "→"
+	case "backspace":
+		return "Backspace"
+	case " ", "space":
+		return "Space"
 	}
 	if strings.HasPrefix(strings.ToLower(key), "ctrl+") {
 		return t.FormatKeyCaret(key)
 	}
 	return key
+}
+
+func formatHintKeys(keys []string) string {
+	switch len(keys) {
+	case 0:
+		return ""
+	case 1:
+		return footerKey(keys[0])
+	case 2:
+		a, b := keys[0], keys[1]
+		switch {
+		case (a == "j" && b == "k") || (a == "k" && b == "j"):
+			return "j/k"
+		case (a == "h" && b == "l") || (a == "l" && b == "h"):
+			return "h/l"
+		case (a == "[" && b == "]") || (a == "]" && b == "["):
+			return "[/]"
+		case (a == "n" && b == "p") || (a == "p" && b == "n"):
+			return "n/p"
+		case (a == "up" && b == "down") || (a == "down" && b == "up"):
+			return "↑/↓"
+		case (a == "left" && b == "right") || (a == "right" && b == "left"):
+			return "←/→"
+		case (a == "shift+up" && b == "shift+down") || (a == "shift+down" && b == "shift+up"):
+			return "Shift+↑/↓"
+		case (a == "ctrl+u" && b == "ctrl+d") || (a == "ctrl+d" && b == "ctrl+u"):
+			return "^u/^d"
+		}
+	case 4:
+		has := map[string]bool{}
+		for _, k := range keys {
+			has[k] = true
+		}
+		if has["left"] && has["right"] && has["h"] && has["l"] {
+			return "←/→"
+		}
+	}
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = footerKey(k)
+	}
+	return strings.Join(parts, "/")
+}
+
+func activeKeybind(binds []t.Keybind, key string) (t.Keybind, bool) {
+	for _, kb := range binds {
+		if kb.Key == key {
+			return kb, true
+		}
+	}
+	return t.Keybind{}, false
+}
+
+func hasActiveKeybind(binds []t.Keybind, key string) bool {
+	_, ok := activeKeybind(binds, key)
+	return ok
+}
+
+func normalizeFooterLabel(name string) string {
+	switch name {
+	case "Move divider left", "Move divider right", "Move divider up", "Move divider down":
+		return "resize"
+	case "Exit divider":
+		return "done"
+	default:
+		return name
+	}
+}
+
+func groupClickAction(binds []t.Keybind, label string) func() {
+	if len(binds) == 0 {
+		return nil
+	}
+	if len(binds) == 1 {
+		return binds[0].Action
+	}
+	if len(binds) == 2 {
+		a, b := binds[0].Key, binds[1].Key
+		switch {
+		case a == "[" && b == "]":
+			return binds[1].Action
+		case a == "]" && b == "[":
+			return binds[0].Action
+		case a == "n" && b == "p":
+			return binds[0].Action
+		case a == "p" && b == "n":
+			return binds[1].Action
+		case (a == "j" && b == "k") || (a == "k" && b == "j"),
+			(a == "up" && b == "down") || (a == "down" && b == "up"),
+			(a == "left" && b == "right") || (a == "right" && b == "left"),
+			(a == "shift+up" && b == "shift+down") || (a == "shift+down" && b == "shift+up"),
+			(a == "ctrl+u" && b == "ctrl+d") || (a == "ctrl+d" && b == "ctrl+u"):
+			return nil
+		case ((a == "h" && b == "l") || (a == "l" && b == "h")) && label == "fold":
+			return nil
+		}
+	}
+	if label == "resize" {
+		return nil
+	}
+	return binds[0].Action
+}
+
+func footerHintsFromKeybinds(binds []t.Keybind, skipKeys map[string]bool) []footerHint {
+	type hintGroup struct {
+		label string
+		keys  []string
+		binds []t.Keybind
+	}
+	var groups []hintGroup
+	byLabel := map[string]int{}
+	seenKeys := map[string]bool{}
+	for _, kb := range binds {
+		if kb.Hidden || kb.Name == "" || seenKeys[kb.Key] || skipKeys[kb.Key] {
+			continue
+		}
+		// Terma's Jumper adds a global ctrl+o Jump keybind and TextArea adds a
+		// visible Enter Newline keybind; keep both out of Aside's curated strip.
+		if (kb.Key == "ctrl+o" && kb.Name == "Jump") || (kb.Key == "enter" && kb.Name == "Newline") {
+			continue
+		}
+		seenKeys[kb.Key] = true
+		label := normalizeFooterLabel(kb.Name)
+		if idx, ok := byLabel[label]; ok {
+			groups[idx].keys = append(groups[idx].keys, kb.Key)
+			groups[idx].binds = append(groups[idx].binds, kb)
+		} else {
+			byLabel[label] = len(groups)
+			groups = append(groups, hintGroup{
+				label: label,
+				keys:  []string{kb.Key},
+				binds: []t.Keybind{kb},
+			})
+		}
+	}
+	hints := make([]footerHint, 0, len(groups))
+	for _, g := range groups {
+		hints = append(hints, footerHint{
+			key:    formatHintKeys(g.keys),
+			label:  g.label,
+			action: groupClickAction(g.binds, g.label),
+		})
+	}
+	return hints
 }
 
 func formatSelectionAnchor(anchor ReviewAnchor) string {
@@ -55,9 +222,10 @@ func formatSelectionAnchor(anchor ReviewAnchor) string {
 	return fmt.Sprintf("%s L%d–%d · %d lines", side, anchor.Start, anchor.End, count)
 }
 
-// asideStatusBar is a single-line footer with contextual caret-shorthand hints
-// on the left and docked action CTAs (^r Refresh / shimmering Refreshing,
-// f Submit (N), and permanent ^p Commands) flush on the right.
+// asideStatusBar is a single-line footer whose contextual hints and docked
+// right-hand CTAs (^r Refresh / shimmering Refreshing, f Submit (N), and
+// permanent ^p Commands) derive directly from Terma's ActiveKeybinds() (and
+// capturing overlays such as Jump mode and the command palette).
 type asideStatusBar struct {
 	app *Aside
 }
@@ -65,13 +233,37 @@ type asideStatusBar struct {
 func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 	a := s.app
 	theme := ctx.Theme()
-	composerBlurred := a.editing.Get() && !composerHasFocus(ctx)
+
+	// Subscribe unconditionally to focus and active keybinds so every focus or
+	// selection transition keeps the footer truthful in both live runs and snapshots.
+	focused := ctx.Focused()
+	focusedID := ""
+	if id, ok := focused.(t.Identifiable); ok {
+		focusedID = id.WidgetID()
+	}
+	active := ctx.ActiveKeybinds()
+
+	paletteOpen := a.palette.Visible.Get()
+	switcherOpen := a.switcher.Visible.Get()
+	overlayOpen := paletteOpen || switcherOpen
 	jumpActive := a.jump != nil && a.jump.IsActive()
-	paletteDimmed := a.editing.Get() || jumpActive
+	editing := a.editing.Get()
+	composerBlurred := editing && !overlayOpen && !composerHasFocus(ctx)
 
-	leftState, hints := a.footerContent(jumpActive, composerBlurred)
+	// Single-pass test renders with a bare FocusManager (no SetRootWidget or
+	// SetFocusables) return no active keybinds; fall back to the local provider
+	// so those renders still display truthful hints.
+	if focused == nil && len(active) == 0 && !overlayOpen && !jumpActive {
+		if editing {
+			active = inlineComposer{app: a}.Keybinds()
+		} else {
+			active = a.Keybinds()
+		}
+	}
 
+	skipKeys := map[string]bool{"ctrl+p": true}
 	var rightWidgets []t.Widget
+
 	if a.isRefreshingActive() && !a.standby() {
 		rightWidgets = append(rightWidgets, t.Text{
 			ID:      "aside-refreshing",
@@ -88,30 +280,52 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 				Bold: true,
 			},
 		})
-	} else if a.activeStale() && !a.standby() && !a.editing.Get() {
-		refreshBtn := t.Label(footerKey("ctrl+r")+" Refresh", t.LabelInfo, theme)
-		refreshBtn.ID = "aside-stale"
-		refreshBtn.Style.Bold = true
-		refreshBtn.Style.Pointer = t.PointerPointer
-		refreshBtn.Click = func(t.MouseEvent) { a.refresh() }
-		rightWidgets = append(rightWidgets, refreshBtn)
+	} else if a.activeStale() && !a.standby() && !editing && !overlayOpen && (jumpActive || hasActiveKeybind(active, "ctrl+r")) {
+		skipKeys["ctrl+r"] = true
+		if jumpActive {
+			// Keep aside-stale mounted (dimmed) during Jump mode so static target "5"
+			// can still label and trigger refresh without claiming ^r fires directly.
+			rightWidgets = append(rightWidgets, t.Text{
+				ID:      "aside-stale",
+				Content: footerKey("ctrl+r") + " Refresh",
+				Style:   t.Style{Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface3, ForegroundColor: theme.TextDisabled, Bold: true},
+			})
+		} else {
+			refreshBtn := t.Label(footerKey("ctrl+r")+" Refresh", t.LabelInfo, theme)
+			refreshBtn.ID = "aside-stale"
+			refreshBtn.Style.Bold = true
+			refreshBtn.Style.Pointer = t.PointerPointer
+			refreshBtn.Click = func(t.MouseEvent) { a.refresh() }
+			rightWidgets = append(rightWidgets, refreshBtn)
+		}
 	}
 
 	var activeSubmit *submitFeedback
-	if pending := pendingSubmitCount(a.review); pending > 0 && !a.editing.Get() && !a.standby() {
-		submitBtn := t.Label(fmt.Sprintf("f Submit (%d)", pending), t.LabelWarning, theme)
-		submitBtn.ID = "aside-submit-cta"
-		submitBtn.Style.Bold = true
-		submitBtn.Style.Pointer = t.PointerPointer
-		submitBtn.Click = func(t.MouseEvent) { a.exportFeedback() }
-		rightWidgets = append(rightWidgets, submitBtn)
-	} else if fb := a.activeSubmitFeedback(); fb != nil && !a.editing.Get() && !a.standby() {
+	if pending := pendingSubmitCount(a.review); pending > 0 && !editing && !a.standby() && !overlayOpen && (jumpActive || hasActiveKeybind(active, "f")) {
+		skipKeys["f"] = true
+		if jumpActive {
+			rightWidgets = append(rightWidgets, t.Text{
+				ID:      "aside-submit-cta",
+				Content: fmt.Sprintf("f Submit (%d)", pending),
+				Style:   t.Style{Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: theme.Surface3, ForegroundColor: theme.TextDisabled, Bold: true},
+			})
+		} else {
+			submitBtn := t.Label(fmt.Sprintf("f Submit (%d)", pending), t.LabelWarning, theme)
+			submitBtn.ID = "aside-submit-cta"
+			submitBtn.Style.Bold = true
+			submitBtn.Style.Pointer = t.PointerPointer
+			submitBtn.Click = func(t.MouseEvent) { a.exportFeedback() }
+			rightWidgets = append(rightWidgets, submitBtn)
+		}
+	} else if fb := a.activeSubmitFeedback(); fb != nil && !editing && !a.standby() {
 		activeSubmit = fb
 		tw := a.termWidth.Get()
 		narrow := tw > 0 && tw < 76
 		rightWidgets = append(rightWidgets, newSubmitFeedbackPill(a, fb, theme, narrow))
 	}
 
+	palBind, palOK := activeKeybind(active, "ctrl+p")
+	paletteDimmed := jumpActive || overlayOpen || !palOK || palBind.Name != "Commands"
 	palKeyColor, palTextColor := theme.Primary, theme.Text
 	if paletteDimmed {
 		palKeyColor, palTextColor = theme.TextDisabled, theme.TextDisabled
@@ -131,11 +345,14 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 	}
 	rightWidgets = append(rightWidgets, palBtn)
 
+	leftState, hints := a.footerContent(focusedID, active, skipKeys, jumpActive, paletteOpen, switcherOpen, composerBlurred)
+
 	slot := footerHintsSlot{
 		Text: t.Text{
 			Content: " ",
 			Style:   t.Style{Width: t.Flex(1), Height: t.Cells(1), BackgroundColor: theme.Surface2},
 		},
+		app:       a,
 		theme:     theme,
 		leftState: leftState,
 		hints:     hints,
@@ -152,249 +369,89 @@ func (s asideStatusBar) Build(ctx t.BuildContext) t.Widget {
 	}
 }
 
-func (a *Aside) footerContent(jumpActive, composerBlurred bool) (footerLeftState, []footerHint) {
+func (a *Aside) footerContent(focusedID string, active []t.Keybind, skipKeys map[string]bool, jumpActive, paletteOpen, switcherOpen, composerBlurred bool) (footerLeftState, []footerHint) {
 	if jumpActive {
 		label := "Jump"
-		if typed := a.jump.Typed(); typed != "" {
+		typed := a.jump.Typed()
+		if typed != "" {
 			label = "Jump · " + typed
 		}
-		return footerLeftState{kind: footerLeftJump, text: label}, []footerHint{
-			{key: "a–z / 0–9", label: "jump"},
-			{key: "Backspace", label: "undo"},
-			{key: "Esc", label: "cancel", action: a.deactivateJump},
+		hints := []footerHint{{key: "a–z / 0–9", label: "jump"}}
+		if typed != "" {
+			hints = append(hints, footerHint{key: "Backspace", label: "undo"})
 		}
+		hints = append(hints, footerHint{key: "Esc", label: "cancel", action: a.deactivateJump})
+		return footerLeftState{kind: footerLeftJump, text: label}, hints
 	}
 
-	if a.editing.Get() {
-		if composerBlurred {
-			return footerLeftState{kind: footerLeftDraftOpen, text: "Draft open", action: a.refocusComposer}, []footerHint{
-				{key: "Esc", label: "return to draft", action: a.refocusComposer},
-				{key: footerKey("ctrl+s"), label: "save draft", action: a.saveComment},
+	if paletteOpen {
+		escLabel := "close"
+		escAction := func() { a.dismissPalette(); a.palette.Close() }
+		if a.paletteNested.Get() || a.palette.IsNested() {
+			escLabel = "back"
+			escAction = func() {
+				a.palette.PopLevel()
+				a.paletteNested.Set(a.palette.IsNested())
 			}
 		}
 		return footerLeftState{}, []footerHint{
-			{key: footerKey("ctrl+s"), label: "save draft", action: a.saveComment},
-			{key: footerKey("ctrl+enter"), label: "add & submit", action: a.saveAndSubmitComment},
-			{key: "^u/^d", label: "scroll diff"},
-			{key: "Esc", label: "cancel", action: a.cancelComment},
+			{key: "↑/↓", label: "navigate"},
+			{key: "Enter", label: "select"},
+			{key: "Esc", label: escLabel, action: escAction},
 		}
 	}
 
-	if a.standby() {
-		if len(a.worktrees) > 0 {
-			return footerLeftState{}, []footerHint{
-				{key: footerKey("ctrl+t"), label: "open review", action: a.openSwitcher},
-				{key: "q", label: "quit", action: t.Quit},
-			}
-		}
+	if switcherOpen {
 		return footerLeftState{}, []footerHint{
-			{key: "q", label: "quit", action: t.Quit},
+			{key: "↑/↓", label: "navigate"},
+			{key: "Enter", label: "switch"},
+			{key: "Esc", label: "close", action: func() { a.switcher.Close() }},
 		}
 	}
 
-	if a.searching.Get() {
-		var left footerLeftState
-		if len(a.searchMatches) > 0 {
-			left = footerLeftState{kind: footerLeftInfo, text: fmt.Sprintf("Match %d/%d", a.searchIndex+1, len(a.searchMatches))}
-		} else if a.diffSearch.GetText() != "" {
-			left = footerLeftState{kind: footerLeftInfo, text: "No matches"}
-		}
-		return left, []footerHint{
-			{key: "Enter", label: "next"},
-			{key: "Shift+Enter", label: "prev"},
-			{key: "Esc", label: "close", action: a.closeDiffSearch},
-		}
-	}
-
-	if a.jumping.Get() {
-		return footerLeftState{kind: footerLeftInfo, text: "line or old:N"}, []footerHint{
-			{key: "Enter", label: "jump"},
-			{key: "Esc", label: "cancel", action: a.closeJumpToLine},
-		}
-	}
-
-	if a.discarding != "" {
-		return footerLeftState{}, []footerHint{
-			{key: "x", label: "confirm discard", action: a.discardDraft},
-			{key: "Esc", label: "keep", action: func() { a.cancelDiscard() }},
-		}
-	}
-
-	if !a.showingOverview() && a.active != "" && a.view != nil {
-		if anchor, err := a.selectionAnchor(); err == nil {
-			left := footerLeftState{kind: footerLeftAnchor, text: formatSelectionAnchor(anchor), action: a.beginComment}
-			if a.cursorValid() && a.lineCursor {
-				return left, []footerHint{
-					{key: "c", label: "comment", action: a.beginComment},
-					{key: "Shift+↑/↓", label: "extend"},
-					{key: "Enter", label: "hunks", action: a.toggleCursorMode},
-					{key: "y", label: "copy", action: a.copySelectionOrPath},
-					{key: "Esc", label: "clear", action: a.escape},
-				}
-			}
-			if a.cursorValid() {
-				return left, []footerHint{
-					{key: "c", label: "comment", action: a.beginComment},
-					{key: "Enter", label: "lines", action: a.toggleCursorMode},
-					{key: "y", label: "copy", action: a.copySelectionOrPath},
-					{key: "Esc", label: "clear", action: a.escape},
-				}
-			}
-			return left, []footerHint{
-				{key: "c", label: "comment", action: a.beginComment},
-				{key: "y", label: "copy", action: a.copySelectionOrPath},
-				{key: "Esc", label: "clear", action: a.escape},
-			}
-		}
-	}
-
-	unread, _ := a.unreadElsewhere()
-
-	if a.activeThread != "" {
-		if thread, ok := a.threadData(a.activeThread); ok {
-			draft := thread.hasDraft()
-			outdated := thread.Anchor.Snapshot != a.review.Current
-			outdatedShown := outdated && a.shownOutdated[thread.ID]
-			untouchedGuide := isUntouchedGuideThread(a.review, thread)
-			if stepIdx, stepTotal, _, _, ok := a.activeWalkthroughStepInfo(thread.ID); ok && a.navTab == navTabWalkthrough {
-				editLabel, doneLabel := "reply", "resolve"
-				if untouchedGuide {
-					doneLabel = "done"
-				}
-				if draft {
-					editLabel, doneLabel = "edit", "discard"
-				}
-				hints := []footerHint{
-					{key: "[/]", label: fmt.Sprintf("step %d/%d", stepIdx+1, stepTotal), action: func() { a.nextThread(1) }},
-					{key: "e", label: editLabel, action: a.replyOrEdit},
-					{key: "x", label: doneLabel, action: a.resolveOrDiscard},
-				}
-				if outdated && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
-					lbl := "old code"
-					if outdatedShown {
-						lbl = "hide old"
-					}
-					hints = append(hints, footerHint{key: "O", label: lbl, action: a.toggleOutdatedCode})
-				}
-				hints = append(hints, footerHint{key: "T", label: "comments", action: a.toggleNavTab})
-				return footerLeftState{}, hints
-			}
-
-			pos, total := a.threadPosition(thread.ID)
-			editLabel, actionLabel := "reply", "resolve"
-			if draft {
-				editLabel, actionLabel = "edit", "discard"
-			} else if thread.Status == "resolved" && !thread.PendingReopen {
-				actionLabel = "reopen"
-			}
-			hints := []footerHint{
-				{key: "[/]", label: fmt.Sprintf("threads (%d/%d)", pos, total), action: func() { a.nextThread(1) }},
-				{key: "e", label: editLabel, action: a.replyOrEdit},
-				{key: "x", label: actionLabel, action: a.resolveOrDiscard},
-			}
-			if outdated && !thread.Anchor.IsFile() && thread.Anchor.Quote != "" {
-				lbl := "old code"
-				if outdatedShown {
-					lbl = "hide old"
-				}
-				hints = append(hints, footerHint{key: "O", label: lbl, action: a.toggleOutdatedCode})
-			}
-			if unread > 0 {
-				hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
-			}
-			return footerLeftState{}, hints
-		}
-	}
-
-	if a.showingOverview() {
-		if a.activeDir != "" {
-			hints := []footerHint{
-				{key: "Enter", label: "open", action: func() { a.openDirFirstFile(a.activeDir) }},
-				{key: "m", label: "seen", action: a.markSeen},
-				{key: "/", label: "filter", action: a.openFilter},
-				{key: "y", label: "copy path", action: a.copySelectionOrPath},
-			}
-			if unread > 0 || len(a.worktrees) > 1 {
-				hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
-			}
-			return footerLeftState{}, hints
-		}
-		if len(a.paths) > 0 {
-			hints := []footerHint{
-				{key: "Enter", label: "review", action: func() { a.nextFile(1) }},
-				{key: "/", label: "filter", action: a.openFilter},
-			}
-			if a.reviewList.ItemCount() > 0 {
-				hints = append(hints, footerHint{key: "o", label: "comments", action: a.focusReviewNavigator})
-			}
-			if unread > 0 || len(a.worktrees) > 1 {
-				hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
-			}
-			return footerLeftState{}, hints
-		}
-		hints := []footerHint{
-			{key: "a", label: "all files", action: a.toggleAllFiles},
-		}
-		if !a.activeStale() && !a.isRefreshingActive() {
-			hints = append(hints, footerHint{key: footerKey("ctrl+r"), label: "refresh", action: a.refresh})
-		}
-		if unread > 0 || len(a.worktrees) > 1 {
-			hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
-		}
-		return footerLeftState{}, hints
-	}
-
-	if a.showingBinaryPlaceholder() {
-		seenLabel := "seen"
-		if a.isSeen(a.active) {
-			seenLabel = "unseen"
-		}
-		hints := []footerHint{
-			{key: "C", label: "comment on file", action: a.beginFileComment},
-			{key: "m", label: seenLabel, action: a.markSeen},
-			{key: "n/p", label: "files", action: func() { a.nextFile(1) }},
-			{key: "y", label: "copy path", action: a.copySelectionOrPath},
-			{key: "/", label: "filter", action: a.openFilter},
-		}
-		if a.reviewList.ItemCount() > 0 {
-			hints = append(hints, footerHint{key: "o", label: "comments", action: a.focusReviewNavigator})
-		}
-		if unread > 0 || len(a.worktrees) > 1 {
-			hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
-		}
-		return footerLeftState{}, hints
-	}
-
-	hints := []footerHint{
-		{key: "j/k", label: "hunks"},
-		{key: "c", label: "comment", action: a.beginComment},
-		{key: "C", label: "file", action: a.beginFileComment},
-		{key: "/", label: "filter", action: a.openFilter},
-	}
-	if a.reviewList.ItemCount() > 0 {
-		hints = append(hints, footerHint{key: "o", label: "comments", action: a.focusReviewNavigator})
-	}
-	if unread > 0 || len(a.worktrees) > 1 {
-		hints = append(hints, footerHint{key: footerKey("ctrl+t"), label: "switch", action: a.openSwitcher})
-	}
-	return footerLeftState{}, hints
+	left := a.footerLeftStatus(focusedID, composerBlurred)
+	return left, footerHintsFromKeybinds(active, skipKeys)
 }
 
-func (a *Aside) threadPosition(id string) (pos, total int) {
-	total = len(a.review.Threads)
-	if nav := a.commentThreads(); len(nav) > 0 {
-		for i, th := range nav {
-			if th.ID == id {
-				return i + 1, len(nav)
+func (a *Aside) footerLeftStatus(focusedID string, composerBlurred bool) footerLeftState {
+	if a.editing.Get() {
+		if composerBlurred {
+			return footerLeftState{kind: footerLeftDraftOpen, text: "Draft open", action: a.refocusComposer}
+		}
+		return footerLeftState{}
+	}
+	if a.standby() {
+		return footerLeftState{}
+	}
+	switch focusedID {
+	case diffSearchID:
+		if len(a.searchMatches) > 0 {
+			return footerLeftState{kind: footerLeftInfo, text: fmt.Sprintf("Match %d/%d", a.searchIndex+1, len(a.searchMatches))}
+		}
+		if a.diffSearch.GetText() != "" {
+			return footerLeftState{kind: footerLeftInfo, text: "No matches"}
+		}
+		return footerLeftState{}
+	case jumpLineID:
+		return footerLeftState{kind: footerLeftInfo, text: "line or old:N"}
+	case filterID:
+		if a.filter.GetText() != "" {
+			if len(a.paths) == 0 {
+				return footerLeftState{kind: footerLeftInfo, text: "No matches"}
 			}
+			return footerLeftState{kind: footerLeftInfo, text: fmt.Sprintf("%d %s", len(a.paths), pluralize(len(a.paths), "file", "files"))}
+		}
+		return footerLeftState{}
+	}
+	if _, discarding := a.activeDiscardThread(); discarding {
+		return footerLeftState{}
+	}
+	if !a.showingOverview() && a.active != "" && a.view != nil {
+		if anchor, err := a.selectionAnchor(); err == nil {
+			return footerLeftState{kind: footerLeftAnchor, text: formatSelectionAnchor(anchor), action: a.beginComment}
 		}
 	}
-	for i, th := range a.review.Threads {
-		if th.ID == id {
-			return i + 1, total
-		}
-	}
-	return 0, total
+	return footerLeftState{}
 }
 
 type footerHitRegion struct {
@@ -404,6 +461,7 @@ type footerHitRegion struct {
 
 type footerHintsSlot struct {
 	t.Text
+	app       *Aside
 	theme     t.ThemeData
 	leftState footerLeftState
 	hints     []footerHint
@@ -412,6 +470,12 @@ type footerHintsSlot struct {
 
 func (f footerHintsSlot) Build(t.BuildContext) t.Widget {
 	return f
+}
+
+func (f footerHintsSlot) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
+	if f.app != nil {
+		f.app.footerHintsWidth = metrics.Box().ContentWidth()
+	}
 }
 
 func (f footerHintsSlot) leftStateStart() int {
@@ -429,23 +493,32 @@ func (f footerHintsSlot) hitRegions(maxWidth int) []footerHitRegion {
 	if f.leftState.kind != footerLeftNone {
 		switch f.leftState.kind {
 		case footerLeftJump, footerLeftDraftOpen:
-			w := ansi.StringWidth(f.leftState.text) + 2
-			if maxWidth > 0 && w > maxWidth {
-				w = maxWidth
+			pill := " " + singleLine(f.leftState.text) + " "
+			if maxWidth > 0 && ansi.StringWidth(pill) > maxWidth {
+				pill = ansi.Truncate(pill, maxWidth, "…")
 			}
+			w := ansi.StringWidth(pill)
 			if f.leftState.action != nil && w > 0 {
 				regions = append(regions, footerHitRegion{start: x, end: x + w, action: f.leftState.action})
 			}
 			x += w + 2
 		case footerLeftAnchor, footerLeftInfo:
-			w := ansi.StringWidth(f.leftState.text)
-			if maxWidth > 0 && x+w > maxWidth {
-				w = max(0, maxWidth-x)
+			txt := singleLine(f.leftState.text)
+			if maxWidth > 0 {
+				avail := max(0, maxWidth-x-1)
+				if avail == 0 {
+					return regions
+				}
+				txt = ansi.Truncate(txt, avail, "…")
 			}
+			w := ansi.StringWidth(txt)
 			if f.leftState.action != nil && w > 0 {
 				regions = append(regions, footerHitRegion{start: x, end: x + w, action: f.leftState.action})
 			}
-			x += w + 3 // " │ "
+			x += w
+			if len(f.hints) > 0 && (maxWidth <= 0 || x+3 < maxWidth) {
+				x += 3 // " │ "
+			}
 		}
 	}
 	for _, h := range f.hints {
@@ -462,7 +535,11 @@ func (f footerHintsSlot) hitRegions(maxWidth int) []footerHitRegion {
 }
 
 func (f footerHintsSlot) handleClick(ev t.MouseEvent) {
-	for _, r := range f.hitRegions(0) {
+	maxWidth := 0
+	if f.app != nil {
+		maxWidth = f.app.footerHintsWidth
+	}
+	for _, r := range f.hitRegions(maxWidth) {
 		if ev.LocalX >= r.start && ev.LocalX < r.end {
 			r.action()
 			return

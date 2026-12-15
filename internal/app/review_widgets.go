@@ -559,6 +559,18 @@ func (a *Aside) selectedText() string {
 	return ""
 }
 
+func (a *Aside) hasAnySelection() bool {
+	if a.cursor != nil {
+		return true
+	}
+	for _, section := range a.sections {
+		if section.Code != nil && section.Code.selectionAnchor.Peek() != nil {
+			return true
+		}
+	}
+	return a.view != nil && a.view.selectionAnchor.Peek() != nil
+}
+
 func (a *Aside) hasCharSelection() bool {
 	for _, section := range a.sections {
 		if section.Code != nil && section.Code.selectionAnchor.Peek() != nil && section.Code.SelectionTrack() != DiffSelectionTrackLines {
@@ -731,11 +743,18 @@ func (b collapsedResolvedBar) Keybinds() []t.Keybind {
 	if b.app.editing.Get() {
 		return nil
 	}
+	if _, discarding := b.app.activeDiscardThread(); discarding {
+		return nil
+	}
+	xLabel := "reopen"
+	if thread, ok := b.app.threadData(b.threadID); ok && isUntouchedGuideThread(b.app.review, thread) {
+		xLabel = "unread"
+	}
 	return []t.Keybind{
-		{Key: "enter", Name: "Expand resolved comment", Hidden: true, Action: func() { b.app.toggleThreadExpanded(b.threadID) }},
-		{Key: " ", Name: "Expand resolved comment", Hidden: true, Action: func() { b.app.toggleThreadExpanded(b.threadID) }},
-		{Key: "x", Name: "Reopen", Hidden: true, Action: func() { b.app.activeThread = b.threadID; b.app.toggleResolved() }},
-		{Key: "e", Name: "Reply", Hidden: true, Action: func() { b.app.activeThread = b.threadID; b.app.beginReply() }},
+		{Key: "enter", Name: "expand", Action: func() { b.app.toggleThreadExpanded(b.threadID) }},
+		{Key: " ", Name: "expand", Hidden: true, Action: func() { b.app.toggleThreadExpanded(b.threadID) }},
+		{Key: "e", Name: "reply", Action: func() { b.app.activeThread = b.threadID; b.app.beginReply() }},
+		{Key: "x", Name: xLabel, Action: func() { b.app.activeThread = b.threadID; b.app.toggleResolved() }},
 	}
 }
 
@@ -1080,9 +1099,10 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 	} else if thread.Status == "resolved" {
 		resolveLabel = "Reopen"
 	}
+	disableCardButtons := c.app.editing.Get()
 	actions := []t.Widget{
-		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", OnPress: reply, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
-		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, OnPress: resolve, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
+		shortcutButton{Button: t.Button{ID: "reply-" + thread.ID, Label: "Reply", DisableFocus: disableCardButtons, OnPress: reply, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
+		shortcutButton{Button: t.Button{ID: "resolve-" + thread.ID, Label: resolveLabel, DisableFocus: disableCardButtons, OnPress: resolve, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 	}
 	if untouchedGuide && inWalkthrough && !guideDone && stepIdx+1 < stepTotal {
 		nextStep := func() {
@@ -1092,11 +1112,11 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			c.app.activeThread = thread.ID
 			c.app.nextThread(1)
 		}
-		actions = append(actions, shortcutButton{Button: t.Button{ID: "next-step-" + thread.ID, Label: "Next step", OnPress: nextStep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "]", Key: "]"})
+		actions = append(actions, shortcutButton{Button: t.Button{ID: "next-step-" + thread.ID, Label: "Next step", DisableFocus: disableCardButtons, OnPress: nextStep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "]", Key: "]"})
 	}
 	if canCollapse {
 		collapse := func() { c.app.toggleThreadExpanded(thread.ID) }
-		actions = append(actions, t.Button{ID: "collapse-" + thread.ID, Label: "Collapse", OnPress: collapse, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}})
+		actions = append(actions, labelButton{Button: t.Button{ID: "collapse-" + thread.ID, Label: "Collapse", DisableFocus: disableCardButtons, OnPress: collapse, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}})
 	}
 	if hasDraft {
 		edit := func() {
@@ -1114,14 +1134,14 @@ func (c reviewCard) Build(ctx t.BuildContext) t.Widget {
 			c.app.discardDraft()
 		}
 		actions = []t.Widget{
-			shortcutButton{Button: t.Button{ID: "edit-" + thread.ID, Label: "Edit", OnPress: edit, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
-			shortcutButton{Button: t.Button{ID: "discard-" + thread.ID, Label: "Discard", OnPress: discard, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
+			shortcutButton{Button: t.Button{ID: "edit-" + thread.ID, Label: "Edit", DisableFocus: disableCardButtons, OnPress: edit, Style: t.Style{ForegroundColor: theme.Primary, BackgroundColor: theme.Surface}}, Shortcut: "e", Key: "e"},
+			shortcutButton{Button: t.Button{ID: "discard-" + thread.ID, Label: "Discard", DisableFocus: disableCardButtons, OnPress: discard, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "x", Key: "x"},
 		}
 		if c.app.discarding == thread.ID {
 			keep := func() { c.app.cancelDiscard() }
 			actions = []t.Widget{
-				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard " + thread.draftLabel(), OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
-				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", OnPress: keep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
+				shortcutButton{Button: t.Button{ID: "discard-confirm-" + thread.ID, Label: "Discard " + thread.draftLabel(), DisableFocus: disableCardButtons, OnPress: discard, Style: t.Style{ForegroundColor: theme.Error, BackgroundColor: theme.Surface, Bold: true}}, Shortcut: "x", Key: "x"},
+				shortcutButton{Button: t.Button{ID: "discard-keep-" + thread.ID, Label: "Keep", DisableFocus: disableCardButtons, OnPress: keep, Style: t.Style{ForegroundColor: theme.TextMuted, BackgroundColor: theme.Surface}}, Shortcut: "Esc", Key: "escape"},
 			}
 		}
 	}
@@ -1361,11 +1381,11 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	editorBg := theme.Surface.Blend(theme.Background, .28)
 	children = append(children,
 		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(a.composerHeight()), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: editorBg}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
-			{Key: "ctrl+s", Name: saveLabel, Hidden: true, Action: a.saveComment},
-			{Key: "ctrl+enter", Name: "Add and submit", Hidden: true, Action: a.saveAndSubmitComment},
-			{Key: "escape", Name: "Cancel", Hidden: true, Action: a.cancelComment},
-			{Key: "ctrl+u", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
-			{Key: "ctrl+d", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
+			{Key: "ctrl+s", Name: "save draft", Action: a.saveComment},
+			{Key: "ctrl+enter", Name: "add & submit", Action: a.saveAndSubmitComment},
+			{Key: "ctrl+u", Name: "scroll diff", Action: func() { a.scroll.ScrollUp(scrollStep) }},
+			{Key: "ctrl+d", Name: "scroll diff", Action: func() { a.scroll.ScrollDown(scrollStep) }},
+			{Key: "escape", Name: "cancel", Action: a.cancelComment},
 			{Key: "pgup", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
 			{Key: "pgdown", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
 		}},
@@ -1382,7 +1402,7 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 		// back, so a stray press never discards text. Cancel stays clickable.
 		children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 			save,
-			t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment},
+			labelButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment}},
 			t.Text{Spans: []t.Span{t.ColorSpan("Esc", theme.Text), t.ColorSpan(" to edit", theme.TextMuted)}, Click: func(t.MouseEvent) { a.refocusComposer() }},
 		}})
 	}
@@ -1401,10 +1421,11 @@ func (c inlineComposer) Keybinds() []t.Keybind {
 		scrollStep = 6
 	}
 	return []t.Keybind{
-		{Key: "ctrl+s", Hidden: true, Action: c.app.saveComment},
-		{Key: "escape", Hidden: true, Action: c.app.cancelComment},
-		{Key: "ctrl+u", Hidden: true, Action: func() { c.app.scroll.ScrollUp(scrollStep) }},
-		{Key: "ctrl+d", Hidden: true, Action: func() { c.app.scroll.ScrollDown(scrollStep) }},
+		{Key: "ctrl+s", Name: "save draft", Action: c.app.saveComment},
+		{Key: "ctrl+enter", Name: "add & submit", Action: c.app.saveAndSubmitComment},
+		{Key: "ctrl+u", Name: "scroll diff", Action: func() { c.app.scroll.ScrollUp(scrollStep) }},
+		{Key: "ctrl+d", Name: "scroll diff", Action: func() { c.app.scroll.ScrollDown(scrollStep) }},
+		{Key: "escape", Name: "cancel", Action: c.app.cancelComment},
 	}
 }
 
@@ -1415,15 +1436,24 @@ func (c reviewCard) Keybinds() []t.Keybind {
 		return nil
 	}
 	activate := func(action func()) func() { return func() { c.app.activeThread = c.thread.ID; action() } }
+	if c.app.discarding == c.thread.ID && c.thread.hasDraft() {
+		return []t.Keybind{
+			{Key: "x", Name: "confirm discard", Action: activate(c.app.discardDraft)},
+			{Key: "escape", Name: "keep", Action: func() { c.app.cancelDiscard() }},
+			{Key: "e", Name: "edit", Hidden: true, Action: activate(c.app.replyOrEdit)},
+		}
+	}
+	editLabel, actionLabel := c.app.threadActionLabels(c.thread)
 	keys := []t.Keybind{
-		{Key: "e", Hidden: true, Action: activate(c.app.replyOrEdit)},
-		{Key: "x", Hidden: true, Action: activate(c.app.resolveOrDiscard)},
+		{Key: "e", Name: editLabel, Action: activate(c.app.replyOrEdit)},
+		{Key: "x", Name: actionLabel, Action: activate(c.app.resolveOrDiscard)},
 	}
 	if c.thread.Anchor.Snapshot != c.app.review.Current && !c.thread.Anchor.IsFile() && c.thread.Anchor.Quote != "" {
-		keys = append(keys, t.Keybind{Key: "O", Hidden: true, Action: activate(c.app.toggleOutdatedCode)})
-	}
-	if c.app.discarding == c.thread.ID {
-		keys = append(keys, t.Keybind{Key: "escape", Hidden: true, Action: func() { c.app.cancelDiscard() }})
+		lbl := "old code"
+		if c.app.shownOutdated[c.thread.ID] {
+			lbl = "hide old"
+		}
+		keys = append(keys, t.Keybind{Key: "O", Name: lbl, Action: activate(c.app.toggleOutdatedCode)})
 	}
 	return keys
 }

@@ -31,12 +31,6 @@ type overviewContent struct {
 func (o overviewContent) Build(t.BuildContext) t.Widget { return o }
 func (o overviewContent) ChildWidgets() []t.Widget      { return o.Children }
 func (o overviewContent) WidgetID() string              { return overviewFocusPrefix + "content" }
-func (o overviewContent) Keybinds() []t.Keybind {
-	if o.app.editing.Get() {
-		return nil
-	}
-	return []t.Keybind{{Key: "escape", Name: "Back", Hidden: true, Action: o.app.escape}}
-}
 
 func (a *Aside) showingOverview() bool {
 	return a.active == "" || a.files[a.active] == nil
@@ -970,6 +964,7 @@ func (a *Aside) selectDir(dirPath string) {
 	a.active = ""
 	a.activeDir = dirPath
 	a.activeThread = ""
+	a.discarding = ""
 	a.cursor = nil
 	a.clearSelection()
 	if tp, ok := a.dirTreePaths[dirPath]; ok {
@@ -989,6 +984,7 @@ func (a *Aside) showOverview() {
 	a.active = ""
 	a.activeDir = ""
 	a.activeThread = ""
+	a.discarding = ""
 	a.cursor = nil
 	a.clearSelection()
 	a.tree.CursorPath.Set([]int{})

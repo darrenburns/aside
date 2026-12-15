@@ -1,11 +1,29 @@
 package app
 
-import t "github.com/darrenburns/terma"
+import (
+	"strings"
+
+	t "github.com/darrenburns/terma"
+)
 
 // cardFrame places a comment card or resolved bar flush across the full width
 // of the code it sits between, on the plain background.
 func cardFrame(theme t.ThemeData, card t.Widget, lead t.Widget) t.Widget {
 	return t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto, BackgroundColor: theme.Background}, Children: []t.Widget{lead, t.Column{Style: t.Style{Width: t.Flex(1), Height: t.Auto}, Children: []t.Widget{card}}}}
+}
+
+// labelButton wraps a Terma Button so its focused Enter keybind carries the
+// button's own label rather than the generic "Press" hint.
+type labelButton struct {
+	t.Button
+}
+
+func (b labelButton) Keybinds() []t.Keybind {
+	label := strings.ToLower(b.Label)
+	return []t.Keybind{
+		{Key: "enter", Name: label, Action: b.OnPress},
+		{Key: " ", Name: label, Hidden: true, Action: b.OnPress},
+	}
 }
 
 // A button keeps its normal Terma focus/mouse behavior and displays its own
@@ -26,5 +44,13 @@ func (b shortcutButton) Build(ctx t.BuildContext) t.Widget {
 	return text
 }
 func (b shortcutButton) Keybinds() []t.Keybind {
-	return append(b.Button.Keybinds(), t.Keybind{Key: b.Key, Name: b.Label, Hidden: true, Action: b.OnPress})
+	label := strings.ToLower(b.Label)
+	binds := []t.Keybind{
+		{Key: "enter", Name: label, Action: b.OnPress},
+		{Key: " ", Name: label, Hidden: true, Action: b.OnPress},
+	}
+	if b.Key != "" && b.Key != "enter" && b.Key != " " {
+		binds = append(binds, t.Keybind{Key: b.Key, Name: label, Action: b.OnPress})
+	}
+	return binds
 }
