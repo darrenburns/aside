@@ -8,16 +8,23 @@ import (
 // BenchmarkRenderCachedDiff models reopening a file or changing the context
 // shown around a hunk after Aside has cached both sides' syntax.
 func BenchmarkRenderCachedDiff(b *testing.B) {
-	benchmarkRenderDiff(b, true)
+	benchmarkRenderDiff(b, true, false)
 }
 
 // BenchmarkRenderColdDiff includes language detection and initial tokenisation.
 // File contents are already loaded, so neither benchmark includes disk I/O.
 func BenchmarkRenderColdDiff(b *testing.B) {
-	benchmarkRenderDiff(b, false)
+	benchmarkRenderDiff(b, false, false)
 }
 
-func benchmarkRenderDiff(b *testing.B, cached bool) {
+// BenchmarkRenderFirstDiff measures the initial, interactive model only.
+// Large files defer Chroma until layout. Their eventual highlighting is
+// additional work, excluded from this timing.
+func BenchmarkRenderFirstDiff(b *testing.B) {
+	benchmarkRenderDiff(b, false, true)
+}
+
+func benchmarkRenderDiff(b *testing.B, cached, background bool) {
 	for _, tc := range []struct {
 		name   string
 		lines  int
@@ -46,7 +53,7 @@ func benchmarkRenderDiff(b *testing.B, cached bool) {
 				"snapshot\x00format.go\x00new": {lines: added, exists: true},
 			}
 			newApp := func() *Aside {
-				return &Aside{workspace: &workspace{review: review, files: files, texts: texts}}
+				return &Aside{workspace: &workspace{review: review, files: files, texts: texts}, backgroundSyntax: background}
 			}
 			a := newApp()
 			if syntax := a.fileSyntax(file); syntax.old == nil || syntax.new == nil {
@@ -57,7 +64,7 @@ func benchmarkRenderDiff(b *testing.B, cached bool) {
 				if !cached {
 					a = newApp()
 				}
-				buildRenderedPairWithSyntax(file, true, a.fileSyntax(file))
+				a.renderWithSyntax(file, file)
 			}
 		})
 	}

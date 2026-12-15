@@ -14,22 +14,12 @@ const (
 	jumpLineID   = "aside-jump-line"
 )
 
-// DiffSearchSpan marks one match range in grapheme coordinates on a rendered line.
-type DiffSearchSpan struct {
-	Start   int
-	End     int
-	Current bool
-}
-
-// DiffSearchHighlights holds search highlights for one DiffView code section,
-// keyed by row index and side ("unified", "old", "new", "shared").
+// DiffSearchHighlights shares an immutable result set across code sections.
+// updateSearchMatches emits matches in section and row order, grouped by side.
 type DiffSearchHighlights struct {
-	ByKey map[diffSearchRowKey][]DiffSearchSpan
-}
-
-type diffSearchRowKey struct {
-	Row  int
-	Side string
+	matches []diffSearchMatch
+	section int
+	current *diffSearchMatch
 }
 
 type diffSearchMatch struct {
@@ -119,11 +109,14 @@ func (a *Aside) endJumpToLine() {
 
 func (a *Aside) updateSearchMatches(jumpToFirst bool) {
 	query := a.diffSearch.GetText()
-	a.searchMatches = a.searchMatches[:0]
 	if query == "" {
+		a.searchMatches = nil
 		a.searchIndex = 0
 		return
 	}
+	// Retained DiffViews still reference the previous results, so start a
+	// fresh slice on query or section changes. Stepping shares the slice.
+	a.searchMatches = make([]diffSearchMatch, 0, len(a.searchMatches))
 	needle := strings.ToLower(query)
 	mode := a.displayMode()
 	for secIdx, section := range a.sections {
@@ -310,22 +303,7 @@ func (a *Aside) sectionSearchHighlights(secIdx int) DiffSearchHighlights {
 	if len(a.searchMatches) == 0 {
 		return DiffSearchHighlights{}
 	}
-	byKey := map[diffSearchRowKey][]DiffSearchSpan{}
-	for i, m := range a.searchMatches {
-		if m.SectionIdx != secIdx {
-			continue
-		}
-		key := diffSearchRowKey{Row: m.Row, Side: m.Side}
-		byKey[key] = append(byKey[key], DiffSearchSpan{
-			Start:   m.Start,
-			End:     m.End,
-			Current: i == a.searchIndex,
-		})
-	}
-	if len(byKey) == 0 {
-		return DiffSearchHighlights{}
-	}
-	return DiffSearchHighlights{ByKey: byKey}
+	return DiffSearchHighlights{matches: a.searchMatches, section: secIdx, current: &a.searchMatches[a.searchIndex]}
 }
 
 func (a *Aside) buildViewerPromptBar(theme t.ThemeData) t.Widget {

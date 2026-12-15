@@ -84,6 +84,35 @@ func TestCaptureStoresBothSidesOfChangedFiles(tt *testing.T) {
 	require.ErrorContains(tt, err, "corrupt")
 }
 
+func TestCaptureSkipsGitReadsForKnownBinaryFiles(tt *testing.T) {
+	repo := fixtureRepo(tt)
+	for _, version := range []byte{1, 2} {
+		require.NoError(tt, os.WriteFile(filepath.Join(repo, "image.bin"), []byte{0, version}, 0600))
+		testGit(tt, repo, "add", "image.bin")
+		testGit(tt, repo, "commit", "-qm", "update image")
+	}
+	trace := filepath.Join(tt.TempDir(), "git.trace")
+	tt.Setenv("GIT_TRACE", trace)
+
+	snap, err := captureRange(repo, "HEAD~1", "HEAD")
+	require.NoError(tt, err)
+	require.Equal(tt, []SnapshotFile{{Path: "image.bin", Missing: "binary file"}}, snap.Contents)
+	require.Empty(tt, snap.blobs)
+	log, err := os.ReadFile(trace)
+	require.NoError(tt, err)
+	require.NotContains(tt, string(log), "git cat-file")
+}
+
+func TestCaptureDetectsUnmarkedBinaryContent(tt *testing.T) {
+	repo := tt.TempDir()
+	require.NoError(tt, os.WriteFile(filepath.Join(repo, "data"), []byte{1, 0, 2}, 0600))
+	doc := &DiffDocument{Files: []*DiffFile{{DisplayPath: "data", NewPath: "data"}}}
+
+	files, blobs := captureContents(tt.Context(), repo, doc, contentSource{}, contentSource{worktree: true})
+	require.Equal(tt, []SnapshotFile{{Path: "data", Missing: "binary file"}}, files)
+	require.Empty(tt, blobs)
+}
+
 func TestCaptureEmptyAddedAndDeletedFiles(tt *testing.T) {
 	repo, _, _ := contentRepo(tt)
 	require.NoError(tt, os.WriteFile(filepath.Join(repo, "gone.txt"), nil, 0600))

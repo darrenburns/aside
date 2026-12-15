@@ -20,18 +20,28 @@ import (
 // snapshot's version is the new side. It shows what changed between review
 // rounds, such as an agent's response to feedback.
 func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffDocument, error) {
+	doc := &DiffDocument{}
+	if _, err := compareSnapshotChanges(store, r, fromID, toID, doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+// compareSnapshotChanges counts differing paths and optionally appends their
+// diffs to doc. The round banner passes nil to avoid running Git for hunks.
+func compareSnapshotChanges(store ReviewStore, r *Review, fromID, toID string, doc *DiffDocument) (int, error) {
 	from, ok := r.Snapshots[fromID]
 	to, ok2 := r.Snapshots[toID]
 	if !ok || !ok2 {
-		return nil, errors.New("unknown snapshot")
+		return 0, errors.New("unknown snapshot")
 	}
 	fromDoc, err := store.snapshotDocument(from)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	toDoc, err := store.snapshotDocument(to)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	paths := map[string]bool{}
 	// A rename changes two paths even when its contents are identical.
@@ -51,7 +61,7 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 		out, err := runGit(ctx, r.Repo, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", fromTree, toTree, "--")
 		cancel()
 		if err != nil {
-			return nil, errors.New("cannot compare: a snapshot's commit is no longer in this repository")
+			return 0, errors.New("cannot compare: a snapshot's commit is no longer in this repository")
 		}
 		for _, path := range strings.Split(out, "\x00") {
 			if path != "" {
@@ -77,8 +87,9 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 	}
 
 	type compareResult struct {
-		file *DiffFile
-		err  error
+		changed bool
+		file    *DiffFile
+		err     error
 	}
 	results := make([]compareResult, len(sorted))
 	workers := min(len(sorted), max(1, min(8, runtime.GOMAXPROCS(0)*2)))
@@ -102,30 +113,37 @@ func compareSnapshots(store ReviewStore, r *Review, fromID, toID string) (*DiffD
 				}
 				fromLines, fromExists, _, fromErr := store.snapshotTextWithDoc(r, fromID, path, "new", fromDoc)
 				toLines, toExists, _, toErr := store.snapshotTextWithDoc(r, toID, path, "new", toDoc)
+				if fromErr == nil && toErr == nil && fromExists == toExists && slices.Equal(fromLines, toLines) {
+					continue
+				}
+				// Unavailable text also counts: the comparison shows a note for this path.
+				results[idx].changed = true
+				if doc == nil {
+					continue
+				}
 				if err := errors.Join(fromErr, toErr); err != nil {
-					results[idx] = compareResult{file: &DiffFile{DisplayPath: path, OldPath: path, NewPath: path, Note: "Cannot compare this file: " + strings.TrimPrefix(err.Error(), "full text unavailable: ")}}
+					results[idx].file = &DiffFile{DisplayPath: path, OldPath: path, NewPath: path, Note: "Cannot compare this file: " + strings.TrimPrefix(err.Error(), "full text unavailable: ")}
 					continue
 				}
-				if fromExists == toExists && slices.Equal(fromLines, toLines) {
-					continue
-				}
-				file, err := diffTexts(path, fromLines, toLines, fromExists, toExists)
-				results[idx] = compareResult{file: file, err: err}
+				results[idx].file, results[idx].err = diffTexts(path, fromLines, toLines, fromExists, toExists)
 			}
 		}()
 	}
 	wg.Wait()
 
-	doc := &DiffDocument{}
+	count := 0
 	for _, res := range results {
 		if res.err != nil {
-			return nil, res.err
+			return 0, res.err
+		}
+		if res.changed {
+			count++
 		}
 		if res.file != nil {
 			doc.Files = append(doc.Files, res.file)
 		}
 	}
-	return doc, nil
+	return count, nil
 }
 
 // diffTexts uses Git's own diff (outside any repository) so comparisons match

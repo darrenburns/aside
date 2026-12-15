@@ -2,11 +2,12 @@ package app
 
 import (
 	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 
-	uv "github.com/darrenburns/ultraviolet"
 	t "github.com/darrenburns/terma"
+	uv "github.com/darrenburns/ultraviolet"
 	"github.com/stretchr/testify/require"
 )
 
@@ -460,4 +461,65 @@ func TestReviewNavigatorConversationRows(tt *testing.T) {
 	require.Contains(tt, narrowSidebar, "↳ you:")
 	require.Contains(tt, narrowSidebar, "● Why dro")
 	require.Contains(tt, narrowSidebar, "○ Keeps s")
+}
+
+func TestFileRankUsesFirstOccurrence(tt *testing.T) {
+	a := &Aside{workspace: &workspace{}}
+	a.setFileOrder([]string{"z.go", "a.go", "z.go"})
+	require.Equal(tt, 0, a.fileRank("z.go"))
+	require.Equal(tt, 1, a.fileRank("a.go"))
+	require.Equal(tt, 3, a.fileRank("hidden.go"))
+}
+
+func TestCommentOrderFollowsFileFilter(tt *testing.T) {
+	a := manyFilesFixture(tt, 3)
+	thread := func(id string, file, line int) ReviewThread {
+		return ReviewThread{ID: id, Kind: "finding", Anchor: ReviewAnchor{Path: a.paths[file], Side: "new", Start: line, End: line}}
+	}
+	a.review.Threads = []ReviewThread{
+		thread("third", 2, 1), thread("tie-a", 0, 2), thread("second", 1, 1), thread("first", 0, 1), thread("tie-b", 0, 2),
+	}
+	check := func(filter string, want ...string) {
+		tt.Helper()
+		a.filter.SetText(filter)
+		a.onFilterChange()
+		var got []string
+		for _, thread := range a.commentThreads() {
+			got = append(got, thread.ID)
+		}
+		require.Equal(tt, want, got)
+	}
+	check("0001", "second", "first", "tie-a", "tie-b", "third")
+	check("0002", "third", "first", "tie-a", "tie-b", "second")
+	check("missing", "first", "tie-a", "tie-b", "second", "third")
+	check("", "first", "tie-a", "tie-b", "second", "third")
+}
+
+func BenchmarkCommentThreads(b *testing.B) {
+	for _, tc := range []struct{ threads, files int }{{50, 100}, {250, 1000}, {500, 5000}} {
+		b.Run(fmt.Sprintf("%dThreads/%dFiles", tc.threads, tc.files), func(b *testing.B) {
+			a := &Aside{workspace: &workspace{review: &Review{}}, hideResolved: t.NewSignal(false)}
+			paths := make([]string, tc.files)
+			for i := range paths {
+				paths[i] = fmt.Sprintf("src/package/file%05d.go", i)
+			}
+			a.setFileOrder(paths)
+			rng := rand.New(rand.NewSource(9))
+			for i := range tc.threads {
+				path := paths[rng.Intn(tc.files)]
+				if i%10 == 0 {
+					path = fmt.Sprintf("filtered%03d.go", i)
+				}
+				line := rng.Intn(200) + 1
+				a.review.Threads = append(a.review.Threads, ReviewThread{
+					ID: fmt.Sprint(i), Kind: "finding", Submitted: true,
+					Anchor: ReviewAnchor{Path: path, Side: "new", Start: line, End: line},
+				})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				a.commentThreads()
+			}
+		})
+	}
 }

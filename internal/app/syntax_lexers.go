@@ -161,7 +161,24 @@ func lexerForPath(name string, hints lexerHints) chroma.Lexer {
 	if lexer == nil {
 		return nil
 	}
-	return prepareLexer(lexer, !strings.HasSuffix(lower, ".ts") && !strings.HasSuffix(lower, ".mts") && !strings.HasSuffix(lower, ".cts"))
+	return prepareLexer(lexer, jsxForPath(lower))
+}
+
+func jsxForPath(lower string) bool {
+	return !strings.HasSuffix(lower, ".ts") && !strings.HasSuffix(lower, ".mts") && !strings.HasSuffix(lower, ".cts")
+}
+
+// A prepared TypeScript lexer can use different token refinements for
+// identical source in .ts and .tsx files.
+func lexerMode(lexer chroma.Lexer, name string) string {
+	mode := lexerName(lexer)
+	switch mode {
+	case "TypeScript", "JavaScript", "react":
+		if jsxForPath(strings.ToLower(name)) {
+			mode += "+jsx"
+		}
+	}
+	return mode
 }
 
 // lexerForLanguage picks the lexer for a language name, as written on a
@@ -191,7 +208,7 @@ func prepareLexer(lexer chroma.Lexer, jsx bool) chroma.Lexer {
 	return chroma.Coalesce(lexer)
 }
 
-// lexerName identifies a prepared lexer, for cache keys.
+// lexerName returns the language name before any script refinements.
 func lexerName(lexer chroma.Lexer) string {
 	if lexer == nil || lexer.Config() == nil {
 		return ""

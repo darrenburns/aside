@@ -13,7 +13,7 @@ import (
 // from its full text and hunks look their lines up by number. That also keeps
 // a line's colours fixed when hidden lines around it are expanded.
 
-// Lexing runs on the UI goroutine at about 2 MB/s, so it is bounded. A file
+// Bound the amount of work done even on a background worker. A file
 // side over these limits (large, or with very long lines, as minified and
 // generated files have) is highlighted hunk by hunk as before; a hunk side
 // over its own limits is shown as plain text.
@@ -23,13 +23,15 @@ const (
 	maxHunkLexBytes     = 512 << 10
 	maxHunkLexLineBytes = 16 << 10
 
-	// The cache is dropped when it holds this much source text.
+	// Estimated bytes including retained source text and token slices.
 	maxSyntaxCacheBytes = 16 << 20
 )
 
 // fileSyntax is the highlighting for one file being rendered.
 type fileSyntax struct {
-	lexer chroma.Lexer
+	lexer     chroma.Lexer
+	hunkCache *hunkSyntaxCache
+	hunkMode  string
 	// old and new hold segments per line of each side's full text, indexed by
 	// line number minus one. A nil side is lexed hunk by hunk.
 	old, new [][]RenderedSegment
@@ -62,38 +64,83 @@ func lexFullText(lexer chroma.Lexer, lines []string) [][]RenderedSegment {
 	return out
 }
 
-type syntaxCacheEntry struct {
-	lines [][]RenderedSegment
+// Cache exactly the input to lexTextLines, including the prepared lexer mode.
+// Identical sides in different snapshots or files share immutable segments.
+type syntaxSource struct {
+	mode, text string
+	lines      int
 }
 
-// sideSyntax highlights (and caches) one side of a file in a snapshot.
-// Snapshots are immutable, so an entry never goes stale; the lexer is part of
-// the key because the same path can be read as C or C++ depending on the
-// files around it.
-func (a *Aside) sideSyntax(lexer chroma.Lexer, snapshotID, filePath, side string, lines []string) [][]RenderedSegment {
-	key := snapshotID + "\x00" + filePath + "\x00" + side + "\x00" + lexerName(lexer)
-	if cached, ok := a.syntaxCache[key]; ok {
-		return cached.lines
+func fullSource(mode string, side textResult) syntaxSource {
+	if side.err != nil || len(side.lines) == 0 || !withinLexLimits(side.lines, maxFullLexBytes, maxFullLexLineBytes) {
+		return syntaxSource{}
 	}
-	lexed := lexFullText(lexer, lines)
-	size := 0
-	for _, line := range lines {
-		size += len(line) + 1
+	text := strings.Join(side.lines, "\n")
+	if len(side.lines) == 1 {
+		// Join returns its input for one line, possibly part of a much larger diff.
+		text = strings.Clone(text)
 	}
-	if a.syntaxCache == nil || a.syntaxCacheBytes+size > maxSyntaxCacheBytes {
-		a.syntaxCache, a.syntaxCacheBytes = map[string]syntaxCacheEntry{}, 0
+	return syntaxSource{mode, text, len(side.lines)}
+}
+
+func syntaxSize(mode, text string, lines [][]RenderedSegment) int {
+	size := 128 + len(mode) + 2*len(text) + 24*cap(lines)
+	for _, row := range lines {
+		size += 32 * cap(row)
 	}
-	a.syntaxCache[key] = syntaxCacheEntry{lines: lexed}
+	return size
+}
+
+func (a *Aside) cacheSyntax(source syntaxSource, lines [][]RenderedSegment) {
+	if lines == nil || a.syntaxCache[source] != nil {
+		return
+	}
+	size := syntaxSize(source.mode, source.text, lines)
+	if size > maxSyntaxCacheBytes {
+		return
+	}
+	if a.syntaxCache == nil || size+a.syntaxCacheBytes > maxSyntaxCacheBytes {
+		a.syntaxCache = make(map[syntaxSource][][]RenderedSegment)
+		a.syntaxCacheBytes = 0
+	}
+	a.syntaxCache[source] = lines
 	a.syntaxCacheBytes += size
-	return lexed
 }
 
-// fileSyntax returns the highlighting for the active document, following the
-// same choice of sides as displayTexts.
+type syntaxRequest struct {
+	syntax   fileSyntax
+	old, new syntaxSource
+}
+
+func (r *syntaxRequest) highlight() {
+	if r.new.lines > 0 && r.syntax.new == nil {
+		r.syntax.new, _ = lexTextLines(r.syntax.lexer, r.new.text, r.new.lines)
+	}
+	if r.old == r.new {
+		r.syntax.old = r.syntax.new
+	} else if r.old.lines > 0 && r.syntax.old == nil {
+		r.syntax.old, _ = lexTextLines(r.syntax.lexer, r.old.text, r.old.lines)
+	}
+}
+
+func (a *Aside) rememberSyntax(r syntaxRequest) {
+	a.cacheSyntax(r.new, r.syntax.new)
+	a.cacheSyntax(r.old, r.syntax.old)
+}
+
 func (a *Aside) fileSyntax(file *DiffFile) *fileSyntax {
 	if file == nil {
 		return nil
 	}
+	r := a.prepareSyntax(file)
+	r.highlight()
+	a.rememberSyntax(r)
+	return &r.syntax
+}
+
+// prepareSyntax reads both immutable sides on the UI thread, following
+// the same choice of snapshots as displayTexts.
+func (a *Aside) prepareSyntax(file *DiffFile) syntaxRequest {
 	current := a.review.Current
 	oldSnapshot, oldSide := current, "old"
 	if a.compareFrom != "" {
@@ -129,17 +176,19 @@ func (a *Aside) fileSyntax(file *DiffFile) *fileSyntax {
 		cppSources: strings.HasSuffix(name, ".h") && a.hasCPPSources(),
 		matches:    a.lexerMatches,
 	}
-	syntax := &fileSyntax{lexer: lexerForPath(name, hints)}
-	if syntax.lexer == nil {
-		return syntax
+	lexer := lexerForPath(name, hints)
+	if lexer == nil {
+		return syntaxRequest{}
 	}
-	if newText.err == nil && len(newText.lines) > 0 {
-		syntax.new = a.sideSyntax(syntax.lexer, current, file.DisplayPath, "new", newText.lines)
+	mode := lexerMode(lexer, name)
+	r := syntaxRequest{
+		syntax: fileSyntax{lexer: lexer, hunkCache: &a.hunkSyntax, hunkMode: mode},
+		old:    fullSource(mode, oldText),
+		new:    fullSource(mode, newText),
 	}
-	if oldText.err == nil && len(oldText.lines) > 0 {
-		syntax.old = a.sideSyntax(syntax.lexer, oldSnapshot, file.DisplayPath, oldSide, oldText.lines)
-	}
-	return syntax
+	r.syntax.new = a.syntaxCache[r.new]
+	r.syntax.old = a.syntaxCache[r.old]
+	return r
 }
 
 // hintText joins the start of a file for content detection.

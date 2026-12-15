@@ -112,6 +112,9 @@ func captureContents(ctx context.Context, repo string, doc *DiffDocument, oldSid
 	var files []SnapshotFile
 	oldSpecs, newSpecs := []string{}, []string{}
 	for _, file := range doc.Files {
+		if file.IsBinary {
+			continue
+		}
 		if file.OldPath != "" && oldSide.rev != "" {
 			oldSpecs = append(oldSpecs, oldSide.rev+":"+file.OldPath)
 		}

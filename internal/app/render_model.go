@@ -509,13 +509,29 @@ func plainLineSegments(contents []string) [][]RenderedSegment {
 // span lines (block comments, multi-line strings) are recognised. Lines the
 // lexer produces nothing for, or all of them when it fails, are plain text.
 func lexMultiLines(lexer chroma.Lexer, contents []string) [][]RenderedSegment {
+	return lexHunkSide(lexer, contents, nil)
+}
+
+func lexHunkSide(lexer chroma.Lexer, contents []string, syntax *fileSyntax) [][]RenderedSegment {
 	if len(contents) == 0 {
 		return [][]RenderedSegment{}
 	}
 	if lexer == nil || !withinLexLimits(contents, maxHunkLexBytes, maxHunkLexLineBytes) {
 		return plainLineSegments(contents)
 	}
-	out, ok := lexTextLines(lexer, strings.Join(contents, "\n"), len(contents))
+	text := strings.Join(contents, "\n")
+	var key syntaxSource
+	if syntax != nil && syntax.hunkCache != nil {
+		if len(contents) == 1 {
+			// Join may otherwise retain the entire snapshot via one short line.
+			text = strings.Clone(text)
+		}
+		key = syntaxSource{syntax.hunkMode, text, len(contents)}
+		if cached := syntax.hunkCache.lookup(key); cached != nil {
+			return cached
+		}
+	}
+	out, ok := lexTextLines(lexer, text, len(contents))
 	if !ok {
 		return plainLineSegments(contents)
 	}
@@ -527,6 +543,9 @@ func lexMultiLines(lexer chroma.Lexer, contents []string) [][]RenderedSegment {
 				out[i] = []RenderedSegment{}
 			}
 		}
+	}
+	if syntax != nil && syntax.hunkCache != nil {
+		syntax.hunkCache.store(key, out)
 	}
 	return out
 }
@@ -601,7 +620,7 @@ func lexHunkLines(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax) (perLin
 		return perLine, nil
 	}
 	if syntax == nil || (syntax.old == nil && syntax.new == nil) {
-		return lexHunkLinesAlone(hunk, lexer), nil
+		return lexHunkLinesAlone(hunk, lexer, syntax), nil
 	}
 
 	// Highlighting from the full text: look each line up by its number. A
@@ -609,7 +628,7 @@ func lexHunkLines(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax) (perLin
 	var alone [][]RenderedSegment
 	fallback := func(i int) []RenderedSegment {
 		if alone == nil {
-			alone = lexHunkLinesAlone(hunk, lexer)
+			alone = lexHunkLinesAlone(hunk, lexer, syntax)
 		}
 		return alone[i]
 	}
@@ -686,7 +705,7 @@ func sameSegments(a, b []RenderedSegment) bool {
 
 // lexHunkLinesAlone highlights a hunk from its own lines, without the rest of
 // the file: each side is lexed as if the hunk's first line began the file.
-func lexHunkLinesAlone(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
+func lexHunkLinesAlone(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax) [][]RenderedSegment {
 	n := len(hunk.Lines)
 	perLine := make([][]RenderedSegment, n)
 
@@ -713,14 +732,14 @@ func lexHunkLinesAlone(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
 
 	// Single Tokenise call when the hunk only touches one side or is pure context.
 	if !hasAdd && len(oldContents) > 0 {
-		lexed := lexMultiLines(lexer, oldContents)
+		lexed := lexHunkSide(lexer, oldContents, syntax)
 		for k, idx := range oldIndices {
 			perLine[idx] = lexed[k]
 		}
 		return perLine
 	}
 	if !hasRemove && len(newContents) > 0 {
-		lexed := lexMultiLines(lexer, newContents)
+		lexed := lexHunkSide(lexer, newContents, syntax)
 		for k, idx := range newIndices {
 			perLine[idx] = lexed[k]
 		}
@@ -728,13 +747,13 @@ func lexHunkLinesAlone(hunk DiffHunk, lexer chroma.Lexer) [][]RenderedSegment {
 	}
 
 	if len(oldContents) > 0 {
-		lexedOld := lexMultiLines(lexer, oldContents)
+		lexedOld := lexHunkSide(lexer, oldContents, syntax)
 		for k, idx := range oldIndices {
 			perLine[idx] = lexedOld[k]
 		}
 	}
 	if len(newContents) > 0 {
-		lexedNew := lexMultiLines(lexer, newContents)
+		lexedNew := lexHunkSide(lexer, newContents, syntax)
 		for k, idx := range newIndices {
 			if hunk.Lines[idx].Kind == DiffLineAdd {
 				perLine[idx] = lexedNew[k]

@@ -2385,18 +2385,43 @@ func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, 
 	d.renderSegmentsWithSearch(ctx, row, gutterWidth, visibleWidth, line.Segments, scrollX, selectionStart, selectionEnd, hasSelection, rowTint, d.searchSpansFor(lineIdx, "unified"))
 }
 
-func (d DiffView) searchSpansFor(rowIdx int, side string) []DiffSearchSpan {
-	if len(d.SearchHighlights.ByKey) == 0 {
+// Look up just the row being painted, including wrapped continuations.
+func (d DiffView) searchSpansFor(rowIdx int, side string) []diffSearchMatch {
+	h := d.SearchHighlights
+	if len(h.matches) == 0 {
 		return nil
 	}
-	return d.SearchHighlights.ByKey[diffSearchRowKey{Row: rowIdx, Side: side}]
+	start := sort.Search(len(h.matches), func(i int) bool {
+		m := &h.matches[i]
+		return m.SectionIdx > h.section || (m.SectionIdx == h.section && m.Row >= rowIdx)
+	})
+	// Old and new matches share a row. Skip the other pane if it comes first.
+	end := start
+	for end < len(h.matches) {
+		m := &h.matches[end]
+		if m.SectionIdx != h.section || m.Row != rowIdx {
+			break
+		}
+		if m.Side != side {
+			if end > start {
+				break
+			}
+			start++
+		}
+		end++
+	}
+	return h.matches[start:end]
 }
 
-func searchHighlightAt(spans []DiffSearchSpan, graphemeIdx int) (matched bool, current bool) {
-	for _, s := range spans {
-		if graphemeIdx >= s.Start && graphemeIdx < s.End {
+func (d *DiffView) searchHighlightAt(spans []diffSearchMatch, graphemeIdx int) (matched bool, current bool) {
+	for i := range spans {
+		s := &spans[i]
+		if s.Start > graphemeIdx {
+			break
+		}
+		if graphemeIdx < s.End {
 			matched = true
-			if s.Current {
+			if s == d.SearchHighlights.current {
 				return true, true
 			}
 		}
@@ -2411,7 +2436,7 @@ func (d DiffView) renderSegments(ctx *t.RenderContext, row int, startX int, visi
 	d.renderSegmentsWithSearch(ctx, row, startX, visibleWidth, segments, scrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(lineSelected, false), nil)
 }
 
-func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, rowTint float64, searchSpans []DiffSearchSpan) {
+func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX int, visibleWidth int, segments []RenderedSegment, scrollX int, selectionStart int, selectionEnd int, hasSelection bool, rowTint float64, searchSpans []diffSearchMatch) {
 	if row < 0 || row >= ctx.Height || visibleWidth <= 0 {
 		return
 	}
@@ -2458,7 +2483,7 @@ func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX
 					if hasSelection && selectionContainsGrapheme(gIdx, selectionStart, selectionEnd) {
 						return 1
 					}
-					if matched, current := searchHighlightAt(searchSpans, gIdx); matched {
+					if matched, current := d.searchHighlightAt(searchSpans, gIdx); matched {
 						if current {
 							return 2
 						}
@@ -2535,7 +2560,7 @@ func (d DiffView) renderSegmentsWithSearch(ctx *t.RenderContext, row int, startX
 				drawStyle := style
 				if hasSelection && selectionContainsGrapheme(graphemeIdx, selectionStart, selectionEnd) {
 					drawStyle.BackgroundColor = d.Palette.SelectionBackground()
-				} else if matched, current := searchHighlightAt(searchSpans, graphemeIdx); matched {
+				} else if matched, current := d.searchHighlightAt(searchSpans, graphemeIdx); matched {
 					if current {
 						bg := d.commentTheme.Warning
 						fg := t.Black

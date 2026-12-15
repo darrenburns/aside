@@ -88,6 +88,13 @@ type Aside struct {
 	workspaces   map[string]*workspace // Loaded workspaces by review ID.
 	lexerMatches lexerMatchCache
 
+	// Syntax caches are shared by immutable content across workspaces.
+	syntaxCache      map[syntaxSource][][]RenderedSegment
+	syntaxCacheBytes int
+	hunkSyntax       hunkSyntaxCache
+	backgroundSyntax bool
+	syntaxRunning    bool
+
 	palette            *t.CommandPaletteState
 	paletteNested      t.Signal[bool]
 	switcher           *t.CommandPaletteState
@@ -192,6 +199,7 @@ type workspace struct {
 	fingerprints map[*DiffFile]string // Cached per parsed file; cleared on rebuild.
 	files        map[string]*DiffFile
 	paths        []string
+	fileRanks    map[string]int
 	treePaths    map[string][]int
 	dirTreePaths map[string][]int
 	active       string
@@ -202,9 +210,8 @@ type workspace struct {
 	discarding   string
 	draftBase    []ReviewMessage // Original text being edited or confirmed for discard.
 
-	// Full-text highlighting per snapshot, path and side (see syntax_text.go).
-	syntaxCache      map[string]syntaxCacheEntry
-	syntaxCacheBytes int
+	// The current render's deferred highlighting, superseded on every render.
+	pendingSyntax *syntaxJob
 
 	// Full-file context and snapshot comparison (see context_view.go).
 	texts         map[string]textResult
@@ -284,6 +291,10 @@ func (a *Aside) standby() bool {
 }
 
 func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
+	return newAside(store, r, initial, false)
+}
+
+func newAside(store ReviewStore, r *Review, initial AsideInitialState, backgroundSyntax bool) *Aside {
 	if r == nil {
 		r = standbyReview()
 	}
@@ -298,6 +309,7 @@ func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
 	a.reducedMotion = fx.ReducedMotionFromEnv("ASIDE_REDUCED_MOTION")
+	a.backgroundSyntax = backgroundSyntax
 	a.overview = newOverviewLists()
 	a.toasts = t.NewToastState(t.ToastOptions{MaxVisible: 3, Timeout: 4 * time.Second})
 	a.awaitingShimmer = t.NewShimmerState(2 * time.Second)
@@ -897,7 +909,7 @@ func (a *Aside) filterFiles(forceRender bool) {
 	a.tree.Nodes.Set(roots)
 	a.treePaths = paths
 	a.dirTreePaths = collectDirTreePaths(roots)
-	a.paths = ordered
+	a.setFileOrder(ordered)
 	a.clearOverscroll()
 	if a.active != "" {
 		if _, ok := paths[a.active]; !ok {
@@ -946,6 +958,7 @@ func messageIndicatesBinary(message []string) bool {
 }
 
 func (a *Aside) renderActive(preserve bool) {
+	a.pendingSyntax = nil
 	y := a.scroll.Offset.Peek()
 	file := a.files[a.active]
 	if file == nil {
@@ -965,7 +978,7 @@ func (a *Aside) renderActive(preserve bool) {
 	var split *SideBySideRenderedFile
 	a.activeBinary = nil
 	if view, message := a.viewFile(file); view != nil {
-		unified, split = buildRenderedPairWithSyntax(view, true, a.fileSyntax(file))
+		unified, split = a.renderWithSyntax(file, view)
 	} else {
 		unified = buildMetaRenderedFile(file.DisplayPath, message)
 		split = buildSideBySideFromRendered(unified)
@@ -2356,12 +2369,10 @@ func (a *Aside) recordIncomingUpdate(r *Review, prevSnapshot string, prevRev int
 			from = st.LastReviewedSnapshot
 		}
 	}
-	files := 0
-	if doc, err := compareSnapshots(a.store, r, from, r.Current); err == nil && doc != nil {
-		files = len(doc.Files)
-	} else if snap, ok := r.Snapshots[r.Current]; ok {
-		if diff, err := a.store.snapshotDiff(snap); err == nil {
-			if doc, err := parseUnifiedDiff(diff); err == nil {
+	files, err := compareSnapshotChanges(a.store, r, from, r.Current, nil)
+	if err != nil {
+		if snap, ok := r.Snapshots[r.Current]; ok {
+			if doc, err := a.store.snapshotDocument(snap); err == nil {
 				files = len(doc.Files)
 			}
 		}

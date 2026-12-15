@@ -154,6 +154,7 @@ func (c reviewContent) OnKey(t.KeyEvent) bool { return false }
 func (c reviewContent) Keybinds() []t.Keybind { return c.app.cursorKeybinds() }
 func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	a := c.app
+	a.startSyntax()
 	a.threadBounds = map[string]t.Rect{}
 	a.codeBounds = map[*DiffViewState]t.Rect{}
 	a.reviewContentHeight = metrics.Box().ContentHeight()

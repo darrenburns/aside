@@ -50,13 +50,23 @@ func (a *Aside) syncReviewNavigator() {
 	}
 }
 
+// Index the sidebar order once per tree rebuild. A comment sort can compare
+// the same paths many times, even when the sidebar has thousands of files.
+func (w *workspace) setFileOrder(paths []string) {
+	w.paths = paths
+	w.fileRanks = make(map[string]int, len(paths))
+	for i, path := range paths {
+		if _, exists := w.fileRanks[path]; !exists {
+			w.fileRanks[path] = i
+		}
+	}
+}
+
 // fileRank orders files as the sidebar lists them; files it does not show
 // (filtered out) follow the rest.
 func (a *Aside) fileRank(path string) int {
-	for i, p := range a.paths {
-		if p == path {
-			return i
-		}
+	if rank, ok := a.fileRanks[path]; ok {
+		return rank
 	}
 	return len(a.paths)
 }

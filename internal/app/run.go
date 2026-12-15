@@ -176,7 +176,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	t.SetTheme(initial.ThemeName)
 	t.SetNerdFontsEnabled(resolveNerdFontsEnabled(initial.NerdFontsMode, os.Getenv))
-	app := NewAside(store, review, initial)
+	app := newAside(store, review, initial, true)
 	if resolvedCfg := resolveStartupConfigPath(xdg.ConfigHome, *config, false); resolvedCfg.Path != "" {
 		app.configPath = resolvedCfg.Path
 	}
