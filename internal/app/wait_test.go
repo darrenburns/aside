@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,16 @@ import (
 )
 
 const testPoll = 5 * time.Millisecond
+
+func TestHasActiveWaiterReapsStalePID(t *testing.T) {
+	store := ReviewStore{Dir: t.TempDir()}
+	id := digest("waiting")
+	require.NoError(t, os.MkdirAll(store.waitersDir(), 0700))
+	path := filepath.Join(store.waitersDir(), id+"-2147483647.pid")
+	require.NoError(t, os.WriteFile(path, []byte("2147483647"), 0600))
+	require.False(t, store.HasActiveWaiter(id))
+	require.NoFileExists(t, path)
+}
 
 type waitOutcome struct {
 	result FeedbackResult

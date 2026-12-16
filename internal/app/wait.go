@@ -95,7 +95,7 @@ func (s ReviewStore) HasActiveWaiter(reviewID string) bool {
 			_ = os.Remove(path)
 			continue
 		}
-		if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		if !waiterAlive(pid) {
 			_ = os.Remove(path)
 			continue
 		}
