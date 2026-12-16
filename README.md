@@ -9,13 +9,12 @@ A read-only terminal diff browser for reviewing what your coding agent wrote. Co
 Requires Go 1.25.5+.
 
 ```sh
-# 1. Install
+# 1. Install Aside and its Claude Code skill
 go install github.com/darrenburns/aside/cmd/aside@latest
+aside setup
 
-# 2. Connect Claude Code (once, for every project)
-claude mcp add --scope user --transport stdio aside -- "$(which aside)" mcp
-curl -fsSL --create-dirs https://raw.githubusercontent.com/darrenburns/aside/main/skills/aside-review/SKILL.md \
-  -o "$HOME/.claude/skills/aside-review/SKILL.md"
+# 2. Register the MCP server once for all projects
+claude mcp add --scope user --transport stdio aside -- "$(command -v aside)" mcp
 
 # 3. Open in a project
 cd /path/to/project && aside
@@ -32,16 +31,11 @@ You can also ask the agent to start: “Use `aside-review` to review PR 123 and 
 
 ### Updating Claude Code
 
-The Aside binary and the [Claude Code skill](skills/aside-review/SKILL.md) update separately. After updating Aside on each machine, repeat the `curl` command above to refresh the skill. If you linked the skill to a clone, run `git pull --ff-only` in that clone instead.
+After upgrading Aside, run `aside setup` again. Each binary includes the matching [aside-review skill](skills/aside-review/SKILL.md), so setup works offline and outside a checkout.
 
-Restart Claude Code so it launches the new Aside MCP server. Check `/skills` for `aside-review` and `/mcp` for `aside`. The existing MCP registration works as long as the binary stays at the same path.
+Setup installs `~/.claude/skills/aside-review/SKILL.md`. If you set `CLAUDE_CONFIG_DIR`, it uses that directory in place of `~/.claude`. It skips an identical file and replaces a differing copy, including local edits. If you symlinked the skill to a clone, setup leaves the link intact. Update that clone or move the link aside and rerun `aside setup` to switch to the bundled copy.
 
-If you keep an Aside clone, you can link the skill once from the root of that clone on a fresh install.
-
-```sh
-mkdir -p "$HOME/.claude/skills"
-ln -s "$PWD/skills/aside-review" "$HOME/.claude/skills/aside-review"
-```
+Restart Claude Code so it launches the new Aside MCP server. Check `/skills` for `aside-review` and `/mcp` for `aside`. Setup leaves MCP registration alone, so you only need to register again if the binary moves.
 
 ## What to open
 

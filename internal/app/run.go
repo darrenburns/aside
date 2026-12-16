@@ -41,6 +41,9 @@ type exitError struct {
 func (e exitError) Error() string { return e.err.Error() }
 func (e exitError) Unwrap() error { return e.err }
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
+	if len(args) > 0 && args[0] == "setup" {
+		return runSetupCLI(args[1:], out, errOut)
+	}
 	store := defaultReviewStore()
 	if len(args) > 0 && args[0] == "review" {
 		return runReviewCLI(store, args[1:], in, out, errOut)
@@ -95,7 +98,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	ownerHost := flags.String("owner-host", "", "terminal host name for --owner")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+t switch, P/N previous/next PR in set, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n       aside setup  (install or update the Claude Code skill)\n\nKeys: ctrl+p commands, ctrl+t switch, P/N previous/next PR in set, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
