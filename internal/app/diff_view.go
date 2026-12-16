@@ -37,9 +37,7 @@ type DiffView struct {
 	// OnExpandGap receives the hidden unchanged run whose header was clicked.
 	OnExpandGap     func(gap int)
 	OnMoveJump      func(target sourceScrollTarget)
-	moveHunks       moveHunks
-	sectionStart    int
-	selectedHunks   [2]int
+	highlightedMove *movedBlock
 	ID              string
 	DisableFocus    bool
 	State           *DiffViewState
@@ -219,7 +217,7 @@ func (d DiffView) OnPointerMove(event t.MouseEvent) {
 	lane, inGutter := d.gutterLaneAt(event.LocalX)
 	if d.State.moveHover.IsValid() {
 		link, _ := d.moveAt(event)
-		d.State.moveHover.Set(moveHover{block: link.block, hunk: d.moveHunks.at(d.sectionStart + row)})
+		d.State.moveHover.Set(link.block)
 	}
 	d.State.SetHoverAt(row, d.mouseContentRow(event.LocalY), lane, inGutter)
 }
@@ -1629,6 +1627,9 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			gutterLine.Prefix = " "
 		}
 		d.renderGutterLine(ctx, rendered, row, gutterLine)
+		if styleKind == renderedLineMovedActive {
+			d.tintMoveGutter(ctx, 0, row, gutterCols, true)
+		}
 		if gutterCols > 0 {
 			d.drawChangeBorder(ctx, 0, row, styleKind, gutterBg, hasGutterBg)
 		}
@@ -1642,7 +1643,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 				d.renderGapRail(ctx, row, rendered.OldNumWidth+1+rendered.NewNumWidth, 0, mark, resolvedBg)
 			}
 		}
-		if selected && gutterCols > 0 {
+		if selected && gutterCols > 0 && styleKind != renderedLineMovedActive {
 			d.drawSelectionBar(ctx, 0, row, gutterBg, hasGutterBg)
 		}
 		if hoverEmit.active && gutterCols > 0 {
@@ -1961,7 +1962,8 @@ func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePan
 	dragging := d.State != nil && d.State.SideDividerDragging()
 	if !dragging && line.Right != nil {
 		rightFocused := len(d.CommentRanges) > 0 && d.hasFocusedComment("new", line.Right.LineNumber)
-		if selected || rightFocused {
+		styleKind := d.moveStyle(line.Right.Kind, line.Right.Move)
+		if (selected && styleKind != renderedLineMovedActive) || rightFocused {
 			fg := d.commentTheme.Primary
 			if d.State.SideDividerHovered() {
 				fg = dividerHoverColor(d.commentTheme, fg)
@@ -1969,7 +1971,6 @@ func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePan
 			drawCommentBoxEdge(ctx, x, row, fg, d.commentTheme.Background)
 			return
 		}
-		styleKind := d.moveStyle(line.Right.Kind, line.Right.Move)
 		if borderColor, ok := d.Palette.ChangeBorderColorForKind(styleKind); ok {
 			gutterBg := d.commentTheme.Background
 			hasGutterBg := false
@@ -2128,11 +2129,14 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 	if wrapRow >= cellRows {
 		// Keep the range rail continuous through padding beneath a shorter pane.
+		if styleKind == renderedLineMovedActive {
+			d.tintMoveGutter(ctx, paneX, row, gutterCols, isLeft)
+		}
 		if isLeft && gutterCols > 0 {
 			d.drawChangeBorder(ctx, paneX, row, styleKind, gutterBg, hasGutterBg)
 		}
 		d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, isLeft, sideName(isLeft), cell, true, resolvedBg)
-		if isLeft && selected && gutterCols > 0 {
+		if isLeft && selected && gutterCols > 0 && styleKind != renderedLineMovedActive {
 			d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
 		}
 		return
@@ -2171,11 +2175,14 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		}
 	}
 
+	if styleKind == renderedLineMovedActive {
+		d.tintMoveGutter(ctx, paneX, row, gutterCols, isLeft)
+	}
 	if isLeft && gutterCols > 0 {
 		d.drawChangeBorder(ctx, paneX, row, styleKind, gutterBg, hasGutterBg)
 	}
 	d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, isLeft, sideName(isLeft), cell, continuation, resolvedBg)
-	if isLeft && selected && gutterCols > 0 {
+	if isLeft && selected && gutterCols > 0 && styleKind != renderedLineMovedActive {
 		d.drawSelectionBar(ctx, paneX, row, gutterBg, hasGutterBg)
 	}
 	if !continuation && affordance && cell.LineNumber > 0 {

@@ -182,7 +182,7 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	}
 	add("Next hunk", "j", inDiff(func() { a.moveCursor(1, false) }))
 	add("Previous hunk", "k", inDiff(func() { a.moveCursor(-1, false) }))
-	if a.fileUnified != nil && len(a.fileUnified.moveHunks) > 0 {
+	if a.fileUnified != nil && a.fileUnified.hasMoves {
 		add("Jump to matching move", "%", inDiff(a.followMove))
 	}
 	if a.largeDiffHidden(a.files[a.active]) {

@@ -56,7 +56,9 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 | `m` / `M`, `y`, `t`, `G` | Mark seen / clear, copy selection or path, themes, open PR in GitHub |
 | `Ctrl+O`, `Ctrl+F` / `Ctrl+G`, `Ctrl+T`, `q` | Jump mode, find / go to line, switch reviews, quit |
 
-Blue highlights show where a block moved within the file. Hover or select either hunk to reveal the line labels at both ends. Hovering the block brightens both copies. Click a label to jump, or press `%` on a selected line or hunk. Press `%` again to return. Labels shorten or disappear when space is tight so the code stays visible.
+Blue highlights show where a block moved within the file. Hover or select either copy to reveal both line labels. A steady blue tint behind the line numbers marks the two ends. A soft wave travels from the old lines to the new ones along the gutter rail, or the centre divider in split view. Set `ASIDE_REDUCED_MOTION=1` to keep the tint and labels without the animation.
+
+Click a label to jump, or press `%` on a selected line or hunk. Press `%` again to return. When a hunk contains several moves, keyboard selection labels only the pair that `%` follows. Labels shorten or disappear when space is tight so the code stays visible.
 
 Aside looks for matching runs of at least two lines containing words and 20 letters or digits in total. It skips ambiguous matches and marks a consistent change in leading spaces or tabs as **Reindented**. For indentation-sensitive languages such as Python, YAML and Makefiles, only exact matches count.
 

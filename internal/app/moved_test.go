@@ -47,8 +47,7 @@ func TestMovedBlocksAcrossHunksAndAroundWrapper(t *testing.T) {
 	original := fmt.Sprintf("%#v", *file)
 	for _, intraline := range []bool{true, false} {
 		u, s := buildRenderedPair(file, intraline)
-		require.Len(t, u.moveHunks, 2)
-		require.Len(t, s.moveHunks, 2)
+		require.True(t, u.hasMoves)
 		moved := map[int]*movedBlock{}
 		for _, l := range u.Lines {
 			if l.Move == nil {
@@ -68,8 +67,8 @@ func TestMovedBlocksAcrossHunksAndAroundWrapper(t *testing.T) {
 		}
 		require.Len(t, moved, 14)
 		for _, want := range []movedBlock{
-			{oldStart: 3, newStart: 41, oldHunk: 1, newHunk: 2, length: 4},
-			{oldStart: 9, newStart: 5, oldHunk: 1, newHunk: 1, length: 3, reindented: true},
+			{oldStart: 3, newStart: 41, length: 4},
+			{oldStart: 9, newStart: 5, length: 3, reindented: true},
 		} {
 			require.Equal(t, want, *moved[-want.oldStart])
 			for i := 0; i < want.length; i++ {
@@ -169,13 +168,13 @@ func TestMoveRejectsIndentationChangesByFileType(t *testing.T) {
 			f := moveFixture(lines, indented)
 			f.OldPath, f.NewPath = path, path
 			u, s := buildRenderedPair(f, true)
-			require.Empty(t, u.moveHunks, lexerName(chooseLexer(f)))
-			require.Empty(t, s.moveHunks)
+			require.False(t, u.hasMoves, lexerName(chooseLexer(f)))
+			require.Nil(t, s.Rows[1].Right.Move)
 			f = moveFixture(lines, lines)
 			f.OldPath, f.NewPath = path, path
 			u, s = buildRenderedPair(f, true)
-			require.NotEmpty(t, u.moveHunks)
-			require.NotEmpty(t, s.moveHunks)
+			require.True(t, u.hasMoves)
+			require.NotNil(t, s.Rows[1].Right.Move)
 		})
 	}
 }

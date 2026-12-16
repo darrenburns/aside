@@ -103,9 +103,9 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		}
 		after[position] = group
 	}
-	var hover t.Signal[moveHover]
-	if len(unified.moveHunks) > 0 {
-		hover = t.NewSignal(moveHover{})
+	var hover t.Signal[*movedBlock]
+	if unified.hasMoves {
+		hover = t.NewSignal[*movedBlock](nil)
 	}
 	sections := []reviewSection{}
 	if len(after[0]) > 0 {
@@ -186,10 +186,9 @@ func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 	a.revealCursor()
 	a.applyPendingAnchorScroll()
 }
-func (a *Aside) buildReviewContent() t.Widget {
+func (a *Aside) buildReviewContent(highlighted *movedBlock) t.Widget {
 	ranges := a.commentRanges()
 	mode := a.displayMode()
-	hunks, selected := a.moveLabelHunks()
 	children := make([]t.Widget, 0, len(a.sections))
 	for i, section := range a.sections {
 		if section.Composer {
@@ -219,9 +218,9 @@ func (a *Aside) buildReviewContent() t.Widget {
 				LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra,
 				Width: t.Flex(1), Height: t.Auto,
 			}
-			if len(hunks) > 0 {
+			if state.moveHover.IsValid() && !a.editing.Get() {
 				view.OnMoveJump = a.jumpToMove
-				view.moveHunks, view.selectedHunks, view.sectionStart = hunks, selected, section.Start
+				view.highlightedMove = highlighted
 			}
 			code = view
 			if a.largeDiffHidden(a.files[a.active]) {

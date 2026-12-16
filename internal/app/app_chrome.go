@@ -11,12 +11,14 @@ import (
 
 type asideRoot struct {
 	t.Stack
-	app *Aside
+	app         *Aside
+	pulseTarget *movedBlock
 }
 
 func (r asideRoot) Build(t.BuildContext) t.Widget { return r }
 func (r asideRoot) ChildWidgets() []t.Widget      { return r.Children }
 func (r asideRoot) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
+	r.app.syncMovePulse(r.pulseTarget)
 	w := metrics.Box().ContentWidth()
 	if w > 0 && w != r.app.termWidth.Peek() {
 		r.app.termWidth.Set(w)
@@ -97,6 +99,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	a.focused = ctx.FocusedSignal()
 	theme := ctx.Theme()
 	var body t.Widget
+	var pulseTarget *movedBlock
 	if a.standby() {
 		body = a.buildStandbyBody(theme)
 	} else {
@@ -118,7 +121,16 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		if a.showingOverview() {
 			viewportChildren = []t.Widget{a.buildOverviewPane(ctx, theme, thumb)}
 		} else {
-			content := a.buildReviewContent()
+			highlighted := a.highlightedMove()
+			content := a.buildReviewContent(highlighted)
+			if !a.reducedMotion && a.fileUnified != nil && a.fileUnified.hasMoves {
+				if !a.palette.Visible.Get() && !a.switcher.Visible.Get() {
+					pulseTarget = highlighted
+				}
+				// Keep the wrapper mounted across highlights so hovering
+				// does not change the identity of the focused code widget.
+				content = t.PaintLayer(content, a.paintMovePulse)
+			}
 			var scrollWidget t.Widget = t.Scrollable{
 				ID:                  viewerScrollViewID,
 				State:               a.scroll,
@@ -200,7 +212,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 			t.Toasts{ID: "aside-toasts", State: a.toasts, Position: t.FloatPositionBottomRight, Width: toastWidth},
 			t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
 			t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch PR, branch, or worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
-		}}, app: a},
+		}}, app: a, pulseTarget: pulseTarget},
 	}
 }
 

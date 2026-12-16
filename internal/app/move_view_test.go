@@ -37,11 +37,13 @@ func TestMoveNavigation(tt *testing.T) {
 			require.True(tt, ok, p.ScreenText())
 			require.NotContains(tt, p.ScreenText(), "Moved ")
 			require.NotContains(tt, p.ScreenText(), "Reindented ")
-			// Hover unchanged code in the destination hunk. Only the pair
-			// connected to that hunk should show its labels.
+			// Unchanged code shares a Git hunk with the destination but
+			// doesn't identify either end of the move.
 			stopX, stopY, ok := findScreenText(p, "func stop", 0, 140)
 			require.True(tt, ok, p.ScreenText())
 			p.MouseMove(stopX, stopY)
+			require.NotContains(tt, p.ScreenText(), "Moved ")
+			p.MouseMove(x, y)
 			require.NotContains(tt, p.ScreenText(), "Reindented ")
 			labelX, destY, ok := findScreenText(p, "Moved from L3", 0, 140)
 			require.True(tt, ok, p.ScreenText())
@@ -55,10 +57,11 @@ func TestMoveNavigation(tt *testing.T) {
 			require.NotEqual(tt, base, bg(toX, y))
 			require.Greater(tt, colorDistance(base, bg(toX+11, y)), colorDistance(base, bg(toX, y)))
 			require.Zero(tt, p.Buffer().CellAt(toX, y).Style.Attrs&uv.AttrBold)
+			p.MouseMove(stopX, stopY)
 			rest := p.Buffer().CellAt(labelX-1, destY).Style.Bg
 			p.MouseMove(toX, y)
 			require.NotEqual(tt, rest, p.Buffer().CellAt(labelX-1, destY).Style.Bg)
-			require.Contains(tt, p.ScreenText(), "Reindented ")
+			require.NotContains(tt, p.ScreenText(), "Reindented ")
 			require.NotContains(tt, p.ScreenText(), "[+]")
 			p.ClickAt(toX, y)
 			p.MouseMove(0, 0)
@@ -72,7 +75,7 @@ func TestMoveNavigation(tt *testing.T) {
 			require.Equal(tt, "func flush(q *Queue) {", a.view.SelectedText())
 			p.Press("%")
 			require.Equal(tt, cursorLine{old: 3}, a.cursor.headLine)
-			require.Contains(tt, p.ScreenText(), "Reindented ")
+			require.NotContains(tt, p.ScreenText(), "Reindented ")
 			p.Press("j", "%")
 			require.Equal(tt, cursorLine{new: 42}, a.cursor.headLine)
 			p.ClickAt(labelX, destY)
@@ -91,9 +94,54 @@ func TestMoveNavigation(tt *testing.T) {
 			require.True(tt, ok, p.ScreenText())
 			p.MouseMove(labelX, destY)
 			require.Equal(tt, a.sections[0].Code.moveHover.Peek(), a.sections[len(a.sections)-1].Code.moveHover.Peek())
-			require.NotNil(tt, a.sections[0].Code.moveHover.Peek().block)
+			require.NotNil(tt, a.sections[0].Code.moveHover.Peek())
 			p.ClickAt(labelX, destY)
 			require.Equal(tt, cursorLine{old: 3}, a.cursor.headLine)
+		})
+	}
+}
+
+func TestMoveLabelsFollowOnlyTheActivePair(tt *testing.T) {
+	for name, mode := range map[string]DiffLayoutMode{"unified": DiffLayoutUnified, "split": DiffLayoutSideBySide} {
+		tt.Run(name, func(tt *testing.T) {
+			a := movedApp(tt, mode)
+			p := t.NewPilot(tt, a, 155, 38)
+			t.RequestFocus(viewerScrollID)
+			p.Advance(time.Millisecond)
+			checkPair := func(to, from, other string) {
+				tt.Helper()
+				screen := p.ScreenText()
+				require.Equal(tt, 1, strings.Count(screen, to), screen)
+				require.Equal(tt, 1, strings.Count(screen, from), screen)
+				require.NotContains(tt, screen, other)
+			}
+			flush := func() { checkPair("Moved to L41", "Moved from L3", "Reindented ") }
+			collect := func() { checkPair("Reindented to L5", "Reindented from L9", "Moved ") }
+			x, y, ok := findScreenText(p, "q.collect", 0, 155)
+			require.True(tt, ok)
+			p.MouseMove(x, y)
+			collect()
+			// The first Git hunk contains both blocks. The keyboard picks
+			// the same pair as the jump command, even with a parked pointer.
+			p.Press("j")
+			flush()
+			p.MouseMove(x+1, y)
+			collect()
+			p.MouseMove(0, 0)
+			flush()
+			p.Press("escape")
+			require.NotContains(tt, p.ScreenText(), "Moved ")
+			require.NotContains(tt, p.ScreenText(), "Reindented ")
+			p.MouseMove(x, y)
+			labelX, labelY, ok := findScreenText(p, "Reindented to L5", 0, 155)
+			require.True(tt, ok)
+			p.ClickAt(labelX, labelY)
+			p.MouseMove(0, 0)
+			require.Equal(tt, 5, a.cursor.headLine.new)
+			collect()
+			p.Press("%")
+			require.Equal(tt, 9, a.cursor.headLine.old)
+			collect()
 		})
 	}
 }
@@ -166,7 +214,7 @@ func TestMoveLabelsFollowHunkCursor(tt *testing.T) {
 	p.Advance(time.Millisecond)
 	require.Equal(tt, viewerScrollID, p.FocusedID())
 	p.Press("j")
-	require.Contains(tt, p.ScreenText(), "Reindented to L5")
+	require.NotContains(tt, p.ScreenText(), "Reindented ")
 	require.Contains(tt, p.ScreenText(), "Moved from L3")
 	p.Press("j")
 	require.NotContains(tt, p.ScreenText(), "Reindented ")
@@ -216,7 +264,7 @@ func TestMoveLabelContrast(tt *testing.T) {
 			require.True(tt, ok)
 			palette := NewThemePalette(theme)
 			fg := mustRoleStyle(tt, palette, TokenRoleDiffMove).Foreground
-			for _, kind := range []RenderedLineKind{renderedLineMoved, renderedLineMovedHover} {
+			for _, kind := range []RenderedLineKind{renderedLineMoved, renderedLineMovedActive} {
 				style, ok := palette.LineStyleForKind(kind)
 				require.True(tt, ok)
 				bg := style.BackgroundColor.ColorAt(1, 1, 0, 0)

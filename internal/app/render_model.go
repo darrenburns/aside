@@ -21,7 +21,7 @@ const (
 	RenderedLineMeta
 	// Palette only. Source lines keep their add/remove kind.
 	renderedLineMoved
-	renderedLineMovedHover
+	renderedLineMovedActive
 )
 
 // TokenRole is a semantic token role used to map to theme styles.
@@ -108,7 +108,7 @@ type RenderedDiffLine struct {
 
 // RenderedFile is the display model for one file diff.
 type RenderedFile struct {
-	moveHunks       moveHunks
+	hasMoves        bool
 	Title           string
 	Lines           []RenderedDiffLine
 	OldNumWidth     int
@@ -136,7 +136,6 @@ type SideBySideRenderedRow struct {
 
 // SideBySideRenderedFile is the display model for one file in side-by-side mode.
 type SideBySideRenderedFile struct {
-	moveHunks            moveHunks
 	Title                string
 	Rows                 []SideBySideRenderedRow
 	LeftNumWidth         int
@@ -169,12 +168,7 @@ func renderDiffPair(file *DiffFile, intralineEnabled bool, syntax *fileSyntax, m
 	lines := make([]RenderedDiffLine, 0, totalLines)
 	rows := make([]SideBySideRenderedRow, 0, totalLines)
 
-	var unifiedHunks, splitHunks moveHunks
 	for _, hunk := range file.Hunks {
-		if len(moves) > 0 {
-			unifiedHunks = append(unifiedHunks, len(lines))
-			splitHunks = append(splitHunks, len(rows))
-		}
 		header := newRenderedLine(
 			RenderedLineHunkHeader,
 			0,
@@ -257,7 +251,7 @@ func renderDiffPair(file *DiffFile, intralineEnabled bool, syntax *fileSyntax, m
 		}
 	}
 	unified := &RenderedFile{
-		moveHunks:       unifiedHunks,
+		hasMoves:        len(moves) != 0,
 		Title:           file.DisplayPath,
 		Lines:           lines,
 		OldNumWidth:     oldWidth,
@@ -267,7 +261,6 @@ func renderDiffPair(file *DiffFile, intralineEnabled bool, syntax *fileSyntax, m
 
 	leftNumWidth, rightNumWidth, leftMax, rightMax := sideBySideMetrics(rows)
 	split := &SideBySideRenderedFile{
-		moveHunks:            splitHunks,
 		Title:                file.DisplayPath,
 		Rows:                 rows,
 		LeftNumWidth:         leftNumWidth,

@@ -92,7 +92,7 @@ type DiffViewState struct {
 	hover t.Signal[diffHover]
 	// Shared across a file's code sections so an intervening thread doesn't
 	// prevent both ends of a move from lighting up.
-	moveHover t.Signal[moveHover]
+	moveHover t.Signal[*movedBlock]
 
 	selectionAutoScrollMu    sync.Mutex
 	selectionAutoScrollTimer *time.Timer
@@ -570,7 +570,7 @@ func (s *DiffViewState) ClearHover() {
 	}
 	s.hover.Set(diffHover{})
 	if s.moveHover.IsValid() {
-		s.moveHover.Set(moveHover{})
+		s.moveHover.Set(nil)
 	}
 }
 

@@ -1,40 +1,22 @@
 package app
 
 import (
-	"sort"
 	"strconv"
 
 	t "github.com/darrenburns/terma"
+	uv "github.com/darrenburns/ultraviolet"
 )
 
-// Header row offsets for the displayed layout, in file coordinates. The
-// hunk number stays the same across layouts and interleaved comment cards.
-type moveHunks []int
-
-func (h moveHunks) at(row int) int {
-	return sort.Search(len(h), func(i int) bool { return h[i] > row })
-}
-
-type moveHover struct {
-	block *movedBlock
-	hunk  int
-}
-
-// Keep the same labels visible across all code sections, even when a
-// comment separates the selection from the other end of a move.
-func (a *Aside) moveLabelHunks() (moveHunks, [2]int) {
-	if a.fileUnified == nil || len(a.fileUnified.moveHunks) == 0 || a.editing.Get() {
-		return nil, [2]int{}
+// Both ends share a block, even when comment cards split the code into
+// several widgets. A Git hunk can contain more than one such pair.
+func (a *Aside) highlightedMove() *movedBlock {
+	if a.view == nil || !a.view.moveHover.IsValid() || a.editing.Get() {
+		return nil
 	}
-	hunks := a.fileUnified.moveHunks
-	if a.displayMode() == DiffLayoutSideBySide {
-		hunks = a.fileSplit.moveHunks
+	if hovered := a.view.moveHover.Get(); hovered != nil {
+		return hovered
 	}
-	track, start, end, ok := a.normalizedFileSelection()
-	if !ok || (track != DiffSelectionTrackLines && start == end) {
-		return hunks, [2]int{}
-	}
-	return hunks, [2]int{hunks.at(start.Row), hunks.at(lastSelectedRow(track, start, end))}
+	return a.moveInSelection(false).block
 }
 
 // One source line in a moved block. Content width excludes the decoration,
@@ -73,14 +55,7 @@ func (link moveLink) target() sourceScrollTarget {
 // Place the link in trailing space on the first source line, including
 // its last continuation when wrapped. A label never displaces source text.
 func (d DiffView) moveLabel(link moveLink, width, scrollX int) string {
-	if d.OnMoveJump == nil || link.offset() != 0 || !d.State.moveHover.IsValid() {
-		return ""
-	}
-	hover := d.State.moveHover.Get().hunk
-	active := func(hunk int) bool {
-		return hunk == hover || (d.selectedHunks[0] <= hunk && hunk <= d.selectedHunks[1])
-	}
-	if !active(link.block.oldHunk) && !active(link.block.newHunk) {
+	if d.OnMoveJump == nil || d.highlightedMove == nil || link.block != d.highlightedMove || link.offset() != 0 {
 		return ""
 	}
 	space := width - max(0, link.width-scrollX) - 3
@@ -109,10 +84,37 @@ func (d DiffView) moveStyle(kind RenderedLineKind, move *movedBlock) RenderedLin
 	if move == nil {
 		return kind
 	}
-	if d.State.moveHover.IsValid() && d.State.moveHover.Get().block == move {
-		return renderedLineMovedHover
+	if move == d.highlightedMove {
+		return renderedLineMovedActive
 	}
 	return renderedLineMoved
+}
+
+// Only the two ends get a steady wash behind their numbers and signs. The
+// rail has its own paint pass, so intervening moves never pick up the tint.
+func (d DiffView) tintMoveGutter(ctx *t.RenderContext, x, row, width int, hasRail bool) {
+	if hasRail {
+		x++
+		width--
+	}
+	if width <= 0 {
+		return
+	}
+	blue, _ := d.Palette.ChangeBorderColorForKind(renderedLineMovedActive)
+	ctx.SubContext(x, row, width, 1).TransformCells(func(col, _ int, cell uv.Cell) uv.Cell {
+		if col < 0 || cell.Width != 1 || cell.Style.Bg == nil {
+			return cell
+		}
+		// Fade from 15% by the rail to about 5% next to the code.
+		amount := .15 * (1 - .68*float64(col)/float64(max(1, width-1)))
+		bg := t.FromANSI(cell.Style.Bg).Blend(blue, amount)
+		cell.Style.Bg = ctx.ANSIColor(bg)
+		if cell.Content != " " && cell.Style.Fg != nil {
+			fg := t.FromANSI(cell.Style.Fg)
+			cell.Style.Fg = ctx.ANSIColor(blendForegroundTowardReadability(fg, bg, 4.5))
+		}
+		return cell
+	})
 }
 
 func (d DiffView) drawMoveLabel(ctx *t.RenderContext, row, contentX, endX int, link moveLink, scrollX int) {
@@ -133,7 +135,7 @@ func (d DiffView) drawMoveLabel(ctx *t.RenderContext, row, contentX, endX int, l
 func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 	width := d.State.ViewportWidth()
 	x := event.LocalX
-	if x < 0 || x >= width {
+	if d.OnMoveJump == nil || x < 0 || x >= width {
 		return moveLink{}, false
 	}
 	var link moveLink
@@ -141,7 +143,7 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 	endX := width
 	if d.LayoutMode == DiffLayoutSideBySide {
 		s := d.currentSideBySide()
-		if s == nil || len(s.moveHunks) == 0 {
+		if s == nil {
 			return moveLink{}, false
 		}
 		p := sideBySidePaneLayout(width, s, d.HideChangeSigns, d.sideBySideSplitRatio())
@@ -157,7 +159,7 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 		}
 	} else {
 		u := d.currentRendered()
-		if u == nil || len(u.moveHunks) == 0 {
+		if u == nil {
 			return moveLink{}, false
 		}
 		_, line, wr, ok := d.unifiedLineAtMouseRow(event.LocalY)
@@ -166,7 +168,7 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 		}
 		link, contentX, wrap = line.moveLink(), renderedGutterWidth(u, d.HideChangeSigns), wr
 	}
-	if link.block == nil || d.OnMoveJump == nil {
+	if link.block == nil {
 		return link, false
 	}
 	scrollX := d.currentHorizontalScroll()
@@ -180,14 +182,19 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 	return link, x >= endX-1-len(label) && x < endX-1
 }
 
+func (a *Aside) selectedMove() moveLink {
+	// A click without a drag can still be followed with %.
+	return a.moveInSelection(true)
+}
+
 // An aligned reindent occupies both cells of a split row. Remember the
 // landing side so following the link again takes us back.
-func (a *Aside) selectedMove() moveLink {
-	if a.fileUnified == nil || len(a.fileUnified.moveHunks) == 0 {
+func (a *Aside) moveInSelection(includeCaret bool) moveLink {
+	if a.fileUnified == nil || !a.fileUnified.hasMoves {
 		return moveLink{}
 	}
 	track, start, end, ok := a.normalizedFileSelection()
-	if !ok {
+	if !ok || (!includeCaret && track != DiffSelectionTrackLines && start == end) {
 		return moveLink{}
 	}
 	last := lastSelectedRow(track, start, end)

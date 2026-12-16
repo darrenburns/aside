@@ -161,6 +161,7 @@ type Aside struct {
 	awaitingShimmer *t.ShimmerState
 	// refreshShimmer animates the footer "Refreshing" pill; see syncRefreshShimmer.
 	refreshShimmer       *t.ShimmerState
+	movePulse            movePulse
 	overscroll           *fileOverscroll
 	reviewViewportHeight int
 }

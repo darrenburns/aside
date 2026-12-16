@@ -11,17 +11,13 @@ import (
 // file sides, so folding, wrapping and comment cards don't affect a jump.
 type movedBlock struct {
 	oldStart, newStart int
-	oldHunk, newHunk   int // One-based, shared by both layouts.
 	length             int
 	reindented         bool
 }
 
 // Each run points into the original patch, so both renderers can look up
 // the same lines. Context and hunk boundaries always break a run.
-type moveRun struct {
-	lines []DiffLine
-	hunk  int
-}
+type moveRun []DiffLine
 
 type moveCandidate struct {
 	old, new []DiffLine
@@ -29,7 +25,7 @@ type moveCandidate struct {
 }
 
 func changeRuns(file *DiffFile) (removed, added []moveRun) {
-	for n, h := range file.Hunks {
+	for _, h := range file.Hunks {
 		for i := 0; i < len(h.Lines); {
 			start, kind := i, h.Lines[i].Kind
 			for i < len(h.Lines) && h.Lines[i].Kind == kind {
@@ -37,9 +33,9 @@ func changeRuns(file *DiffFile) (removed, added []moveRun) {
 			}
 			switch kind {
 			case DiffLineRemove:
-				removed = append(removed, moveRun{h.Lines[start:i], n + 1})
+				removed = append(removed, h.Lines[start:i])
 			case DiffLineAdd:
-				added = append(added, moveRun{h.Lines[start:i], n + 1})
+				added = append(added, h.Lines[start:i])
 			}
 		}
 	}
@@ -65,11 +61,11 @@ type moveSeed struct {
 func moveSeeds(removed, added []moveRun, key func(string) string) map[string]moveSeed {
 	count := 0
 	for _, run := range removed {
-		count += len(run.lines)
+		count += len(run)
 	}
 	index := make(map[string]moveSeed, count)
 	for r, run := range removed {
-		for i, line := range run.lines {
+		for i, line := range run {
 			k := key(line.Content)
 			if _, exists := index[k]; exists {
 				index[k] = moveSeed{run: -1}
@@ -79,7 +75,7 @@ func moveSeeds(removed, added []moveRun, key func(string) string) map[string]mov
 		}
 	}
 	for _, run := range added {
-		for _, line := range run.lines {
+		for _, line := range run {
 			k := key(line.Content)
 			if s, ok := index[k]; ok {
 				if s.seenAdd || s.run < 0 {
@@ -129,22 +125,21 @@ func extendMove(old, added []DiffLine, from, to int) (lo, hi int) {
 
 func detectMoves(file *DiffFile, language string) map[*DiffLine]*movedBlock {
 	removed, added := changeRuns(file)
-	canMatch := func(run moveRun) bool { return len(run.lines) >= 2 }
+	canMatch := func(run moveRun) bool { return len(run) >= 2 }
 	if !slices.ContainsFunc(removed, canMatch) || !slices.ContainsFunc(added, canMatch) {
 		return nil
 	}
 	key := moveKey(language)
 	index := moveSeeds(removed, added, key)
 	var candidates []moveCandidate
-	for _, dest := range added {
-		run := dest.lines
+	for _, run := range added {
 		for i := 0; i < len(run); i++ {
 			k := key(run[i].Content)
 			s, ok := index[k]
 			if !ok || !strings.ContainsFunc(k, isMoveChar) {
 				continue
 			}
-			old := removed[s.run].lines
+			old := removed[s.run]
 			lo, hi := extendMove(old, run, s.line, i)
 			if hi == 0 {
 				continue
@@ -153,7 +148,6 @@ func detectMoves(file *DiffFile, language string) map[*DiffLine]*movedBlock {
 			if substantialMove(a) {
 				block := movedBlock{
 					oldStart: a[0].OldLine, newStart: b[0].NewLine,
-					oldHunk: removed[s.run].hunk, newHunk: dest.hunk,
 					length: len(a), reindented: old[s.line].Content != run[i].Content,
 				}
 				candidates = append(candidates, moveCandidate{a, b, block})

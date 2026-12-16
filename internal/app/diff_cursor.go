@@ -275,6 +275,10 @@ func (a *Aside) cursorEscape() {
 }
 
 func (a *Aside) setCursor(anchor, head int) {
+	// Keyboard navigation takes precedence over a stationary pointer.
+	if a.view != nil && a.view.moveHover.IsValid() {
+		a.view.moveHover.Set(nil)
+	}
 	a.cursor = a.newCursor(anchor, head)
 	a.applyCursor()
 	// Selecting rows does not move any code, so the last layout still places
