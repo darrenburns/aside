@@ -143,8 +143,12 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 	} else if len(a.incoming) > 1 {
 		add("Open queued PRs…", "Ctrl+T", a.openSwitcher)
 	}
-	if len(a.worktrees) > 0 {
+	if len(a.worktrees) > 0 || len(a.reviewSet) > 0 {
 		add("Switch review", "Ctrl+T", a.openSwitcher)
+	}
+	if len(a.reviewSet) > 1 {
+		add("Previous PR in review set", "P", func() { a.stepPR(-1) })
+		add("Next PR in review set", "N", func() { a.stepPR(1) })
 	}
 	if a.host != nil {
 		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
@@ -407,12 +411,12 @@ func (a *Aside) openPairPicker() {
 			Label: fmt.Sprintf("%s:%s", hostName, target),
 			Hint:  strings.Join(hintParts, " · "),
 			Action: a.paletteAction(func() {
-				a.owner = HostEndpoint{Host: hostName, Endpoint: target}
+				a.setOwner(HostEndpoint{Host: hostName, Endpoint: target})
 				_ = a.store.SavePaneBinding(hostName, target, a.instanceID, self)
 				if a.review != nil && a.review.ID != "" {
 					_ = a.store.SaveReviewOwner(a.review.ID, hostName, target)
 				}
-				a.syncControlInfo()
+				a.bump()
 				a.notifySuccess(fmt.Sprintf("Paired with %s:%s", hostName, target))
 			}),
 		})

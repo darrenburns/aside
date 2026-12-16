@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -947,13 +948,19 @@ func (a *Aside) buildWalkthroughSubHeader(theme t.ThemeData, activeWT *ReviewWal
 }
 
 // ellipsisText draws one line of spans, ending in "…" when it would overflow.
-type ellipsisText struct{ t.Text }
+type ellipsisText struct {
+	t.Text
+	suffix []t.Span
+}
 
 func (e ellipsisText) Build(t.BuildContext) t.Widget { return e }
 func (e ellipsisText) Render(ctx *t.RenderContext) {
 	text := e.Text
 	text.Content = ""
-	text.Spans = truncateSpans(e.Spans, ctx.Width)
+	text.Spans = truncateSpans(e.Spans, ctx.Width-spansWidth(e.suffix))
+	if len(e.suffix) > 0 {
+		text.Spans = slices.Concat(text.Spans, e.suffix)
+	}
 	text.Render(ctx)
 }
 

@@ -144,6 +144,9 @@ type Aside struct {
 	selfEndpoint     HostEndpoint
 	owner            HostEndpoint
 	incoming         []incomingReview
+	reviewSet        []worktreeEntry
+	livePRs          map[string]livePRStatus
+	pollingPR        bool
 	autoApplyUpdates bool
 	reducedMotion    bool
 
@@ -309,6 +312,7 @@ func newAside(store ReviewStore, r *Review, initial AsideInitialState, backgroun
 		reviewRatio = prefs.ReviewSplitRatio
 	}
 	a := &Aside{store: store, workspaces: map[string]*workspace{}, split: t.NewSplitPaneState(sidebarRatio), version: t.NewSignal(0), mode: t.NewSignal(initial.LayoutMode), status: t.NewSignal(""), intra: initial.IntralineStyle, copyFeedback: copyToClipboard, diffRatio: t.NewSignal(.5), lastSavedPrefs: uiPrefs{SidebarRatio: sidebarRatio, ReviewSplitRatio: reviewRatio, HideResolved: prefs.HideResolved}}
+	a.livePRs = make(map[string]livePRStatus)
 	a.reducedMotion = fx.ReducedMotionFromEnv("ASIDE_REDUCED_MOTION")
 	a.backgroundSyntax = backgroundSyntax
 	a.overview = newOverviewLists()
@@ -338,6 +342,7 @@ func newAside(store ReviewStore, r *Review, initial AsideInitialState, backgroun
 	a.switcher = t.NewCommandPaletteState("Reviews", nil)
 	a.jump = t.NewJumpState()
 	a.activate(a.newWorkspace(r))
+	a.addMember(r)
 	a.rebuildFiles()
 	a.syncOverviewLists()
 	return a
@@ -572,11 +577,8 @@ func (a *Aside) promptBlurred(end func()) func() {
 	}
 }
 
-func (a *Aside) isComposingOrCharSelecting() bool {
-	if a.editing.Peek() {
-		return true
-	}
-	return a.hasCharSelection()
+func (a *Aside) isComposingOrSelecting() bool {
+	return a.editing.Peek() || a.hasAnySelection() || a.selectionDragging()
 }
 
 func (a *Aside) isReadingOpenPR() bool {
@@ -586,7 +588,20 @@ func (a *Aside) isReadingOpenPR() bool {
 	if a.review.PR == nil {
 		return true
 	}
-	return a.review.PR.State != "MERGED" && a.review.PR.State != "CLOSED"
+	pr := a.prStatus(a.review.ID, a.review.PR)
+	return pr.State != "MERGED" && pr.State != "CLOSED"
+}
+
+func (a *Aside) setOwner(owner HostEndpoint) {
+	if owner == a.owner {
+		return
+	}
+	if !a.owner.Empty() && owner != a.owner {
+		a.reviewSet = nil
+		a.incoming = nil
+	}
+	a.owner = owner
+	a.syncControlInfo()
 }
 
 func (a *Aside) handleControlRequest(req controlRequest) controlResponse {
@@ -595,24 +610,42 @@ func (a *Aside) handleControlRequest(req controlRequest) controlResponse {
 		if req.CallerEndpoint == "" {
 			return controlResponse{OK: false, Error: "missing caller endpoint"}
 		}
-		a.owner = HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint}
-		a.syncControlInfo()
+		a.setOwner(HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint})
+		a.bump()
 		return controlResponse{OK: true, Action: "paired", ReviewID: a.review.ID}
 	case "show":
 		if !reviewIDPattern.MatchString(req.ReviewID) {
 			return controlResponse{OK: false, Error: "invalid review ID"}
 		}
-		if req.Takeover && req.CallerEndpoint != "" {
-			a.owner = HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint}
-			a.syncControlInfo()
-		}
 		r, err := a.store.Read(req.ReviewID)
 		if err != nil {
 			return controlResponse{OK: false, Error: err.Error()}
 		}
+		var set []*Review
+		if req.ReviewSet != nil {
+			set, err = readSet(a.store, r, req.ReviewSet)
+			if err != nil {
+				return controlResponse{OK: false, Error: err.Error()}
+			}
+		}
+		caller := HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint}
+		if req.Takeover && caller.Endpoint != "" {
+			a.setOwner(caller)
+		} else if r.IsPR() && !caller.Empty() && !a.owner.Empty() && caller != a.owner {
+			return controlResponse{Error: "pane is paired with another agent"}
+		}
+		if len(set) > 0 {
+			a.replaceSet(set)
+			a.incoming = nil
+		} else {
+			a.addMember(r)
+		}
+		if a.switcher.Visible.Peek() {
+			a.switcher.SetItems(a.switcherItems())
+		}
 		if a.review != nil && a.review.ID == r.ID {
 			a.removeIncoming(r.ID)
-			if r.Revision > a.review.Revision && !a.isComposingOrCharSelecting() {
+			if r.Revision > a.review.Revision && !a.isComposingOrSelecting() {
 				prevSnapshot := a.review.Current
 				prevRev := a.review.Revision
 				if r.IsPR() {
@@ -624,7 +657,7 @@ func (a *Aside) handleControlRequest(req controlRequest) controlResponse {
 			a.bump()
 			return controlResponse{OK: true, Action: "already_open", ReviewID: r.ID}
 		}
-		if !req.Force && (a.isComposingOrCharSelecting() || a.isReadingOpenPR()) {
+		if !req.Force && (a.isComposingOrSelecting() || a.isReadingOpenPR()) {
 			a.queueIncoming(r)
 			a.bump()
 			return controlResponse{OK: true, Action: "queued", ReviewID: r.ID}
@@ -719,6 +752,7 @@ func (a *Aside) openQueuedIncoming() {
 	}
 	a.openReviewInPlace(r)
 }
+
 var singleLineReplacer = strings.NewReplacer("\n", "↵", "\r", "", "\t", "⇥")
 
 func singleLine(s string) string {
@@ -744,6 +778,9 @@ func (a *Aside) apply(r *Review) {
 		a.binaryMeta = nil
 	}
 	a.review = r
+	if a.memberIndex(r.ID) >= 0 {
+		a.addMember(r)
+	}
 	if pendingSubmitCount(r) > 0 {
 		a.clearSubmitFeedback()
 	}
@@ -1184,6 +1221,10 @@ func (a *Aside) Keybinds() []t.Keybind {
 		add(kb)
 	}
 	add(switchKey)
+	if len(a.reviewSet) > 1 {
+		add(t.Keybind{Key: "P", Name: "PRs", Action: func() { a.stepPR(-1) }})
+		add(t.Keybind{Key: "N", Name: "PRs", Action: func() { a.stepPR(1) }})
+	}
 	add(refreshKey)
 	escLabel, escHidden := a.escapeHint()
 	for _, kb := range []t.Keybind{
@@ -1303,7 +1344,7 @@ func (a *Aside) contextualRootKeybinds() []t.Keybind {
 				{Key: "/", Name: "filter", Action: a.openFilter},
 				{Key: "y", Name: "copy path", Action: a.copySelectionOrPath},
 			}
-			if unread > 0 || len(a.worktrees) > 1 {
+			if unread > 0 || a.hasMultipleReviews() {
 				binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
 			}
 			return binds
@@ -1315,7 +1356,7 @@ func (a *Aside) contextualRootKeybinds() []t.Keybind {
 			if a.reviewList.ItemCount() > 0 {
 				binds = append(binds, t.Keybind{Key: "o", Name: a.navigatorHintLabel(), Action: a.focusReviewNavigator})
 			}
-			if unread > 0 || len(a.worktrees) > 1 {
+			if unread > 0 || a.hasMultipleReviews() {
 				binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
 			}
 			return binds
@@ -1341,7 +1382,7 @@ func (a *Aside) contextualRootKeybinds() []t.Keybind {
 				binds = append(binds, t.Keybind{Key: "ctrl+r", Name: "refresh", Action: a.refresh})
 			}
 		}
-		if unread > 0 || len(a.worktrees) > 1 {
+		if unread > 0 || a.hasMultipleReviews() {
 			binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
 		}
 		return binds
@@ -1365,7 +1406,7 @@ func (a *Aside) contextualRootKeybinds() []t.Keybind {
 		if a.reviewList.ItemCount() > 0 {
 			binds = append(binds, t.Keybind{Key: "o", Name: a.navigatorHintLabel(), Action: a.focusReviewNavigator})
 		}
-		if unread > 0 || len(a.worktrees) > 1 {
+		if unread > 0 || a.hasMultipleReviews() {
 			binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
 		}
 		return binds
@@ -1379,7 +1420,7 @@ func (a *Aside) contextualRootKeybinds() []t.Keybind {
 	if a.reviewList.ItemCount() > 0 {
 		binds = append(binds, t.Keybind{Key: "o", Name: a.navigatorHintLabel(), Action: a.focusReviewNavigator})
 	}
-	if unread > 0 || len(a.worktrees) > 1 {
+	if unread > 0 || a.hasMultipleReviews() {
 		binds = append(binds, t.Keybind{Key: "ctrl+t", Name: "switch", Action: a.openSwitcher})
 	}
 	return binds

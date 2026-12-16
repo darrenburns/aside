@@ -185,9 +185,9 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 			body = t.SplitPane{ID: "aside-split", DisableFocus: !a.dividerActive.Get(), State: a.split, Orientation: t.SplitHorizontal, MinPaneSize: 12, DividerSize: 1,
 				DividerChar: "▏", DividerForeground: sidebarDivider, DividerFocusForeground: theme.Primary,
 				DividerBackground: theme.Background, DividerFocusBackground: theme.Background,
-				MouseUp:                func(t.MouseEvent) { a.persistUIPrefs() },
-				OnExitFocus:            func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
-				First:                  sidebar, Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
+				MouseUp:     func(t.MouseEvent) { a.persistUIPrefs() },
+				OnExitFocus: func() { a.dividerActive.Set(false); a.persistUIPrefs(); t.RequestFocus(filesTreeID) },
+				First:       sidebar, Second: right, Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)},
 			}
 		}
 	}
@@ -292,7 +292,7 @@ func (a *Aside) compareSinceShortLabel() string {
 func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 	tw := a.termWidth.Get()
 	narrow := tw > 0 && tw < 76
-	var alerts []t.Widget
+	alerts := a.prHeader(theme, tw)
 	// Compare scope lives in the sidebar while visible, and hands off to the
 	// header only when the sidebar is collapsed.
 	if a.compareFrom != "" && !a.sidebarVisible.Get() && !a.standby() {
@@ -307,7 +307,7 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 		chip.Click = func(t.MouseEvent) { a.toggleCompare() }
 		alerts = append(alerts, chip)
 	}
-	if len(a.incoming) > 0 {
+	if len(a.incoming) > 0 && (!narrow || len(a.reviewSet) < 2) {
 		var label string
 		if len(a.incoming) == 1 {
 			short := strings.TrimPrefix(a.incoming[0].Label, "PR ")
@@ -349,7 +349,7 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 // or project ▸ #number title for PR reviews. Clicking opens the Reviews switcher.
 func (a *Aside) headerLocation(theme t.ThemeData, narrow bool, padRight bool) t.Widget {
 	var spans []t.Span
-	clickable := len(a.worktrees) > 1 || (a.standby() && len(a.worktrees) > 0)
+	showArrow := a.review.IsPR() || a.hasMultipleReviews() || (a.standby() && len(a.worktrees) > 0)
 	e, ok := a.currentWorktree()
 	switch {
 	case a.review.IsPR() && a.review.PR != nil:
@@ -368,9 +368,6 @@ func (a *Aside) headerLocation(theme t.ThemeData, narrow bool, padRight bool) t.
 			spans = append(spans, t.StyledSpan(fmt.Sprintf("#%d ", pr.Number), t.SpanStyle{Foreground: theme.Primary, Bold: true}))
 		}
 		spans = append(spans, t.StyledSpan(singleLine(a.review.Title), t.SpanStyle{Foreground: theme.Text, Bold: true}))
-		if pr.Draft {
-			spans = append(spans, t.PlainSpan(" "), t.StyledSpan(" draft ", t.SpanStyle{Foreground: theme.TextMuted, Background: theme.Surface3}))
-		}
 	case !ok || e.ReviewID != a.review.ID:
 		spans = []t.Span{t.StyledSpan(singleLine(a.review.Title), t.SpanStyle{Foreground: theme.Text, Bold: true})}
 	default:
@@ -402,18 +399,16 @@ func (a *Aside) headerLocation(theme t.ThemeData, narrow bool, padRight bool) t.
 			spans = append(spans, t.ColorSpan(" → ", theme.TextDisabled), t.ColorSpan(singleLine(base), theme.TextMuted))
 		}
 	}
-	if clickable {
-		spans = append(spans, t.ColorSpan(" ▾", theme.TextDisabled))
-	}
 	style := t.Style{Width: t.Flex(1)}
 	if padRight {
 		style.Padding = t.EdgeInsets{Right: 1}
 	}
 	location := ellipsisText{Text: t.Text{ID: "aside-header-location", Spans: spans, Style: style}}
-	if clickable {
-		location.Click = func(t.MouseEvent) { a.openSwitcher() }
-		location.Style.Pointer = t.PointerPointer
+	if showArrow {
+		location.suffix = []t.Span{t.ColorSpan(" ▾", theme.TextDisabled)}
 	}
+	location.Click = func(t.MouseEvent) { a.openSwitcher() }
+	location.Style.Pointer = t.PointerPointer
 	return location
 }
 
@@ -447,8 +442,8 @@ func (a *Aside) buildStandbyBody(theme t.ThemeData) t.Widget {
 		}
 	}
 	return t.Column{
-		ID:    "aside-standby",
-		Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsets{Left: 3, Right: 3, Top: 2}},
+		ID:       "aside-standby",
+		Style:    t.Style{Width: t.Flex(1), Height: t.Flex(1), Padding: t.EdgeInsets{Left: 3, Right: 3, Top: 2}},
 		Children: children,
 	}
 }

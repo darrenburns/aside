@@ -154,6 +154,8 @@ func (a *Aside) buildReviewOverviewCard(b *overviewBuild) t.Widget {
 		filesHeading = "Notable files"
 	}
 	for _, section := range [][]t.Widget{
+		a.prOverview(theme),
+		a.overviewListSection(b, "members", "Review set", a.overview.members),
 		a.overviewWalkthroughSection(b),
 		a.overviewListSection(b, "attention", "Needs attention", a.overview.attention),
 		a.overviewListSection(b, "files", filesHeading, a.overview.files),
@@ -230,18 +232,13 @@ func (a *Aside) buildReviewOverviewHeader(theme t.ThemeData) []t.Widget {
 	e, hasWT := a.currentWorktree()
 	switch {
 	case a.review.IsPR() && a.review.PR != nil:
-		pr := a.review.PR
+		pr := a.prStatus(a.review.ID, a.review.PR)
 		if pr.Number > 0 {
 			titleSpans = append(titleSpans, t.StyledSpan(fmt.Sprintf("#%d ", pr.Number), t.SpanStyle{Foreground: theme.Primary, Bold: true}))
 		}
 		titleSpans = append(titleSpans, t.StyledSpan(singleLine(a.review.Title), t.SpanStyle{Foreground: theme.Text, Bold: true}))
-		if pr.Draft {
-			titleSpans = append(titleSpans, t.ColorSpan("  draft", theme.TextMuted))
-		} else if pr.State == "MERGED" {
-			titleSpans = append(titleSpans, t.ColorSpan("  merged", theme.Accent))
-		} else if pr.State == "CLOSED" {
-			titleSpans = append(titleSpans, t.ColorSpan("  closed", theme.Error))
-		}
+		state, color := prState(pr, theme)
+		titleSpans = append(titleSpans, t.ColorSpan("  "+state, color))
 		if pr.Repo != "" {
 			subSpans = append(subSpans, t.ColorSpan(singleLine(pr.Repo), theme.TextMuted))
 		}
@@ -568,7 +565,7 @@ func (a *Aside) buildEmptyReasonSection(b *overviewBuild) []t.Widget {
 			Shortcut: "Ctrl+R",
 			Key:      "ctrl+r",
 		})
-		if len(a.worktrees) > 1 {
+		if a.hasMultipleReviews() {
 			actions = append(actions, shortcutButton{
 				Button:   t.Button{ID: "empty-switch", Label: "Switch review", OnPress: a.openSwitcher, Style: t.Style{ForegroundColor: theme.Text, BackgroundColor: btnBg}},
 				Shortcut: "Ctrl+T",

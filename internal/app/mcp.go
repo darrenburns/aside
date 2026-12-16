@@ -46,7 +46,7 @@ func (s mcpScope) resolve(dir string) (string, error) {
 func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "aside", Version: "0.1.0"}, nil)
 	operations := map[string]string{
-		"open":     "Open a local review. With no base or PR it captures your checkout's work: working changes in a main checkout, or everything since the default branch in a linked worktree (the same review Aside shows for that worktree). Captures an immutable diff snapshot; does not change the checkout. Pass show: true to pull the review up in Aside's UI (reuses a paired pane or spawns one to the right).",
+		"open":     "Open a local review. Pass prs in review order for a set, with show: true to load it in one pane. Returns ordered review summaries for sets. With no base or PR it captures your checkout's work: working changes in a main checkout, or everything since the default branch in a linked worktree (the same review Aside shows for that worktree). Captures an immutable diff snapshot; does not change the checkout. Pass show: true to pull the review up in Aside's UI (reuses a paired pane or spawns one to the right).",
 		"list":     "List this checkout's saved reviews, newest first, with how many submitted threads await an agent (feedback).",
 		"read":     "Read a review's inline threads and the diff of one snapshot (current unless snapshot is given); other snapshots list only their identity. File diffs too large to send are named under omitted: read those files directly. Use exact snapshot ID, path, old/new side, and line numbers from this data when publishing. Without id, reads this checkout's review with the newest pending feedback.",
 		"publish":  "Publish 1–100 findings or explanations atomically. Each annotation needs a stable key for safe retries, an exact snapshot and path, and an anchor: side (\"old\" or \"new\") with start/end for one side, old and new ranges ({start,end}) in one hunk to anchor a change across both sides, or side \"file\" (with no line coordinates) for a whole-file comment. Pass walkthrough ({key, title, summary}) to present the annotations as an ordered reading guide in the exact array order given (with optional short title per annotation); walkthroughs may include explanations, findings, and whole-file stops. Keep walkthroughs concise, high-level, and ordered by data/control flow — explain why and how pieces fit together rather than commenting on every hunk or restating obvious code. Only writes local review data.",
@@ -60,7 +60,7 @@ func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 			repo, err := scope.resolve(input.Repo)
 			if err != nil {
 				// Allow repo-less PR URLs when the server is unbound and no repo was named.
-				if !scope.bound && input.Repo == "" && operation == "open" && isPRURL(input.PR) {
+				if !scope.bound && input.Repo == "" && operation == "open" && (isPRURL(input.PR) || allPRURLs(input.PRs)) {
 					repo, err = "", nil
 				}
 			}

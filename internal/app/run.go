@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -72,7 +73,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	reviewID := flags.String("review", "", "open a saved review ID")
 	base := flags.String("base", "", "compare the merge-base of this ref with --head")
 	head := flags.String("head", "HEAD", "head ref for --base")
-	pr := flags.String("pr", "", "load a PR number or URL using gh (no checkout)")
+	var refs []string
+	bindPRFlags(flags, &refs)
+	savedSet := flags.String("review-set", "", "ordered saved PR review IDs, comma separated (with --review)")
 	sidebar := flags.Bool("sidebar", true, "show the file sidebar")
 	symbols := flags.Bool("show-symbols", true, "show +/- change signs")
 	wrap := flags.Bool("wrap", true, "wrap long code lines")
@@ -92,7 +95,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	ownerHost := flags.String("owner-host", "", "terminal host name for --owner")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+t switch, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n\nKeys: ctrl+p commands, ctrl+t switch, P/N previous/next PR in set, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -132,42 +135,57 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	initial.NerdFontsMode = nfMode
 	initial.HideSidebar, initial.HideChangeSigns, initial.NoWrap, initial.IgnoreWhitespace = !values.SidebarVisible, !values.ShowSymbols, !values.Wrap, values.IgnoreWhitespace
 	var review *Review
+	var set []*Review
+	pr := ""
+	if len(refs) > 0 {
+		pr = refs[0]
+	}
+	if *savedSet != "" && *reviewID == "" {
+		return errors.New("--review-set requires --review")
+	}
+	if pr != "" && (*reviewID != "" || *base != "" || *head != "HEAD") {
+		return errors.New("pass --pr without --review, --base or --head")
+	}
 	fingerprint, jumped := "", ""
 	refreshCachedPR := false
 	standbyStart := false
 	seeds := []string{}
 	if *reviewID != "" {
 		review, err = store.Read(*reviewID)
+		if err == nil && *savedSet != "" {
+			set, err = readSet(store, review, strings.Split(*savedSet, ","))
+		}
+	} else if len(refs) > 1 {
+		set, err = captureSet(store, *repo, refs)
+		if err == nil {
+			review = set[0]
+		}
 	} else {
 		root, rootErr := repoRoot(*repo)
 		if rootErr == nil {
 			seeds = append(seeds, root)
 		}
 		// Inside a repo with nothing named, start where an agent is waiting on you.
-		if rootErr == nil && values.OpenUnread && !explicit["repo"] && *base == "" && *pr == "" {
+		if rootErr == nil && values.OpenUnread && !explicit["repo"] && *base == "" && pr == "" {
 			review, fingerprint, jumped = openNewestUnread(store)
 		}
-		if review == nil && *pr != "" && *base == "" {
+		if review == nil && pr != "" && *base == "" {
 			// Render an already-captured PR immediately, then refresh in the background.
-			if cached := findCachedPR(store, *repo, *pr); cached != nil {
+			if cached := findCachedPR(store, *repo, pr); cached != nil {
 				review = cached
-				fingerprint = cached.Snapshots[cached.Current].Head
 				refreshCachedPR = true
 			}
 		}
 		if review == nil {
-			if rootErr != nil && !explicit["repo"] && *base == "" && *pr == "" {
+			if rootErr != nil && !explicit["repo"] && *base == "" && pr == "" {
 				// Plain `aside` outside a git repository starts in standby and opens
 				// the Reviews switcher once known repos/PRs are scanned.
 				review = standbyReview()
 				standbyStart = true
-			} else if rootErr == nil && *base == "" && *pr == "" && (*head == "" || *head == "HEAD") {
+			} else if rootErr == nil && *base == "" && pr == "" && (*head == "" || *head == "HEAD") {
 				review, fingerprint, err = openLiveReviewWithFingerprint(store, root, defaultLiveSource(root))
 			} else {
-				review, err = openReview(store, *repo, *base, *head, *pr)
-				if err == nil && review.IsPR() {
-					fingerprint = review.Snapshots[review.Current].Head
-				}
+				review, err = openReview(store, *repo, *base, *head, pr)
 			}
 		}
 	}
@@ -177,6 +195,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	t.SetTheme(initial.ThemeName)
 	t.SetNerdFontsEnabled(resolveNerdFontsEnabled(initial.NerdFontsMode, os.Getenv))
 	app := newAside(store, review, initial, true)
+	if len(set) > 0 {
+		app.replaceSet(set)
+		app.syncOverviewLists()
+	}
 	if resolvedCfg := resolveStartupConfigPath(xdg.ConfigHome, *config, false); resolvedCfg.Path != "" {
 		app.configPath = resolvedCfg.Path
 	}
@@ -214,10 +236,14 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		app.owner = HostEndpoint{Host: oHost, Endpoint: *ownerEndpoint}
 		_ = store.SavePaneBinding(oHost, *ownerEndpoint, app.instanceID, app.selfEndpoint.Endpoint)
 	}
-	app.WatchControl(ctx)
+	if review.IsPR() {
+		fingerprint = review.Snapshots[review.Current].Head
+	}
 	app.captured = fingerprint
 	app.async = true
+	app.WatchControl(ctx)
 	app.Watch(ctx)
+	app.watchPRStatus(ctx)
 	if refreshCachedPR {
 		app.refreshPR(true)
 	}
@@ -239,6 +265,7 @@ type ReviewRequest struct {
 	Base        string            `json:"base,omitempty"`
 	Head        string            `json:"head,omitempty"`
 	PR          string            `json:"pr,omitempty"`
+	PRs         []string          `json:"prs,omitempty" jsonschema:"open: ordered PR numbers or URLs for one review set. Use instead of pr. With show this replaces the pane set."`
 	Author      string            `json:"author,omitempty"`
 	Walkthrough *WalkthroughInput `json:"walkthrough,omitempty" jsonschema:"publish: wrap these annotations as an ordered walkthrough in the order given"`
 	Annotations []AnnotationInput `json:"annotations,omitempty"`
@@ -258,36 +285,57 @@ type ReviewRequest struct {
 	Takeover bool   `json:"takeover,omitempty" jsonschema:"open with show: claim pane ownership and switch immediately"`
 }
 
-func recordCurrentHostOwner(store ReviewStore, reviewID string) {
-	if reviewID == "" {
+func recordCurrentHostOwner(store ReviewStore, ids ...string) {
+	if len(ids) == 0 {
 		return
 	}
 	host := resolveTerminalHost(loadHostConfig(xdg.ConfigHome))
 	if self, ok := host.Self(); ok {
-		_ = store.SaveReviewOwner(reviewID, host.Name(), self)
+		_ = store.saveReviewOwners(ids, host.Name(), self)
 	}
 }
 
 func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequest) (any, error) {
+	if input.PRs != nil && operation != "open" {
+		return nil, errors.New("prs is only supported for open")
+	}
 	switch operation {
 	case "open":
+		opts := ShowOptions{Instance: input.Instance, Focus: input.Focus, NewPane: input.NewPane, Takeover: input.Takeover, HostConfig: loadHostConfig(xdg.ConfigHome)}
+		if input.PRs != nil {
+			if input.PR != "" || input.Base != "" || (input.Head != "" && input.Head != "HEAD") {
+				return nil, errors.New("pass prs without pr, base or head")
+			}
+			reviews, err := captureSet(store, repo, input.PRs)
+			if err != nil {
+				return nil, err
+			}
+			result := reviewSetResult{}
+			opts.ReviewSet = reviewIDs(reviews)
+			for _, r := range reviews {
+				result.Reviews = append(result.Reviews, summarizeReview(r))
+			}
+			if input.Show {
+				res := showReviewInUI(context.Background(), store, reviews[0], opts)
+				result.Show = &res
+			} else {
+				recordCurrentHostOwner(store, opts.ReviewSet...)
+			}
+			return result, nil
+		}
 		r, err := openReview(store, repo, input.Base, input.Head, input.PR)
 		if err != nil {
 			return nil, err
 		}
-		recordCurrentHostOwner(store, r.ID)
+		if !input.Show {
+			recordCurrentHostOwner(store, r.ID)
+		}
 		view, err := agentReview(store, r, "", true)
 		if err != nil {
 			return nil, err
 		}
 		if input.Show {
-			res := showReviewInUI(context.Background(), store, r, ShowOptions{
-				Instance:   input.Instance,
-				Focus:      input.Focus,
-				NewPane:    input.NewPane,
-				Takeover:   input.Takeover,
-				HostConfig: loadHostConfig(xdg.ConfigHome),
-			})
+			res := showReviewInUI(context.Background(), store, r, opts)
 			view.Show = &res
 		}
 		return view, nil
@@ -386,7 +434,8 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	flags.StringVar(&req.ID, "id", "", "review ID")
 	flags.StringVar(&req.Base, "base", "", "base ref")
 	flags.StringVar(&req.Head, "head", "HEAD", "head ref")
-	flags.StringVar(&req.PR, "pr", "", "PR number or URL")
+	var refs []string
+	bindPRFlags(flags, &refs)
 	flags.StringVar(&req.Author, "author", "agent", "agent name (\"you\" is reserved for the Aside user)")
 	flags.StringVar(&req.Thread, "thread", "", "thread ID")
 	flags.StringVar(&req.Body, "body", "", "reply body")
@@ -411,6 +460,11 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if len(refs) == 1 {
+		req.PR = refs[0]
+	} else {
+		req.PRs = refs
 	}
 	if *bodyFile != "" {
 		if req.Body != "" {
@@ -459,7 +513,7 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 		// PR URLs and repo-less PR reviews can be used outside a local checkout.
 		allowNoRepo := false
 		if !repoExplicit {
-			if op == "open" && req.PR != "" && isPRURL(req.PR) {
+			if op == "open" && (isPRURL(req.PR) || allPRURLs(req.PRs)) {
 				allowNoRepo = true
 			} else if req.ID != "" && op != "open" && op != "list" {
 				if existing, readErr := store.Read(req.ID); readErr == nil && existing.IsPR() && existing.Repo == "" {
@@ -514,7 +568,8 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 	flags := flag.NewFlagSet("aside show", flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	reviewID := flags.String("id", "", "saved review ID to show")
-	pr := flags.String("pr", "", "PR number or URL to open and show")
+	var refs []string
+	bindPRFlags(flags, &refs)
 	base := flags.String("base", "", "base ref")
 	head := flags.String("head", "HEAD", "head ref")
 	repo := flags.String("repo", ".", "repository")
@@ -539,10 +594,14 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	var r *Review
+	var set []string
+	if len(refs) > 0 && (*reviewID != "" || *base != "" || *head != "HEAD") {
+		return errors.New("pass --pr without --id, --base or --head")
+	}
 	switch {
 	case *reviewID != "":
 		r, err = store.Read(*reviewID)
-	case *pr != "":
+	case len(refs) > 0:
 		repoExplicit := false
 		flags.Visit(func(f *flag.Flag) {
 			if f.Name == "repo" {
@@ -551,12 +610,21 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 		})
 		root, rootErr := repoRoot(*repo)
 		if rootErr != nil {
-			if repoExplicit || !isPRURL(*pr) {
+			if repoExplicit || !allPRURLs(refs) {
 				return rootErr
 			}
 			root = ""
 		}
-		r, err = openReview(store, root, "", "", *pr)
+		if len(refs) == 1 {
+			r, err = openReview(store, root, "", "", refs[0])
+		} else {
+			reviews, err := captureSet(store, root, refs)
+			if err != nil {
+				return err
+			}
+			set = reviewIDs(reviews)
+			r = reviews[0]
+		}
 	default:
 		root, rootErr := repoRoot(*repo)
 		if rootErr != nil {
@@ -568,6 +636,7 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	res := showReviewInUI(context.Background(), store, r, ShowOptions{
+		ReviewSet:  set,
 		Instance:   *instance,
 		Focus:      *focus,
 		NewPane:    *newPane,

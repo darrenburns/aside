@@ -1,14 +1,11 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -16,14 +13,15 @@ import (
 
 // PRMeta identifies a GitHub pull request captured in a Review.
 type PRMeta struct {
-	Owner   string `json:"owner,omitempty"`
-	Repo    string `json:"repo,omitempty"`
-	Number  int    `json:"number,omitempty"`
-	URL     string `json:"url"`
-	BaseRef string `json:"base_ref,omitempty"`
-	HeadRef string `json:"head_ref,omitempty"`
-	State   string `json:"state,omitempty"`
-	Draft   bool   `json:"draft,omitempty"`
+	Details *PRDetails `json:"details,omitempty"`
+	Owner   string     `json:"owner,omitempty"`
+	Repo    string     `json:"repo,omitempty"`
+	Number  int        `json:"number,omitempty"`
+	URL     string     `json:"url"`
+	BaseRef string     `json:"base_ref,omitempty"`
+	HeadRef string     `json:"head_ref,omitempty"`
+	State   string     `json:"state,omitempty"`
+	Draft   bool       `json:"draft,omitempty"`
 }
 
 // IsPR reports whether r tracks a GitHub pull request.
@@ -390,40 +388,7 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	runDir := repo
-	if runDir == "" {
-		runDir = os.TempDir()
-	}
-	run := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "gh", args...)
-		cmd.Dir = runDir
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		data, err := cmd.Output()
-		if err != nil {
-			return nil, fmt.Errorf("gh: %s: %w", strings.TrimSpace(stderr.String()), err)
-		}
-		return data, nil
-	}
-	type metadata struct {
-		Number      int    `json:"number"`
-		BaseRefOid  string `json:"baseRefOid"`
-		HeadRefOid  string `json:"headRefOid"`
-		BaseRefName string `json:"baseRefName"`
-		HeadRefName string `json:"headRefName"`
-		Title       string `json:"title"`
-		URL         string `json:"url"`
-		State       string `json:"state"`
-		IsDraft     bool   `json:"isDraft"`
-	}
-	read := func() (metadata, error) {
-		var m metadata
-		data, err := run("pr", "view", prArg, "--json", "number,baseRefOid,headRefOid,baseRefName,headRefName,title,url,state,isDraft")
-		if err == nil {
-			err = json.Unmarshal(data, &m)
-		}
-		return m, err
-	}
+	read := func() (ghPR, error) { return readGHPR(ctx, repo, prArg, true) }
 	before, err := read()
 	if err != nil {
 		return ReviewSnapshot{}, "", PRMeta{}, err
@@ -432,6 +397,7 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
 		return ReviewSnapshot{}, "", PRMeta{}, errors.New("PR metadata is incomplete")
 	}
 	meta := PRMeta{
+		Details: before.details(started),
 		Number:  before.Number,
 		URL:     before.URL,
 		BaseRef: before.BaseRefName,
@@ -461,7 +427,7 @@ func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {
 			}
 		}
 	}
-	diff, err := run("pr", "diff", prArg, "--color", "never")
+	diff, err := runGH(ctx, repo, "pr", "diff", prArg, "--color", "never")
 	if err != nil {
 		return ReviewSnapshot{}, "", PRMeta{}, err
 	}

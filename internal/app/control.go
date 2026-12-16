@@ -31,6 +31,7 @@ type ShowResult struct {
 
 // ShowOptions controls how showReviewInUI routes a review to the UI.
 type ShowOptions struct {
+	ReviewSet  []string
 	Instance   string // Explicit --instance / ASIDE_INSTANCE override.
 	Focus      bool
 	NewPane    bool
@@ -76,12 +77,13 @@ type bindingsFile struct {
 }
 
 type controlRequest struct {
-	Op             string `json:"op"` // show, ping, pair
-	ReviewID       string `json:"review_id,omitempty"`
-	CallerHost     string `json:"caller_host,omitempty"`
-	CallerEndpoint string `json:"caller_endpoint,omitempty"`
-	Force          bool   `json:"force,omitempty"`
-	Takeover       bool   `json:"takeover,omitempty"`
+	ReviewSet      []string `json:"review_set,omitempty"`
+	Op             string   `json:"op"` // show, ping, pair
+	ReviewID       string   `json:"review_id,omitempty"`
+	CallerHost     string   `json:"caller_host,omitempty"`
+	CallerEndpoint string   `json:"caller_endpoint,omitempty"`
+	Force          bool     `json:"force,omitempty"`
+	Takeover       bool     `json:"takeover,omitempty"`
 }
 
 type controlResponse struct {
@@ -187,14 +189,19 @@ func (s ReviewStore) DeletePaneBinding(host, agentEndpoint string) error {
 }
 
 func (s ReviewStore) SaveReviewOwner(reviewID, host, agentEndpoint string) error {
-	if !reviewIDPattern.MatchString(reviewID) || host == "" || agentEndpoint == "" {
+	return s.saveReviewOwners([]string{reviewID}, host, agentEndpoint)
+}
+
+func (s ReviewStore) saveReviewOwners(ids []string, host, endpoint string) error {
+	if host == "" || endpoint == "" {
 		return nil
 	}
 	return s.updateBindings(func(b *bindingsFile) {
-		b.Reviews[reviewID] = reviewOwnerBinding{
-			Host:          host,
-			AgentEndpoint: agentEndpoint,
-			Updated:       time.Now().UTC(),
+		owner := reviewOwnerBinding{Host: host, AgentEndpoint: endpoint, Updated: time.Now().UTC()}
+		for _, id := range ids {
+			if reviewIDPattern.MatchString(id) {
+				b.Reviews[id] = owner
+			}
 		}
 	})
 }
@@ -451,12 +458,13 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 	}
 	self, hasSelf := host.Self()
 	if hasSelf {
-		_ = store.SaveReviewOwner(r.ID, host.Name(), self)
+		opts.recordOwners(store, r.ID, host.Name(), self)
 	}
 
 	tryInstance := func(inst discoveredInstance, takeover bool) (ShowResult, bool) {
 		req := controlRequest{
 			Op:             "show",
+			ReviewSet:      opts.ReviewSet,
 			ReviewID:       r.ID,
 			CallerHost:     host.Name(),
 			CallerEndpoint: self,
@@ -567,6 +575,9 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 					// is already owned by us, its previous owner left the tab, or --takeover.
 					ownerAliveInTab := inst.info.OwnerEndpoint != "" && siblingSet[inst.info.OwnerEndpoint]
 					claim := opts.Takeover || inst.info.OwnerEndpoint == "" || inst.info.OwnerEndpoint == self || !ownerAliveInTab
+					if !claim && r.IsPR() {
+						continue
+					}
 					if out, ok := tryInstance(inst, claim); ok {
 						return out
 					}
@@ -621,10 +632,7 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 	}
 
 	// 5. Spawn a sibling Aside to the right via TerminalHost.
-	argv := []string{asideExecutable(opts.AsideBin), "--review", r.ID}
-	if targetInstance != "" {
-		argv = append(argv, "--instance", targetInstance)
-	}
+	argv := opts.launchArgs(r.ID, targetInstance)
 	if hasSelf {
 		argv = append(argv, "--owner", self, "--owner-host", host.Name())
 	}
@@ -700,8 +708,12 @@ func tryActiveHCTab(
 		}
 		ownerAliveInTab := inst.info.OwnerEndpoint != "" && siblingSet[inst.info.OwnerEndpoint]
 		claim := anchorEndpoint != "" && (opts.Takeover || inst.info.OwnerEndpoint == "" || inst.info.OwnerEndpoint == anchorEndpoint || !ownerAliveInTab)
+		if !claim && anchorEndpoint != "" && r.IsPR() {
+			continue
+		}
 		req := controlRequest{
 			Op:             "show",
+			ReviewSet:      opts.ReviewSet,
 			ReviewID:       r.ID,
 			CallerHost:     "hc",
 			CallerEndpoint: anchorEndpoint,
@@ -717,7 +729,7 @@ func tryActiveHCTab(
 			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: resp.Error}, true
 		}
 		if anchorEndpoint != "" {
-			_ = store.SaveReviewOwner(r.ID, "hc", anchorEndpoint)
+			opts.recordOwners(store, r.ID, "hc", anchorEndpoint)
 			if claim {
 				_ = store.SavePaneBinding("hc", anchorEndpoint, resp.InstanceID, resp.Endpoint)
 			}
@@ -739,12 +751,9 @@ func tryActiveHCTab(
 	if paneID == "" {
 		return ShowResult{}, false
 	}
-	argv := []string{asideExecutable(opts.AsideBin), "--review", r.ID}
-	if targetInstance != "" {
-		argv = append(argv, "--instance", targetInstance)
-	}
+	argv := opts.launchArgs(r.ID, targetInstance)
 	if anchorEndpoint != "" {
-		_ = store.SaveReviewOwner(r.ID, "hc", anchorEndpoint)
+		opts.recordOwners(store, r.ID, "hc", anchorEndpoint)
 		argv = append(argv, "--owner", anchorEndpoint, "--owner-host", "hc")
 	}
 	endpoint, err := tabHost.SpawnRightPane(ctx, paneID, argv, opts.Focus)
@@ -766,4 +775,23 @@ func tryActiveHCTab(
 		InstanceID: targetInstance,
 		Focused:    opts.Focus,
 	}, true
+}
+
+func (o ShowOptions) launchArgs(id, instance string) []string {
+	argv := []string{asideExecutable(o.AsideBin), "--review", id}
+	if len(o.ReviewSet) > 0 {
+		argv = append(argv, "--review-set", strings.Join(o.ReviewSet, ","))
+	}
+	if instance != "" {
+		argv = append(argv, "--instance", instance)
+	}
+	return argv
+}
+
+func (o ShowOptions) recordOwners(store ReviewStore, id, host, endpoint string) {
+	ids := o.ReviewSet
+	if len(ids) == 0 {
+		ids = []string{id}
+	}
+	_ = store.saveReviewOwners(ids, host, endpoint)
 }

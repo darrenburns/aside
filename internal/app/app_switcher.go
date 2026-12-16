@@ -9,19 +9,23 @@ import (
 
 const switcherID = "aside-switcher"
 
-// The worktree switcher lists what needs you first, newest message first, then
-// other worktrees by recency, so Ctrl+T Enter goes straight to the next worktree
-// with agent activity. Your branches without a worktree follow, newest started first.
+func (a *Aside) hasMultipleReviews() bool {
+	return len(a.reviewSet) > 1 || len(a.worktrees) > 1
+}
+
+// The current set keeps its review order above saved PRs and checkouts.
+// Without a set the scanner's unread-first order remains the default.
 func (a *Aside) openSwitcher() {
 	if a.palette.Visible.Peek() {
 		return
 	}
 	a.deactivateJump()
+	a.openSwitcherOnReady = false
 	if a.switcher.Visible.Peek() {
 		a.switcher.Close()
 		return
 	}
-	if len(a.worktrees) == 0 {
+	if a.worktreesLoaded && len(a.worktrees) == 0 && len(a.reviewSet) == 0 {
 		a.notifyInfo("No saved reviews or known repos yet — run aside in a repo or with --pr <url>")
 		return
 	}
@@ -31,7 +35,7 @@ func (a *Aside) openSwitcher() {
 }
 func (a *Aside) switcherItems() []t.CommandPaletteItem {
 	items := make([]t.CommandPaletteItem, 0, len(a.worktrees))
-	for _, e := range a.worktrees {
+	add := func(e worktreeEntry) {
 		label := e.Project
 		if !e.Main {
 			label += " / " + e.Name()
@@ -40,11 +44,65 @@ func (a *Aside) switcherItems() []t.CommandPaletteItem {
 		if e.IsPR() && e.PRTitle != "" {
 			filter += " " + e.PRTitle
 		}
-		items = append(items, t.CommandPaletteItem{Label: singleLine(label), FilterText: singleLine(filter), Data: e, Action: func() {
-			a.switcher.SetNextFocusIDOnClose(viewerScrollID)
-			a.switcher.Close()
-			a.switchWorktree(e)
-		}})
+		items = append(items, t.CommandPaletteItem{
+			Current: len(a.reviewSet) > 1 && e.ReviewID == a.review.ID,
+			Label:   singleLine(label), FilterText: singleLine(filter), Data: e,
+			Action: func() {
+				focus := viewerScrollID
+				if w := a.workspaces[e.ReviewID]; w != nil {
+					if w.editing.Peek() {
+						focus = editorID
+					} else if w.filtering.Peek() {
+						focus = filterID
+					}
+				}
+				a.switcher.SetNextFocusIDOnClose(focus)
+				a.switcher.Close()
+				a.switchWorktree(e)
+			},
+		})
+	}
+	grouped := len(a.reviewSet) > 1
+	if grouped {
+		items = append(items, t.CommandPaletteItem{Divider: "Review set"})
+		for _, e := range a.setEntries() {
+			add(e)
+		}
+		for _, pr := range []bool{true, false} {
+			started := false
+			for _, e := range a.worktrees {
+				if e.IsPR() != pr || a.memberIndex(e.ReviewID) >= 0 {
+					continue
+				}
+				if !started {
+					label := "Branches and worktrees"
+					if pr {
+						label = "Recent PRs"
+					}
+					items = append(items, t.CommandPaletteItem{Divider: label})
+					started = true
+				}
+				add(e)
+			}
+		}
+	} else {
+		found := false
+		for _, e := range a.worktrees {
+			add(e)
+			if a.memberIndex(e.ReviewID) >= 0 {
+				found = true
+			}
+		}
+		if !found && len(a.reviewSet) == 1 {
+			add(a.reviewSet[0])
+		}
+	}
+	if len(items) == 0 {
+		label := "Discovering reviews…"
+		if a.worktreesLoaded {
+			label = "No saved reviews or known repositories"
+		}
+		items = append(items, t.CommandPaletteItem{Label: label, Disabled: true})
 	}
 	return items
 }
@@ -68,7 +126,14 @@ func relativeAge(then, now time.Time) string {
 func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem, bool, t.MatchResult) t.Widget {
 	now := time.Now()
 	return func(item t.CommandPaletteItem, active bool, match t.MatchResult) t.Widget {
+		if item.IsDivider() {
+			return t.Text{Content: " " + item.Divider, Style: t.Style{Bold: true, ForegroundColor: theme.Primary}}
+		}
+		if item.Disabled {
+			return t.Text{Content: " " + item.Label, Style: t.Style{ForegroundColor: theme.TextMuted}}
+		}
 		e, _ := item.Data.(worktreeEntry)
+		e.PR = a.prStatus(e.ReviewID, e.PR)
 		text, muted, accent, warn := theme.Text, theme.TextMuted, theme.Accent, theme.Warning
 		row := t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}
 		if active {
@@ -114,12 +179,20 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 		switch {
 		case e.Removed:
 			status = append(status, t.ColorSpan("removed", muted))
-		case e.PRClosed():
-			state := "closed"
-			if e.PR != nil && e.PR.State == "MERGED" {
-				state = "merged"
+		case e.PR != nil:
+			status = a.prSpans(e.ReviewID, e.PR, theme, a.termWidth.Get() < 58)
+			if e.Unread > 0 && a.termWidth.Get() >= 72 {
+				status = append(status, t.ColorSpan(fmt.Sprintf("  %d new", e.Unread), accent))
 			}
-			status = append(status, t.ColorSpan(state, muted))
+			if e.PR.Draft && !e.PRClosed() {
+				status[0].Text = "draft PR"
+			}
+			if active {
+				status = cursorSpans(status, theme)
+			}
+			if e.ReviewID == a.review.ID {
+				mark, markColor = "▸", accent
+			}
 		case e.ReviewID == a.review.ID:
 			status = append(status, t.ColorSpan("current", muted))
 		case e.Unread > 0:
@@ -129,13 +202,7 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 		case a.stale(e):
 			status = append(status, t.ColorSpan("changed", warn))
 		case e.IsPR():
-			tag := "PR"
-			if e.PR != nil && e.PR.Draft {
-				tag = "draft PR"
-			} else if e.PR != nil && e.PR.State != "" && e.PR.State != "OPEN" {
-				tag = e.PR.State
-			}
-			status = append(status, t.ColorSpan(tag, muted))
+			status = append(status, t.ColorSpan("PR", muted))
 		case e.BranchOnly():
 			status = append(status, t.ColorSpan("no worktree", muted))
 		}

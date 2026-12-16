@@ -14,7 +14,8 @@ go install github.com/darrenburns/aside/cmd/aside@latest
 
 # 2. Connect Claude Code (once, for every project)
 claude mcp add --scope user --transport stdio aside -- "$(which aside)" mcp
-ln -s "$PWD/skills/aside-review" ~/.claude/skills/aside-review   # from a clone
+curl -fsSL --create-dirs https://raw.githubusercontent.com/darrenburns/aside/main/skills/aside-review/SKILL.md \
+  -o "$HOME/.claude/skills/aside-review/SKILL.md"
 
 # 3. Open in a project
 cd /path/to/project && aside
@@ -29,6 +30,19 @@ Then:
 
 You can also ask the agent to start: “Use `aside-review` to review PR 123 and publish findings inline.”
 
+### Updating Claude Code
+
+The Aside binary and the [Claude Code skill](skills/aside-review/SKILL.md) update separately. After updating Aside on each machine, repeat the `curl` command above to refresh the skill. If you linked the skill to a clone, run `git pull --ff-only` in that clone instead.
+
+Restart Claude Code so it launches the new Aside MCP server. Check `/skills` for `aside-review` and `/mcp` for `aside`. The existing MCP registration works as long as the binary stays at the same path.
+
+If you keep an Aside clone, you can link the skill once from the root of that clone on a fresh install.
+
+```sh
+mkdir -p "$HOME/.claude/skills"
+ln -s "$PWD/skills/aside-review" "$HOME/.claude/skills/aside-review"
+```
+
 ## What to open
 
 ```sh
@@ -36,10 +50,25 @@ aside                               # newest unread review, or current directory
 aside --repo /path/to/project       # a specific checkout
 aside --base main --head feature    # branch diff from merge base
 aside --pr 123                      # GitHub PR via authenticated gh (no checkout)
+aside --pr 123 --pr 124 --pr 125    # a stack in review order
 aside --review REVIEW_ID            # a saved review
 ```
 
-A main checkout shows working changes (staged, unstaged, untracked); a linked worktree shows all branch changes since the default branch. Press `Ctrl+T` to switch across projects, worktrees, branches, and PRs, with unread agent replies first.
+A main checkout shows working changes (staged, unstaged, untracked); a linked worktree shows all branch changes since the default branch. Click the title or press `Ctrl+T` to search saved PRs, worktrees and branches across projects. Saved PRs are available while Aside discovers local worktrees.
+
+### Review sets
+
+Ask your agent to load a stack in one pane. For example, to review #123 first, followed by #124 and #125, run this from the repository.
+
+```sh
+aside review open --pr 123 --pr 124 --pr 125 --show
+```
+
+The same order works with `aside show` or MCP `aside_open` using `{"repo":"/abs/path","prs":["123","124","125"],"show":true}`. Full PR URLs also work. An explicit set replaces the pane’s list. Individual PRs sent to that pane join the end, and refreshing a member keeps its position. Other saved reviews stay in the switcher. A set lasts for the pane session. Snapshots, saved drafts and conversations remain in the local store after it closes.
+
+Use **P / N** or **‹ / ›** to cycle through the set, including merged PRs. Click the counter or press `Ctrl+T` to pick a PR directly. Each keeps its own position and editor. If you’re already reading an open PR or composing, a new request can queue without moving you.
+
+Click the PR state in the header to see the GitHub description, branch, review decision, merge status and checks. **✓** counts successful checks, **◷** pending and **✗** failed. A full page of 100 checks is marked partial. Aside uses authenticated `gh` to check the active PR about once a minute and other open set members less often. It skips closed and merged PRs. A newer head is flagged without replacing the displayed diff. Press `Ctrl+R` to recapture it.
 
 ## Keys
 
@@ -49,6 +78,7 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 | --- | --- |
 | `j` / `k`, `Enter` / `Esc` | Next/prev hunk; toggle line cursor (`Shift+↑/↓` extends selection) |
 | `%` | Jump between matching lines in a moved block |
+| `P` / `N` | Previous / next PR in the pane’s review set |
 | `n` / `p` / `u`, `/`, `a` | Next/prev/unseen file, filter files, toggle all/changed files |
 | `c` / `C`, `[` / `]`, `T`, `e`, `x` | Comment on lines / whole file, prev/next thread or step, Walkthrough/Comments tab, reply/edit, resolve/done/discard |
 | `f`, `Ctrl+R`, `s` | Submit feedback, recapture changes, compare with previous snapshot |

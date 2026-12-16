@@ -50,7 +50,7 @@ type overviewRow struct {
 // overviewLists holds the state of the card's row lists. Their rows derive from
 // review, file, and worktree state, so bump() refreshes them in handlers.
 type overviewLists struct {
-	walkthrough, attention, files, elsewhere, contents, comments *t.ListState[overviewRow]
+	walkthrough, attention, files, members, elsewhere, contents, comments *t.ListState[overviewRow]
 }
 
 func newOverviewLists() overviewLists {
@@ -58,6 +58,7 @@ func newOverviewLists() overviewLists {
 		walkthrough: t.NewListState[overviewRow](nil),
 		attention:   t.NewListState[overviewRow](nil),
 		files:       t.NewListState[overviewRow](nil),
+		members:     t.NewListState[overviewRow](nil),
 		elsewhere:   t.NewListState[overviewRow](nil),
 		contents:    t.NewListState[overviewRow](nil),
 		comments:    t.NewListState[overviewRow](nil),
@@ -68,7 +69,7 @@ func (a *Aside) syncOverviewLists() {
 	if a.overview.attention == nil || a.workspace == nil || a.review == nil {
 		return
 	}
-	var walkthrough, attention, files, elsewhere, contents, comments []overviewRow
+	var walkthrough, attention, files, members, elsewhere, contents, comments []overviewRow
 	if a.showingOverview() && !a.standby() {
 		if a.activeDir != "" {
 			contents = a.dirContentRows(a.activeDir)
@@ -77,12 +78,18 @@ func (a *Aside) syncOverviewLists() {
 			walkthrough = a.walkthroughOverviewRows()
 			attention = a.attentionRows()
 			files = a.notableFileRows()
+			if a.inReviewSet() {
+				for _, e := range a.setEntries() {
+					members = append(members, overviewRow{kind: overviewWorktreeRow, worktree: e})
+				}
+			}
 			elsewhere = a.elsewhereRows(len(a.paths) == 0)
 		}
 	}
 	setOverviewRows(a.overview.walkthrough, walkthrough)
 	setOverviewRows(a.overview.attention, attention)
 	setOverviewRows(a.overview.files, files)
+	setOverviewRows(a.overview.members, members)
 	setOverviewRows(a.overview.elsewhere, elsewhere)
 	setOverviewRows(a.overview.contents, contents)
 	setOverviewRows(a.overview.comments, comments)
@@ -218,7 +225,7 @@ func (a *Aside) notableFileRows() []overviewRow {
 func (a *Aside) elsewhereRows(includeQuiet bool) []overviewRow {
 	var rows []overviewRow
 	for _, e := range a.worktrees {
-		if e.ReviewID == a.review.ID || e.Removed || e.PRClosed() {
+		if e.ReviewID == a.review.ID || e.Removed || e.PRClosed() || (a.inReviewSet() && a.memberIndex(e.ReviewID) >= 0) {
 			continue
 		}
 		urgent := e.Unread > 0 || e.Unviewed || a.stale(e)
@@ -525,7 +532,7 @@ func (a *Aside) overviewListSection(b *overviewBuild, name, heading string, stat
 	id := overviewFocusPrefix + name
 	b.nav.lists[id] = state
 	selectLabel := "open"
-	if name == "elsewhere" {
+	if name == "elsewhere" || name == "members" {
 		selectLabel = "switch"
 	}
 	list := overviewList{
@@ -799,6 +806,20 @@ func overviewChangeSpans(cc fileCommentCount, add, del, maxChurn int, wide bool,
 }
 
 func (a *Aside) overviewWorktreeSpans(e worktreeEntry, theme t.ThemeData) (left, right []t.Span) {
+	if a.inReviewSet() && a.memberIndex(e.ReviewID) >= 0 && e.PR != nil {
+		mark, color := "  ", theme.Text
+		if e.ReviewID == a.review.ID {
+			mark, color = "▸ ", theme.Primary
+		} else if e.Unread > 0 || e.Unviewed {
+			mark = "● "
+		}
+		label := e.Name()
+		if e.Project != a.review.PR.Repo {
+			label = e.Project + " / " + label
+		}
+		left = []t.Span{t.ColorSpan(mark+singleLine(label), color), t.ColorSpan("  "+singleLine(e.PRTitle), theme.TextMuted)}
+		return left, a.prSpans(e.ReviewID, a.prStatus(e.ReviewID, e.PR), theme, a.viewerWidth.Get() < 46)
+	}
 	mark, markColor := "·", theme.TextMuted
 	statusText, statusColor := "", theme.TextMuted
 	switch {

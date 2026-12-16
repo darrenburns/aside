@@ -49,16 +49,27 @@ type ReviewSummary struct {
 func summarizeReviews(reviews []*Review) []ReviewSummary {
 	summaries := make([]ReviewSummary, 0, len(reviews))
 	for _, r := range reviews {
-		submitted := 0
-		for _, thread := range r.Threads {
-			if thread.Submitted {
-				submitted++
-			}
-		}
-		summaries = append(summaries, ReviewSummary{ID: r.ID, Title: r.Title, Source: r.Source, PR: r.PR, Current: r.Current, Snapshots: len(r.Snapshots), Revision: r.Revision, Updated: r.Updated, Threads: submitted, Feedback: len(userFeedback(r, 0))})
+		summaries = append(summaries, summarizeReview(r))
 	}
 	sort.SliceStable(summaries, func(i, j int) bool { return summaries[i].Updated.After(summaries[j].Updated) })
 	return summaries
+}
+
+func summarizeReview(r *Review) ReviewSummary {
+	submitted := 0
+	for _, thread := range r.Threads {
+		if thread.Submitted {
+			submitted++
+		}
+	}
+	pr := r.PR
+	if pr != nil {
+		// Keep potentially long descriptions out of list and set responses.
+		meta := *pr
+		meta.Details = nil
+		pr = &meta
+	}
+	return ReviewSummary{ID: r.ID, Title: r.Title, Source: r.Source, PR: pr, Current: r.Current, Snapshots: len(r.Snapshots), Revision: r.Revision, Updated: r.Updated, Threads: submitted, Feedback: len(userFeedback(r, 0))}
 }
 
 // agentReview is what agents see of a review: submitted threads, and the diff

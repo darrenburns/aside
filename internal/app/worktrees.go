@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ type worktreeEntry struct {
 	PR          *PRMeta
 	PRTitle     string
 	Unread      int
-	Unviewed    bool // PR review or its latest snapshot has not been opened yet.
+	Unviewed    bool      // PR review or its latest snapshot has not been opened yet.
 	Waiting     time.Time // When the newest unread agent activity arrived.
 	Activity    time.Time
 	Fingerprint string
@@ -495,16 +496,8 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		if st.Archived && id != current {
 			continue
 		}
-		project := "PR"
-		branch := ""
-		if r.PR != nil && r.PR.Repo != "" {
-			project = r.PR.Repo
-		} else if r.Repo != "" {
-			project = filepath.Base(r.Repo)
-		}
-		if r.PR != nil {
-			branch = r.PR.HeadRef
-		}
+		e := prEntry(r, indexed.head)
+		branch := e.Branch
 		fingerprint := indexed.head
 		// Detect bare `git push` locally (<2ms, read-only) so `◌ Out of date` lights
 		// up even when an agent forgot to refresh Aside after pushing.
@@ -523,16 +516,8 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 				unviewed = true
 			}
 		}
-		e := worktreeEntry{
-			Worktree:    Worktree{Path: r.Repo, Head: indexed.head, Branch: branch},
-			Project:     project,
-			Source:      r.Source,
-			ReviewID:    id,
-			PR:          r.PR,
-			PRTitle:     r.Title,
-			Unviewed:    unviewed,
-			Fingerprint: fingerprint,
-		}
+		e.Unviewed = unviewed
+		e.Fingerprint = fingerprint
 		withReview(&e)
 		if e.Unviewed && e.Waiting.IsZero() {
 			e.Waiting = r.Updated
@@ -609,6 +594,20 @@ func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string)
 func (a *Aside) WatchWorktrees(ctx context.Context, seeds []string) {
 	scanner := newWorktreeScanner(a.store, seeds)
 	go func() {
+		// Publish saved PRs before any Git commands, including family discovery.
+		scanner.indexReviews()
+		var saved []worktreeEntry
+		states := a.store.LoadAllReviewUIStates()
+		current := *a.watchedID.Load()
+		for id, idx := range scanner.reviews {
+			if idx.review.IsPR() && (!states[id].Archived || id == current) {
+				saved = append(saved, prEntry(idx.review, idx.head))
+			}
+		}
+		if len(saved) > 0 {
+			sortWorktrees(saved, current)
+			t.Dispatch(func() { a.setWorktrees(saved) })
+		}
 		var lastEntries []worktreeEntry
 		var lastCurrent string
 		dispatched := false
@@ -677,9 +676,9 @@ func (a *Aside) setWorktrees(entries []worktreeEntry) {
 	if changed {
 		a.worktrees = entries
 		a.syncOverviewLists()
-		if a.switcher.Visible.Peek() {
-			a.switcher.SetItems(a.switcherItems())
-		}
+	}
+	if (changed || firstScan) && a.switcher.Visible.Peek() {
+		a.switcher.SetItems(a.switcherItems())
 	}
 	if a.openSwitcherOnReady && firstScan {
 		a.openSwitcherOnReady = false
@@ -710,12 +709,22 @@ func (a *Aside) currentWorktree() (worktreeEntry, bool) {
 // stale reports that the active worktree changed since its snapshot.
 func (a *Aside) stale(e worktreeEntry) bool {
 	w := a.workspaces[e.ReviewID]
-
+	if e.PR != nil && a.prHeadChanged(e.ReviewID, e.PR, e.Head) {
+		return true
+	}
 	return w != nil && w.captured != "" && e.Fingerprint != "" && w.captured != e.Fingerprint
 }
 
-// activeStale reports that the worktree on screen changed since its snapshot.
+func (a *Aside) prHeadChanged(id string, pr *PRMeta, head string) bool {
+	live := a.livePRs[id]
+	return live.head != "" && live.head != head && (pr.Details == nil || live.checked.After(pr.Details.CheckedAt))
+}
+
+// activeStale reports that the worktree or PR on screen changed since its snapshot.
 func (a *Aside) activeStale() bool {
+	if r := a.review; r != nil && r.PR != nil && a.prHeadChanged(r.ID, r.PR, r.Snapshots[r.Current].Head) {
+		return true
+	}
 	e, ok := a.currentWorktree()
 	return ok && e.ReviewID == a.review.ID && a.stale(e)
 }
@@ -745,6 +754,9 @@ func (a *Aside) archiveCurrentReview() {
 		return
 	}
 	id := a.review.ID
+	if i := a.memberIndex(id); i >= 0 {
+		a.reviewSet = slices.Delete(a.reviewSet, i, i+1)
+	}
 	_ = a.store.UpdateReviewUIState(id, func(st *reviewUIState) {
 		st.Archived = true
 	})

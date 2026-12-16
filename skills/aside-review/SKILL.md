@@ -1,6 +1,6 @@
 ---
 name: aside-review
-description: Publish inline code reviews, ordered walkthroughs, or bug explanations in Aside, and read or address submitted Aside feedback. Use when asked to review or walk through changes in Aside, open a PR in Aside, or respond to Aside feedback.
+description: Publish inline code reviews, ordered walkthroughs, or bug explanations in Aside, and read or address submitted Aside feedback. Use when asked to review or walk through changes in Aside, load a PR or stack of PRs into Aside, or respond to Aside feedback.
 ---
 
 # Aside review
@@ -48,6 +48,12 @@ When you open or update a GitHub pull request for the user to review locally in 
 1. Immediately after `gh pr create` or pushing a round of fixes, pull the PR up in Aside with `aside_open` (`{"repo":"/abs/path","pr":"123","show":true}`) or `aside review open --pr 123 --show`. Passing `show` refreshes Aside's local snapshot and routes the PR into the user's paired Aside pane (or spawns one to the right in the same tab) without checking out branches or posting anything to GitHub.
 2. When the user submits feedback (`f`), Aside wakes your session (via an active `aside review wait` or your terminal host) with the review ID and revision cursor. Read the submitted batch with `aside_feedback` (or `aside review feedback --id REVIEW_ID --since REVISION`), apply the requested changes locally, reply to each thread with `aside_reply` and mark it `addressed` with `aside_status`, push the updated branch, and call `aside_open` with `show: true` again so Aside updates to the next round.
 3. Keep all review comments strictly local to Aside. Never post review replies or comments to GitHub unless the user explicitly asks to publish them.
+
+### Related or stacked PRs
+
+When asked to load several PRs into Aside, send one ordered set to one pane. Put the base PR first and each dependent PR after its parent. Use `aside_open` with `{"repo":"/abs/path","prs":["123","124","125"],"show":true}` or `aside review open --repo /abs/path --pr 123 --pr 124 --pr 125 --show`. Use full URLs for PRs in other repositories.
+
+The response lists review summaries in that order. Use each review’s own `id` with `aside_read` to get its diff and with feedback, wait and publish calls. Check `show.action` before reporting success. A queued review is available through the counter or Ctrl+T. Leave the reviewer’s position intact. If you push fixes to one PR, send just that `pr` with `show: true` to refresh it in place. A new `prs` list replaces the set, so send the whole intended order when regrouping.
 
 ### Optional Claude Code `PostToolUse` hook
 
