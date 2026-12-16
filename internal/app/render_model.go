@@ -19,6 +19,9 @@ const (
 	RenderedLineAdd
 	RenderedLineRemove
 	RenderedLineMeta
+	// Palette only. Source lines keep their add/remove kind.
+	renderedLineMoved
+	renderedLineMovedHover
 )
 
 // TokenRole is a semantic token role used to map to theme styles.
@@ -35,6 +38,7 @@ const (
 	TokenRoleDiffFileHeader
 	TokenRoleDiffHunkHeader
 	TokenRoleDiffMeta
+	TokenRoleDiffMove
 	TokenRoleSyntaxPlain
 	TokenRoleSyntaxKeyword
 	TokenRoleSyntaxType
@@ -91,6 +95,7 @@ type RenderedSegment struct {
 
 // RenderedDiffLine is a single display line in the custom diff viewer.
 type RenderedDiffLine struct {
+	Move         *movedBlock
 	Kind         RenderedLineKind
 	OldLine      int
 	NewLine      int
@@ -103,6 +108,7 @@ type RenderedDiffLine struct {
 
 // RenderedFile is the display model for one file diff.
 type RenderedFile struct {
+	moveHunks       moveHunks
 	Title           string
 	Lines           []RenderedDiffLine
 	OldNumWidth     int
@@ -112,6 +118,7 @@ type RenderedFile struct {
 
 // RenderedSideCell is one side of a side-by-side row.
 type RenderedSideCell struct {
+	Move         *movedBlock
 	Kind         RenderedLineKind
 	LineNumber   int
 	Prefix       string
@@ -129,6 +136,7 @@ type SideBySideRenderedRow struct {
 
 // SideBySideRenderedFile is the display model for one file in side-by-side mode.
 type SideBySideRenderedFile struct {
+	moveHunks            moveHunks
 	Title                string
 	Rows                 []SideBySideRenderedRow
 	LeftNumWidth         int
@@ -147,12 +155,13 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 	if file == nil {
 		return nil, nil
 	}
-	var lexer chroma.Lexer
-	if syntax != nil {
-		lexer = syntax.lexer
-	} else {
-		lexer = chooseLexer(file)
+	if syntax == nil {
+		syntax = &fileSyntax{lexer: chooseLexer(file)}
 	}
+	return renderDiffPair(file, intralineEnabled, syntax, detectMoves(file, lexerName(syntax.lexer)))
+}
+
+func renderDiffPair(file *DiffFile, intralineEnabled bool, syntax *fileSyntax, moves map[*DiffLine]*movedBlock) (*RenderedFile, *SideBySideRenderedFile) {
 	totalLines := len(file.Headers)
 	for i := range file.Hunks {
 		totalLines += len(file.Hunks[i].Lines) + 1
@@ -160,7 +169,12 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 	lines := make([]RenderedDiffLine, 0, totalLines)
 	rows := make([]SideBySideRenderedRow, 0, totalLines)
 
+	var unifiedHunks, splitHunks moveHunks
 	for _, hunk := range file.Hunks {
+		if len(moves) > 0 {
+			unifiedHunks = append(unifiedHunks, len(lines))
+			splitHunks = append(splitHunks, len(rows))
+		}
 		header := newRenderedLine(
 			RenderedLineHunkHeader,
 			0,
@@ -173,7 +187,7 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 		headerCopy := header
 		rows = append(rows, SideBySideRenderedRow{Shared: &headerCopy})
 
-		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled, syntax)
+		blocks := buildHunkRenderBlocks(hunk, syntax.lexer, syntax, moves)
 		for _, block := range blocks {
 			if block.Shared != nil {
 				lines = append(lines, *block.Shared)
@@ -193,27 +207,28 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 				continue
 			}
 
-			lines = append(lines, block.Removes...)
-			lines = append(lines, block.Adds...)
-
-			if len(block.Removes) > 0 {
-				rowCount := max(len(block.Removes), len(block.Adds))
-				for pairIdx := 0; pairIdx < rowCount; pairIdx++ {
-					row := SideBySideRenderedRow{}
-					if pairIdx < len(block.Removes) {
-						row.Left = leftCellFromRenderedLine(block.Removes[pairIdx])
+			// Intraline marks use the same pairs that the split layout shows.
+			// Append to the unified view in the original patch order.
+			old, added := block.Removes, block.Adds
+			for len(old) > 0 || len(added) > 0 {
+				n, m := splitChangeRun(old, added)
+				if intralineEnabled && n > 0 && m > 0 && old[0].Move == nil {
+					markIntralinePairedLines(old[:n], added[:m])
+				}
+				for i := 0; i < max(n, m); i++ {
+					var row SideBySideRenderedRow
+					if i < n {
+						row.Left = leftCellFromRenderedLine(old[i])
 					}
-					if pairIdx < len(block.Adds) {
-						row.Right = rightCellFromRenderedLine(block.Adds[pairIdx])
+					if i < m {
+						row.Right = rightCellFromRenderedLine(added[i])
 					}
 					rows = append(rows, row)
 				}
-				continue
+				old, added = old[n:], added[m:]
 			}
-
-			for _, addLine := range block.Adds {
-				rows = append(rows, SideBySideRenderedRow{Right: rightCellFromRenderedLine(addLine)})
-			}
+			lines = append(lines, block.Removes...)
+			lines = append(lines, block.Adds...)
 		}
 	}
 
@@ -242,6 +257,7 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 		}
 	}
 	unified := &RenderedFile{
+		moveHunks:       unifiedHunks,
 		Title:           file.DisplayPath,
 		Lines:           lines,
 		OldNumWidth:     oldWidth,
@@ -251,6 +267,7 @@ func buildRenderedPairWithSyntax(file *DiffFile, intralineEnabled bool, syntax *
 
 	leftNumWidth, rightNumWidth, leftMax, rightMax := sideBySideMetrics(rows)
 	split := &SideBySideRenderedFile{
+		moveHunks:            splitHunks,
 		Title:                file.DisplayPath,
 		Rows:                 rows,
 		LeftNumWidth:         leftNumWidth,
@@ -266,33 +283,8 @@ func buildRenderedFile(file *DiffFile) *RenderedFile {
 }
 
 func buildRenderedFileWithIntraline(file *DiffFile, intralineEnabled bool) *RenderedFile {
-	if file == nil {
-		return nil
-	}
-
-	lexer := chooseLexer(file)
-	lines := buildRenderLines(file, lexer, intralineEnabled)
-	if len(lines) == 0 {
-		lines = []RenderedDiffLine{
-			newRenderedLine(RenderedLineMeta, 0, 0, " ", []RenderedSegment{{Text: "No changes to render", Role: TokenRoleDiffMeta}}),
-		}
-	}
-
-	oldWidth, newWidth := lineNumberWidths(lines)
-	maxContent := 0
-	for i := range lines {
-		if lines[i].ContentWidth > maxContent {
-			maxContent = lines[i].ContentWidth
-		}
-	}
-
-	return &RenderedFile{
-		Title:           file.DisplayPath,
-		Lines:           lines,
-		OldNumWidth:     oldWidth,
-		NewNumWidth:     newWidth,
-		MaxContentWidth: maxContent,
-	}
+	unified, _ := buildRenderedPair(file, intralineEnabled)
+	return unified
 }
 
 func buildMetaRenderedFile(title string, body []string) *RenderedFile {
@@ -325,36 +317,8 @@ func buildSideBySideRenderedFile(file *DiffFile) *SideBySideRenderedFile {
 }
 
 func buildSideBySideRenderedFileWithIntraline(file *DiffFile, intralineEnabled bool) *SideBySideRenderedFile {
-	if file == nil {
-		return nil
-	}
-
-	lexer := chooseLexer(file)
-	rows := buildSideBySideRows(file, lexer, intralineEnabled)
-	if len(rows) == 0 {
-		message := "No displayable content"
-		if file.IsBinary {
-			message = "Binary file changed"
-		}
-		line := newRenderedLine(
-			RenderedLineMeta,
-			0,
-			0,
-			" ",
-			[]RenderedSegment{{Text: message, Role: TokenRoleDiffMeta}},
-		)
-		rows = append(rows, SideBySideRenderedRow{Shared: &line})
-	}
-
-	leftNumWidth, rightNumWidth, leftMax, rightMax := sideBySideMetrics(rows)
-	return &SideBySideRenderedFile{
-		Title:                file.DisplayPath,
-		Rows:                 rows,
-		LeftNumWidth:         leftNumWidth,
-		RightNumWidth:        rightNumWidth,
-		LeftMaxContentWidth:  leftMax,
-		RightMaxContentWidth: rightMax,
-	}
+	_, split := buildRenderedPair(file, intralineEnabled)
+	return split
 }
 
 func buildSideBySideFromRendered(rendered *RenderedFile) *SideBySideRenderedFile {
@@ -393,95 +357,6 @@ func buildSideBySideFromRendered(rendered *RenderedFile) *SideBySideRenderedFile
 		LeftMaxContentWidth:  leftMax,
 		RightMaxContentWidth: rightMax,
 	}
-}
-
-func buildRenderLines(file *DiffFile, lexer chroma.Lexer, intralineEnabled bool) []RenderedDiffLine {
-	lines := make([]RenderedDiffLine, 0, len(file.Headers)+len(file.Hunks)*8)
-	for _, hunk := range file.Hunks {
-		header := newRenderedLine(
-			RenderedLineHunkHeader,
-			0,
-			0,
-			" ",
-			[]RenderedSegment{{Text: hunk.Header, Role: TokenRoleDiffHunkHeader}},
-		)
-		header.Gap = hunk.Gap
-		lines = append(lines, header)
-		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled, nil)
-		for _, block := range blocks {
-			if block.Shared != nil {
-				lines = append(lines, *block.Shared)
-				continue
-			}
-			lines = append(lines, block.Removes...)
-			lines = append(lines, block.Adds...)
-		}
-	}
-
-	if len(lines) == 0 {
-		message := "No displayable content"
-		if file.IsBinary {
-			message = "Binary file changed"
-		}
-		lines = append(lines, newRenderedLine(
-			RenderedLineMeta,
-			0,
-			0,
-			" ",
-			[]RenderedSegment{{Text: message, Role: TokenRoleDiffMeta}},
-		))
-	}
-	return lines
-}
-
-func buildSideBySideRows(file *DiffFile, lexer chroma.Lexer, intralineEnabled bool) []SideBySideRenderedRow {
-	rows := make([]SideBySideRenderedRow, 0, len(file.Headers)+len(file.Hunks)*8)
-	for _, hunk := range file.Hunks {
-		header := newRenderedLine(
-			RenderedLineHunkHeader,
-			0,
-			0,
-			" ",
-			[]RenderedSegment{{Text: hunk.Header, Role: TokenRoleDiffHunkHeader}},
-		)
-		header.Gap = hunk.Gap
-		rows = append(rows, SideBySideRenderedRow{Shared: &header})
-		blocks := buildHunkRenderBlocks(hunk, lexer, intralineEnabled, nil)
-		for _, block := range blocks {
-			if block.Shared != nil {
-				if block.Shared.Kind == RenderedLineContext {
-					rows = append(rows, SideBySideRenderedRow{
-						Left:  leftCellFromRenderedLine(*block.Shared),
-						Right: rightCellFromRenderedLine(*block.Shared),
-					})
-					continue
-				}
-				copyLine := *block.Shared
-				rows = append(rows, SideBySideRenderedRow{Shared: &copyLine})
-				continue
-			}
-
-			if len(block.Removes) > 0 {
-				rowCount := max(len(block.Removes), len(block.Adds))
-				for pairIdx := 0; pairIdx < rowCount; pairIdx++ {
-					row := SideBySideRenderedRow{}
-					if pairIdx < len(block.Removes) {
-						row.Left = leftCellFromRenderedLine(block.Removes[pairIdx])
-					}
-					if pairIdx < len(block.Adds) {
-						row.Right = rightCellFromRenderedLine(block.Adds[pairIdx])
-					}
-					rows = append(rows, row)
-				}
-				continue
-			}
-
-			for _, addLine := range block.Adds {
-				rows = append(rows, SideBySideRenderedRow{Right: rightCellFromRenderedLine(addLine)})
-			}
-		}
-	}
-	return rows
 }
 
 type hunkRenderedBlock struct {
@@ -776,8 +651,13 @@ func renderedLineFromLexedDiffLine(line DiffLine, segs []RenderedSegment) Render
 	}
 }
 
-func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled bool, syntax *fileSyntax) []hunkRenderedBlock {
+func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax, moves map[*DiffLine]*movedBlock) []hunkRenderedBlock {
 	lexed, oldContext := lexHunkLines(hunk, lexer, syntax)
+	changedLine := func(i int) RenderedDiffLine {
+		line := renderedLineFromLexedDiffLine(hunk.Lines[i], lexed[i])
+		line.Move = moves[&hunk.Lines[i]]
+		return line
+	}
 	blocks := make([]hunkRenderedBlock, 0, len(hunk.Lines))
 	for idx := 0; idx < len(hunk.Lines); {
 		line := hunk.Lines[idx]
@@ -794,19 +674,16 @@ func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled b
 		case DiffLineRemove:
 			removes := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineRemove {
-				removes = append(removes, renderedLineFromLexedDiffLine(hunk.Lines[idx], lexed[idx]))
+				removes = append(removes, changedLine(idx))
 				idx++
 			}
 
 			adds := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineAdd {
-				adds = append(adds, renderedLineFromLexedDiffLine(hunk.Lines[idx], lexed[idx]))
+				adds = append(adds, changedLine(idx))
 				idx++
 			}
 
-			if intralineEnabled {
-				markIntralinePairedLines(removes, adds)
-			}
 			blocks = append(blocks, hunkRenderedBlock{
 				Removes: removes,
 				Adds:    adds,
@@ -814,7 +691,7 @@ func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled b
 		case DiffLineAdd:
 			adds := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineAdd {
-				adds = append(adds, renderedLineFromLexedDiffLine(hunk.Lines[idx], lexed[idx]))
+				adds = append(adds, changedLine(idx))
 				idx++
 			}
 			blocks = append(blocks, hunkRenderedBlock{Adds: adds})
@@ -825,6 +702,35 @@ func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, intralineEnabled b
 		}
 	}
 	return blocks
+}
+
+// splitChangeRun consumes the next group of rows in a replacement. Align
+// both ends of a reindent when possible. A move to another hunk gets its own
+// rows so jumping to it never selects an unrelated edit in the opposite pane.
+func splitChangeRun(old, added []RenderedDiffLine) (int, int) {
+	if len(old) == 0 || len(added) == 0 {
+		return len(old), len(added)
+	}
+	if move := old[0].Move; move != nil {
+		if move == added[0].Move {
+			return move.length, move.length
+		}
+		if gap := move.newStart - added[0].NewLine; gap > 0 && gap < len(added) && added[gap].Move == move {
+			return 0, gap
+		}
+		return move.length, 0
+	}
+	if move := added[0].Move; move != nil {
+		if gap := move.oldStart - old[0].OldLine; gap > 0 && gap < len(old) && old[gap].Move == move {
+			return gap, 0
+		}
+		return 0, move.length
+	}
+	n := 1
+	for n < len(old) && n < len(added) && old[n].Move == nil && added[n].Move == nil {
+		n++
+	}
+	return n, n
 }
 
 func markIntralinePairedLines(removes []RenderedDiffLine, adds []RenderedDiffLine) {
@@ -1020,6 +926,7 @@ func renderedLineFromDiffLine(line DiffLine, lexer chroma.Lexer) RenderedDiffLin
 
 func leftCellFromRenderedLine(line RenderedDiffLine) *RenderedSideCell {
 	return &RenderedSideCell{
+		Move:         line.Move,
 		Kind:         line.Kind,
 		LineNumber:   line.OldLine,
 		Prefix:       line.Prefix,
@@ -1030,6 +937,7 @@ func leftCellFromRenderedLine(line RenderedDiffLine) *RenderedSideCell {
 
 func rightCellFromRenderedLine(line RenderedDiffLine) *RenderedSideCell {
 	return &RenderedSideCell{
+		Move:         line.Move,
 		Kind:         line.Kind,
 		LineNumber:   line.NewLine,
 		Prefix:       line.Prefix,

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"slices"
 	"sort"
 
 	t "github.com/darrenburns/terma"
@@ -14,7 +16,8 @@ type diffCursor struct {
 	Mode                        DiffLayoutMode
 	Anchor, Head                int
 	anchorLine, headLine        cursorLine
-	revision                    int // Review revision these rendered rows belong to.
+	moveSide                    string // The side of a split row reached by following a move.
+	revision                    int    // Review revision these rendered rows belong to.
 }
 
 // A split replacement identifies both lines. Zero denotes a missing side.
@@ -474,6 +477,15 @@ func (a *Aside) cursorKeybinds() []t.Keybind {
 	if len(hunks) == 0 {
 		return nil
 	}
+	binds := a.navigationKeybinds()
+	if move := a.selectedMove(); move.block != nil {
+		target := move.target()
+		binds = slices.Insert(binds, 1, t.Keybind{Key: "%", Name: fmt.Sprintf("jump to %s L%d", target.Side, target.Line), Action: a.followMove})
+	}
+	return binds
+}
+
+func (a *Aside) navigationKeybinds() []t.Keybind {
 	if _, err := a.selectionAnchor(); err == nil {
 		if a.cursorValid() && a.lineCursor {
 			return []t.Keybind{

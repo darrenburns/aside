@@ -1459,11 +1459,7 @@ func (a *Aside) selectionAnchor() (ReviewAnchor, error) {
 	if !ok {
 		return ReviewAnchor{}, fmt.Errorf("Select lines first, or press C to comment on the whole file")
 	}
-	// Ending at column zero excludes the last line, except for a single click.
-	last := end.Row
-	if track != DiffSelectionTrackLines && last > start.Row && end.Grapheme == 0 {
-		last--
-	}
+	last := lastSelectedRow(track, start, end)
 	var old, new LineRange
 	removed, added := false, false
 	include := func(r *LineRange, number int) {

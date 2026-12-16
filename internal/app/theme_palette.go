@@ -21,6 +21,8 @@ type ThemePalette struct {
 	lineStyles         map[RenderedLineKind]t.Style
 	gutterStyles       map[RenderedLineKind]t.Style
 	changeBorderColors map[RenderedLineKind]t.Color
+	moveLabelFade      t.Gradient
+	moveLabelText      t.Color
 	gutterHover        gutterHoverPalette
 	intralineStyles    map[intralineStyleKey]t.SpanStyle
 	selectionBg        t.Color
@@ -72,6 +74,12 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 
 	addBg := theme.Background.Blend(theme.Success, 0.14)
 	removeBg := theme.Background.Blend(theme.Error, 0.14)
+	// Keep moves blue even in themes whose Info colour is purple or green.
+	blue := t.Hex("#2388ff")
+	moveBg := theme.Background.Blend(blue, 0.18)
+	moveHoverBg := theme.Background.Blend(blue, 0.30)
+	moveFg := blendForegroundTowardReadability(blue, moveHoverBg, 4.5)
+	moveEdge := blue.WithAlpha(0.32)
 	contextGutterBg := theme.Background.Darken(gutterDarkenAmount)
 	hunkBg := theme.Background.Blend(theme.Info, 0.1)
 	hunkFg := theme.TextMuted.Blend(theme.InfoText, 0.35)
@@ -91,6 +99,7 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 		TokenRoleDiffFileHeader:    {Foreground: theme.PrimaryText, Bold: true},
 		TokenRoleDiffHunkHeader:    {Foreground: hunkFg},
 		TokenRoleDiffMeta:          {Foreground: theme.WarningText, Italic: true},
+		TokenRoleDiffMove:          {Foreground: moveFg},
 	}
 	for role, style := range defaultSyntaxRoleStyles(theme, addBg, removeBg) {
 		roleStyles[role] = style
@@ -104,22 +113,30 @@ func NewThemePalette(theme t.ThemeData) ThemePalette {
 	}
 
 	palette := ThemePalette{
-		roleStyles: roleStyles,
-		drawStyles: drawStyles,
+		roleStyles:    roleStyles,
+		drawStyles:    drawStyles,
+		moveLabelFade: t.NewGradient(blue.WithAlpha(0), moveEdge).WithAngle(90),
+		moveLabelText: blendForegroundTowardReadability(blue, moveEdge.BlendOver(moveHoverBg), 4.5),
 		lineStyles: map[RenderedLineKind]t.Style{
 			RenderedLineFileHeader: {BackgroundColor: headerBg},
 			RenderedLineHunkHeader: {BackgroundColor: hunkBg},
 			RenderedLineAdd:        {BackgroundColor: addBg},
 			RenderedLineRemove:     {BackgroundColor: removeBg},
+			renderedLineMoved:      {BackgroundColor: moveBg},
+			renderedLineMovedHover: {BackgroundColor: moveHoverBg},
 		},
 		gutterStyles: map[RenderedLineKind]t.Style{
-			RenderedLineContext: {BackgroundColor: contextGutterBg},
-			RenderedLineAdd:     {BackgroundColor: addBg.Darken(gutterDarkenAmount)},
-			RenderedLineRemove:  {BackgroundColor: removeBg.Darken(gutterDarkenAmount)},
+			RenderedLineContext:    {BackgroundColor: contextGutterBg},
+			RenderedLineAdd:        {BackgroundColor: addBg.Darken(gutterDarkenAmount)},
+			RenderedLineRemove:     {BackgroundColor: removeBg.Darken(gutterDarkenAmount)},
+			renderedLineMoved:      {BackgroundColor: moveBg.Darken(gutterDarkenAmount)},
+			renderedLineMovedHover: {BackgroundColor: moveHoverBg.Darken(gutterDarkenAmount)},
 		},
 		changeBorderColors: map[RenderedLineKind]t.Color{
-			RenderedLineAdd:    theme.Success.WithAlpha(changeBorderAlpha),
-			RenderedLineRemove: theme.Error.WithAlpha(changeBorderAlpha),
+			RenderedLineAdd:        theme.Success.WithAlpha(changeBorderAlpha),
+			RenderedLineRemove:     theme.Error.WithAlpha(changeBorderAlpha),
+			renderedLineMoved:      moveFg.WithAlpha(changeBorderAlpha),
+			renderedLineMovedHover: moveFg,
 		},
 		gutterHover: newGutterHoverPalette(theme),
 		intralineStyles: map[intralineStyleKey]t.SpanStyle{

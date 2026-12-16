@@ -103,6 +103,10 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		}
 		after[position] = group
 	}
+	var hover t.Signal[moveHover]
+	if len(unified.moveHunks) > 0 {
+		hover = t.NewSignal(moveHover{})
+	}
 	sections := []reviewSection{}
 	if len(after[0]) > 0 {
 		sections = append(sections, after[0]...)
@@ -130,6 +134,7 @@ func reviewSections(unified *RenderedFile, split *SideBySideRenderedFile, review
 		// metrics on every section so horizontal scrolling and line-number columns
 		// stay aligned across comment cards.
 		state := NewDiffViewStatePair(u, s)
+		state.moveHover = hover
 		sections = append(sections, reviewSection{Code: state, Start: start})
 		sections = append(sections, after[end]...)
 		start = end
@@ -184,6 +189,7 @@ func (c reviewContent) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
 func (a *Aside) buildReviewContent() t.Widget {
 	ranges := a.commentRanges()
 	mode := a.displayMode()
+	hunks, selected := a.moveLabelHunks()
 	children := make([]t.Widget, 0, len(a.sections))
 	for i, section := range a.sections {
 		if section.Composer {
@@ -204,7 +210,20 @@ func (a *Aside) buildReviewContent() t.Widget {
 			// One child per section keeps OnLayout's bounds aligned with a.sections.
 			code = binaryPlaceholder{app: a, info: a.activeBinary}
 		} else {
-			code = DiffView{ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state, CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Beacon: a.sectionBeacon(section), Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state), OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection, OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap, LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra, Width: t.Flex(1), Height: t.Auto}
+			view := DiffView{
+				ID: fmt.Sprintf("%s-%d", viewerID, i), DisableFocus: true, State: state,
+				CommentRanges: ranges, SearchHighlights: a.sectionSearchHighlights(i), Beacon: a.sectionBeacon(section),
+				Embedded: true, EmbeddedScroll: a.embeddedScrollBridge(state), OnEmbeddedDrag: a.embeddedDragBridge(state),
+				OnSelectionStart: func() { a.diffPressed(state) }, OnSelectionClear: a.clearSelection,
+				OnGutterSelect: a.commentOnGutterSelection, CommentAffordance: !a.editing.Get(), OnExpandGap: a.expandGap,
+				LayoutMode: mode, HardWrap: a.hardWrap.Get(), HideChangeSigns: a.hideSigns.Get(), IntralineStyle: a.intra,
+				Width: t.Flex(1), Height: t.Auto,
+			}
+			if len(hunks) > 0 {
+				view.OnMoveJump = a.jumpToMove
+				view.moveHunks, view.selectedHunks, view.sectionStart = hunks, selected, section.Start
+			}
+			code = view
 			if a.largeDiffHidden(a.files[a.active]) {
 				// One child per section keeps OnLayout's bounds aligned with a.sections.
 				code = largeDiffPlaceholder{app: a, message: code}
@@ -605,6 +624,7 @@ func (p largeDiffPlaceholder) Build(ctx t.BuildContext) t.Widget {
 		t.Row{Style: t.Style{Padding: t.EdgeInsets{Left: 2}}, Children: []t.Widget{show}},
 	}}
 }
+
 // diffPressed makes the pressed code section the one that holds the selection.
 // While a comment is being written the press must not take the keyboard from
 // its editor: nothing in the diff has keys to give back while composing.

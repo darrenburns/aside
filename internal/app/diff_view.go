@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	uv "github.com/darrenburns/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	t "github.com/darrenburns/terma"
 	"github.com/darrenburns/terma/fx"
 	"github.com/darrenburns/terma/layout"
+	uv "github.com/darrenburns/ultraviolet"
 )
 
 // DiffView is a purpose-built diff renderer with fixed gutter and scroll support.
@@ -35,7 +35,11 @@ type DiffView struct {
 	// CommentAffordance shows [+] when the pointer hovers a line-number gutter.
 	CommentAffordance bool
 	// OnExpandGap receives the hidden unchanged run whose header was clicked.
-	OnExpandGap func(gap int)
+	OnExpandGap     func(gap int)
+	OnMoveJump      func(target sourceScrollTarget)
+	moveHunks       moveHunks
+	sectionStart    int
+	selectedHunks   [2]int
 	ID              string
 	DisableFocus    bool
 	State           *DiffViewState
@@ -100,6 +104,13 @@ func (d DiffView) OnMouseDown(event t.MouseEvent) {
 	if gap, ok := d.gapHeaderAt(event); ok && d.OnExpandGap != nil {
 		d.OnExpandGap(gap)
 		return
+	}
+	if d.OnMoveJump != nil {
+		if link, hit := d.moveAt(event); hit {
+			d.State.ClearHover()
+			d.OnMoveJump(link.target())
+			return
+		}
 	}
 	// Pressing in a line-number gutter selects whole lines; a gap header's
 	// row expands instead, above.
@@ -206,6 +217,10 @@ func (d DiffView) OnPointerMove(event t.MouseEvent) {
 		return
 	}
 	lane, inGutter := d.gutterLaneAt(event.LocalX)
+	if d.State.moveHover.IsValid() {
+		link, _ := d.moveAt(event)
+		d.State.moveHover.Set(moveHover{block: link.block, hunk: d.moveHunks.at(d.sectionStart + row)})
+	}
 	d.State.SetHoverAt(row, d.mouseContentRow(event.LocalY), lane, inGutter)
 }
 
@@ -241,9 +256,12 @@ func (d DiffView) PointerShapeAt(localX, localY int) t.PointerShape {
 	if d.State.SideDividerDragging() || d.overSideDivider(localX) {
 		return t.PointerEWResize
 	}
-	if d.OnExpandGap != nil && localX >= 0 && localX < d.State.ViewportWidth() {
+	if (d.OnExpandGap != nil || d.OnMoveJump != nil) && localX >= 0 && localX < d.State.ViewportWidth() {
 		event := d.viewportSelectionEvent(t.MouseEvent{LocalX: localX, LocalY: localY})
-		if _, ok := d.gapHeaderAt(event); ok {
+		if _, ok := d.gapHeaderAt(event); ok && d.OnExpandGap != nil {
+			return t.PointerPointer
+		}
+		if _, hit := d.moveAt(event); hit {
 			return t.PointerPointer
 		}
 	}
@@ -1534,21 +1552,22 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			contentScrollX = horizontalScrollXForLine(line.Kind, contentScrollX)
 		}
 
+		styleKind := d.moveStyle(line.Kind, line.Move)
 		selected := d.State.LineSelected(lineIdx)
 		gutterHovered := d.commentHovered(hover, lineIdx, DiffSelectionLaneNone) && (line.OldLine > 0 || line.NewLine > 0)
 		focusedComment := len(d.CommentRanges) > 0 && (d.hasFocusedComment("old", line.OldLine) || d.hasFocusedComment("new", line.NewLine))
 		var rowBg t.Color
 		hasRowBg := false
 		if selected {
-			rowBg = d.lineSelectionBackground(line.Kind)
+			rowBg = d.lineSelectionBackground(styleKind)
 			hasRowBg = true
 		} else {
-			if lineStyle, ok := d.Palette.LineStyleForKind(line.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
+			if lineStyle, ok := d.Palette.LineStyleForKind(styleKind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
 				rowBg = lineStyle.BackgroundColor.ColorAt(ctx.Width, 1, 0, 0)
 				hasRowBg = true
 			}
 			if focusedComment {
-				rowBg = d.focusedCommentLineBackground(line.Kind)
+				rowBg = d.focusedCommentLineBackground(styleKind)
 				hasRowBg = true
 			}
 			if gutterHovered {
@@ -1567,12 +1586,12 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		var gutterBg t.Color
 		hasGutterBg := false
 		if gutterCols > 0 {
-			if gutterStyle, ok := d.Palette.GutterStyleForKind(line.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
+			if gutterStyle, ok := d.Palette.GutterStyleForKind(styleKind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 				gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterWidth, 1, 0, 0)
 				hasGutterBg = true
 			}
 			if !selected && focusedComment {
-				gutterBg = d.focusedCommentGutterBackground(line.Kind)
+				gutterBg = d.focusedCommentGutterBackground(styleKind)
 				hasGutterBg = true
 			}
 			if gutterHovered {
@@ -1611,7 +1630,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		}
 		d.renderGutterLine(ctx, rendered, row, gutterLine)
 		if gutterCols > 0 {
-			d.drawChangeBorder(ctx, 0, row, line.Kind, gutterBg, hasGutterBg)
+			d.drawChangeBorder(ctx, 0, row, styleKind, gutterBg, hasGutterBg)
 		}
 		if len(d.CommentRanges) > 0 {
 			resolvedBg := d.resolvedGutterBg(gutterBg, hasGutterBg)
@@ -1634,6 +1653,9 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			d.drawCommentAffordance(ctx, row, 0, 1, rendered.OldNumWidth+1+rendered.NewNumWidth, gutterCols, gutterBg, hasGutterBg)
 		}
 		d.renderContentLine(ctx, row, lineIdx, gutterWidth, line, contentScrollX, d.rowSelectionTint(selected, gutterHovered))
+		if line.Move != nil {
+			d.drawMoveLabel(ctx, row, gutterWidth, ctx.Width, line.moveLink(), contentScrollX)
+		}
 		if d.Beacon != nil && d.Beacon.cue != nil && lineIdx >= d.Beacon.startRow && lineIdx <= d.Beacon.endRow {
 			if beaconTop < 0 {
 				beaconTop = row
@@ -1947,10 +1969,11 @@ func (d DiffView) renderSideDivider(ctx *t.RenderContext, row int, panes sidePan
 			drawCommentBoxEdge(ctx, x, row, fg, d.commentTheme.Background)
 			return
 		}
-		if borderColor, ok := d.Palette.ChangeBorderColorForKind(line.Right.Kind); ok {
+		styleKind := d.moveStyle(line.Right.Kind, line.Right.Move)
+		if borderColor, ok := d.Palette.ChangeBorderColorForKind(styleKind); ok {
 			gutterBg := d.commentTheme.Background
 			hasGutterBg := false
-			if gutterStyle, ok := d.Palette.GutterStyleForKind(line.Right.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
+			if gutterStyle, ok := d.Palette.GutterStyleForKind(styleKind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 				gutterBg = gutterStyle.BackgroundColor.ColorAt(1, 1, 0, 0)
 				hasGutterBg = true
 			}
@@ -2005,10 +2028,10 @@ func (d DiffView) sideDividerStyle(line SideBySideRenderedRow) (t.Style, bool) {
 
 func sideDividerLineNumberRole(line SideBySideRenderedRow) (TokenRole, RenderedLineKind, bool) {
 	if line.Right != nil {
-		return sideLineNumberRole(line.Right.Kind, false), line.Right.Kind, true
+		return sideLineNumberRole(line.Right, false), line.Right.Kind, true
 	}
 	if line.Left != nil {
-		return sideLineNumberRole(line.Left.Kind, true), line.Left.Kind, true
+		return sideLineNumberRole(line.Left, true), line.Left.Kind, true
 	}
 	return TokenRoleOldLineNumber, RenderedLineContext, false
 }
@@ -2028,6 +2051,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		return
 	}
 
+	styleKind := d.moveStyle(cell.Kind, cell.Move)
 	gutterCols := min(gutterWidth, paneWidth)
 	focusedComment := len(d.CommentRanges) > 0 && d.hasFocusedComment(sideName(isLeft), cell.LineNumber)
 	var cellBg t.Color
@@ -2035,15 +2059,15 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	var gutterBg t.Color
 	hasGutterBg := false
 	if selected {
-		cellBg = d.lineSelectionBackground(cell.Kind)
+		cellBg = d.lineSelectionBackground(styleKind)
 		hasCellBg = true
 	} else {
-		if lineStyle, ok := d.Palette.LineStyleForKind(cell.Kind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
+		if lineStyle, ok := d.Palette.LineStyleForKind(styleKind); ok && lineStyle.BackgroundColor != nil && lineStyle.BackgroundColor.IsSet() {
 			cellBg = lineStyle.BackgroundColor.ColorAt(paneWidth, 1, 0, 0)
 			hasCellBg = true
 		}
 		if focusedComment {
-			cellBg = d.focusedCommentLineBackground(cell.Kind)
+			cellBg = d.focusedCommentLineBackground(styleKind)
 			hasCellBg = true
 		}
 		if rowHovered {
@@ -2055,12 +2079,12 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	// alone and marks it with a bar instead. A focused comment and a hovered
 	// gutter subtly highlight both gutter (including +/-) and code across the row.
 	if gutterCols > 0 {
-		if gutterStyle, ok := d.Palette.GutterStyleForKind(cell.Kind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
+		if gutterStyle, ok := d.Palette.GutterStyleForKind(styleKind); ok && gutterStyle.BackgroundColor != nil && gutterStyle.BackgroundColor.IsSet() {
 			gutterBg = gutterStyle.BackgroundColor.ColorAt(gutterCols, 1, 0, 0)
 			hasGutterBg = true
 		}
 		if !selected && focusedComment {
-			gutterBg = d.focusedCommentGutterBackground(cell.Kind)
+			gutterBg = d.focusedCommentGutterBackground(styleKind)
 			hasGutterBg = true
 		}
 		if rowHovered {
@@ -2105,7 +2129,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	if wrapRow >= cellRows {
 		// Keep the range rail continuous through padding beneath a shorter pane.
 		if isLeft && gutterCols > 0 {
-			d.drawChangeBorder(ctx, paneX, row, cell.Kind, gutterBg, hasGutterBg)
+			d.drawChangeBorder(ctx, paneX, row, styleKind, gutterBg, hasGutterBg)
 		}
 		d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, isLeft, sideName(isLeft), cell, true, resolvedBg)
 		if isLeft && selected && gutterCols > 0 {
@@ -2124,7 +2148,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 
 	x := paneX
 	if x < paneX+paneWidth {
-		d.drawText(ctx, x, row, lineNumberText(number, numWidth), sideLineNumberRole(cell.Kind, isLeft))
+		d.drawText(ctx, x, row, lineNumberText(number, numWidth), sideLineNumberRole(cell, isLeft))
 	}
 	x += numWidth
 	if x < paneX+paneWidth {
@@ -2134,7 +2158,9 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	if !d.HideChangeSigns {
 		if x < paneX+paneWidth {
 			role := TokenRoleDiffPrefixContext
-			if prefixRole, ok := prefixRoleForLine(cell.Kind); ok {
+			if cell.Move != nil {
+				role = TokenRoleDiffMove
+			} else if prefixRole, ok := prefixRoleForLine(cell.Kind); ok {
 				role = prefixRole
 			}
 			d.drawText(ctx, x, row, displayLinePrefix(RenderedDiffLine{Kind: cell.Kind, Prefix: prefix}, d.HideChangeSigns), role)
@@ -2146,7 +2172,7 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 
 	if isLeft && gutterCols > 0 {
-		d.drawChangeBorder(ctx, paneX, row, cell.Kind, gutterBg, hasGutterBg)
+		d.drawChangeBorder(ctx, paneX, row, styleKind, gutterBg, hasGutterBg)
 	}
 	d.renderSideCommentGutter(ctx, row, paneX, numWidth, gutterCols, isLeft, sideName(isLeft), cell, continuation, resolvedBg)
 	if isLeft && selected && gutterCols > 0 {
@@ -2165,6 +2191,9 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, laneForSideCell(isLeft))
 	d.renderSegmentsWithSearch(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, rowHovered), d.searchSpansFor(rowIdx, sideName(isLeft)))
+	if cell.Move != nil {
+		d.drawMoveLabel(ctx, row, paneX+gutterWidth, paneX+paneWidth, cell.moveLink(), contentScrollX)
+	}
 }
 
 // lineSelectionBackground tints the code of a whole selected row, keeping its
@@ -2274,8 +2303,11 @@ func (d DiffView) drawCommentAffordance(ctx *t.RenderContext, row, x, minLead, n
 	ctx.DrawStyledText(start, row, label, t.Style{ForegroundColor: d.commentTheme.Primary, BackgroundColor: gutterBg, Bold: true})
 }
 
-func sideLineNumberRole(kind RenderedLineKind, isLeft bool) TokenRole {
-	switch kind {
+func sideLineNumberRole(cell *RenderedSideCell, isLeft bool) TokenRole {
+	if cell.Move != nil {
+		return TokenRoleDiffMove
+	}
+	switch cell.Kind {
 	case RenderedLineAdd:
 		return TokenRoleLineNumberAdd
 	case RenderedLineRemove:
@@ -2302,6 +2334,9 @@ func (d DiffView) renderGutterLine(ctx *t.RenderContext, rendered *RenderedFile,
 	oldNum := lineNumberText(line.OldLine, rendered.OldNumWidth)
 	newNum := lineNumberText(line.NewLine, rendered.NewNumWidth)
 	oldNumRole, newNumRole := lineNumberRolesForLine(line.Kind)
+	if line.Move != nil {
+		oldNumRole, newNumRole = TokenRoleDiffMove, TokenRoleDiffMove
+	}
 
 	x := 0
 	if x < ctx.Width {
@@ -2323,7 +2358,9 @@ func (d DiffView) renderGutterLine(ctx *t.RenderContext, rendered *RenderedFile,
 
 	if !d.HideChangeSigns {
 		prefixRole := TokenRoleDiffPrefixContext
-		if role, ok := prefixRoleForLine(line.Kind); ok {
+		if line.Move != nil {
+			prefixRole = TokenRoleDiffMove
+		} else if role, ok := prefixRoleForLine(line.Kind); ok {
 			prefixRole = role
 		}
 		if x < ctx.Width {

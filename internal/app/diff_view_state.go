@@ -44,6 +44,14 @@ type DiffSelectionPoint struct {
 	Lane     DiffSelectionLane
 }
 
+// Ending at column zero excludes the last line, except for a single click.
+func lastSelectedRow(track DiffSelectionTrack, start, end DiffSelectionPoint) int {
+	if track != DiffSelectionTrackLines && end.Row > start.Row && end.Grapheme == 0 {
+		return end.Row - 1
+	}
+	return end.Row
+}
+
 // diffHover is the row the pointer rests on. Gutter records whether the
 // pointer is inside a line-number gutter; Lane names which split pane's
 // gutter that is, and DiffSelectionLaneNone otherwise. VisualRow tracks the
@@ -82,6 +90,9 @@ type DiffViewState struct {
 	// hover is the row under a resting pointer, for the gutter's [+] and the
 	// hover tint on "Show N lines" rows.
 	hover t.Signal[diffHover]
+	// Shared across a file's code sections so an intervening thread doesn't
+	// prevent both ends of a move from lighting up.
+	moveHover t.Signal[moveHover]
 
 	selectionAutoScrollMu    sync.Mutex
 	selectionAutoScrollTimer *time.Timer
@@ -132,7 +143,7 @@ func NewDiffViewStatePair(rendered *RenderedFile, sideBySide *SideBySideRendered
 		hover:                  t.NewSignal(diffHover{}),
 		sideDividerDragging:    t.NewSignal(false),
 		sideDividerHovered:     t.NewSignal(false),
-		sideDividerLastResize: t.NewSignal(int64(0)),
+		sideDividerLastResize:  t.NewSignal(int64(0)),
 		sideDividerOverlayPing: t.NewSignal(0),
 	}
 }
@@ -558,6 +569,9 @@ func (s *DiffViewState) ClearHover() {
 		return
 	}
 	s.hover.Set(diffHover{})
+	if s.moveHover.IsValid() {
+		s.moveHover.Set(moveHover{})
+	}
 }
 
 // LineSelected reports whether a row is inside a whole-line selection.

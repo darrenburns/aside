@@ -48,12 +48,17 @@ A main checkout shows working changes (staged, unstaged, untracked); a linked wo
 | Keys | Action |
 | --- | --- |
 | `j` / `k`, `Enter` / `Esc` | Next/prev hunk; toggle line cursor (`Shift+↑/↓` extends selection) |
+| `%` | Jump between matching lines in a moved block |
 | `n` / `p` / `u`, `/`, `a` | Next/prev/unseen file, filter files, toggle all/changed files |
 | `c` / `C`, `[` / `]`, `T`, `e`, `x` | Comment on lines / whole file, prev/next thread or step, Walkthrough/Comments tab, reply/edit, resolve/done/discard |
 | `f`, `Ctrl+R`, `s` | Submit feedback, recapture changes, compare with previous snapshot |
 | `v`, `z`, `w` / `W` | Split/unified, whole file, wrap / ignore whitespace |
 | `m` / `M`, `y`, `t`, `G` | Mark seen / clear, copy selection or path, themes, open PR in GitHub |
 | `Ctrl+O`, `Ctrl+F` / `Ctrl+G`, `Ctrl+T`, `q` | Jump mode, find / go to line, switch reviews, quit |
+
+Blue highlights show where a block moved within the file. Hover or select either hunk to reveal the line labels at both ends. Hovering the block brightens both copies. Click a label to jump, or press `%` on a selected line or hunk. Press `%` again to return. Labels shorten or disappear when space is tight so the code stays visible.
+
+Aside looks for matching runs of at least two lines containing words and 20 letters or digits in total. It skips ambiguous matches and marks a consistent change in leading spaces or tabs as **Reindented**. For indentation-sensitive languages such as Python, YAML and Makefiles, only exact matches count.
 
 Comments stay private until submitted, render Markdown with highlighted code blocks, and keep their original quote if later snapshots make them outdated. Agents mark threads addressed; only you resolve them.
 

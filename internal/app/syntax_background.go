@@ -53,15 +53,19 @@ func (r syntaxRequest) needsWorker(view *DiffFile) bool {
 type syntaxJob struct {
 	view    *DiffFile
 	request syntaxRequest
+	moves   map[*DiffLine]*movedBlock
 }
 
 func (a *Aside) renderWithSyntax(file, view *DiffFile) (*RenderedFile, *SideBySideRenderedFile) {
 	r := a.prepareSyntax(file)
 	if a.backgroundSyntax && r.needsWorker(view) {
-		a.pendingSyntax = &syntaxJob{view, r}
+		// The plain and highlighted models must have identical split rows
+		// and move identities, including for indentation-sensitive files.
+		moves := detectMoves(view, lexerName(r.syntax.lexer))
+		a.pendingSyntax = &syntaxJob{view: view, request: r, moves: moves}
 		// An explicit empty syntax bypasses even hunk lexing. The initial
 		// model already has all rows, intraline marks, tabs and widths.
-		return buildRenderedPairWithSyntax(view, true, &fileSyntax{})
+		return renderDiffPair(view, true, &fileSyntax{}, moves)
 	}
 	r.highlight()
 	a.rememberSyntax(r)
@@ -87,7 +91,7 @@ func (a *Aside) startSyntax() {
 		if ctx.Err() != nil {
 			return struct{}{}, nil
 		}
-		u, s := buildRenderedPairWithSyntax(job.view, true, &r.syntax)
+		u, s := renderDiffPair(job.view, true, &r.syntax, job.moves)
 		t.Dispatch(func() {
 			if ctx.Err() != nil {
 				return
