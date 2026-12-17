@@ -1,0 +1,42 @@
+sections:
+  - title: Start
+    items:
+      - slug: index
+        title: Overview
+        file: index.md
+      - slug: getting-started
+        title: Getting Started
+        file: getting-started.md
+  - title: Using Aside
+    items:
+      - slug: opening-reviews
+        title: Opening Reviews
+        file: opening-reviews.md
+      - slug: reviewing-diffs
+        title: Reviewing Diffs
+        file: reviewing-diffs.md
+      - slug: comments-and-threads
+        title: Comments and Threads
+        file: comments-and-threads.md
+      - slug: walkthroughs
+        title: Guided Walkthroughs
+        file: walkthroughs.md
+  - title: Agents
+    items:
+      - slug: agent-workflows
+        title: Agent Workflows
+        file: agent-workflows.md
+  - title: Reference
+    items:
+      - slug: configuration
+        title: Configuration
+        file: configuration.md
+      - slug: keyboard-shortcuts
+        title: Keyboard Shortcuts
+        file: keyboard-shortcuts.md
+      - slug: cli-and-mcp
+        title: CLI and MCP Reference
+        file: cli-and-mcp.md
+      - slug: how-it-works
+        title: How Aside Works
+        file: how-it-works.md
