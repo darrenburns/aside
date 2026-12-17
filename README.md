@@ -62,7 +62,11 @@ The same order works with `aside show` or MCP `aside_open` using `{"repo":"/abs/
 
 Use **P / N** or **‹ / ›** to cycle through the set, including merged PRs. Click the counter or press `Ctrl+T` to pick a PR directly. Each keeps its own position and editor. If you’re already reading an open PR or composing, a new request can queue without moving you.
 
+Aside reads up to three PRs at once and saves them in the order you gave. If a PR fails, earlier captures remain available locally and the pane keeps its current set. Fix the failed request and retry the full set.
+
 Click the PR state in the header to see the GitHub description, branch, review decision, merge status and checks. **✓** counts successful checks, **◷** pending and **✗** failed. A full page of 100 checks is marked partial. Aside uses authenticated `gh` to check the active PR about once a minute and other open set members less often. It skips closed and merged PRs. A newer head is flagged without replacing the displayed diff. Press `Ctrl+R` to recapture it.
+
+Panes using the same review store can reuse successful status checks for up to a minute. Aside verifies the account with `gh api user` on GitHub.com or the host selected by `GH_HOST`. Each pane remembers the result for up to five minutes, rechecking when the login file changes. Environment tokens and unverified accounts skip sharing. When a host is unreachable, automatic checks for that host pause for a minute. `Ctrl+R` always requests a fresh capture.
 
 ## Keys
 
@@ -114,6 +118,10 @@ git-status-interval: 0
 Opening or refreshing a local diff still runs `git status` to include untracked files. With polling off, press `Ctrl+R` to pick up local edits. Agent updates, the review switcher, and GitHub PR status keep working.
 
 By default, Aside checks only the active local checkout, at least **30 seconds** after capture or the last check. Slow or failed checks wait longer. Panes sharing the same review store reuse the result. To check less often, set `git-status-interval: 2m`. PRs, committed ranges, and inactive checkouts never trigger background `git status`.
+
+You can keep navigating while Aside lists files, fetches missing Git objects, inspects a binary or compares rounds. In a partial clone, opening an unchanged file can still make Git fetch its contents. The switcher keeps a small, rebuildable index of large reviews in `ui/index` under the review store. It omits code, PR descriptions and conversation text.
+
+While **Saving…** is visible, the draft stays in its editor. You can switch reviews and come back. A failed save leaves the text editable, and a normal quit waits for pending writes. `Ctrl+S` keeps a draft private until you submit it.
 
 Run `aside --help` for every flag.
 

@@ -55,6 +55,8 @@ When asked to load several PRs into Aside, send one ordered set to one pane. Put
 
 The response lists review summaries in that order. Use each review’s own `id` with `aside_read` to get its diff and with feedback, wait and publish calls. Check `show.action` before reporting success. A queued review is available through the counter or Ctrl+T. Leave the reviewer’s position intact. If you push fixes to one PR, send just that `pr` with `show: true` to refresh it in place. A new `prs` list replaces the set, so send the whole intended order when regrouping.
 
+Aside reads up to three PRs concurrently and saves them in order. If capture fails partway through, earlier PRs may be saved locally and the existing pane set stays intact. Correct the failing request and retry the full ordered set.
+
 ### Optional Claude Code `PostToolUse` hook
 
 To open Aside automatically whenever Claude Code runs `gh pr create` even without invoking the skill, add a `PostToolUse` hook in `~/.claude/settings.json`:
