@@ -3,12 +3,12 @@ package app
 import t "github.com/darrenburns/terma"
 
 const (
-	themeMoonstone  = "moonstone"
-	themeBonsai     = "bonsai"
-	themeGarnet     = "garnet"
-	themeKintsugi   = "kintsugi"
-	themeAmethyst   = "amethyst"
-	themeLantern    = "lantern"
+	themeMoonstone = "moonstone"
+	themeBonsai    = "bonsai"
+	themeGarnet    = "garnet"
+	themeKintsugi  = "kintsugi"
+	themeAmethyst  = "amethyst"
+	themeLantern   = "lantern"
 	themePatina    = "patina"
 	themeWashi     = "washi"
 	themeAlpenglow = "alpenglow"
@@ -172,4 +172,22 @@ func init() {
 		theme.Link = theme.Primary
 		t.RegisterTheme(theme.Name, theme)
 	}
+}
+
+// DefaultThemeName returns Aside's default built-in theme name.
+func DefaultThemeName() string {
+	return defaultThemeName
+}
+
+// AsideThemes returns Aside's built-in theme palettes with derived colors populated.
+func AsideThemes() []t.ThemeData {
+	out := make([]t.ThemeData, 0, len(asideThemes))
+	for _, base := range asideThemes {
+		if registered, ok := t.GetTheme(base.Name); ok {
+			out = append(out, registered)
+		} else {
+			out = append(out, base)
+		}
+	}
+	return out
 }
