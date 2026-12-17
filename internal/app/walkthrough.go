@@ -487,7 +487,7 @@ func (a *Aside) persistWalkthroughState() {
 			}
 		}
 	}
-	_ = a.store.UpdateReviewUIState(a.review.ID, func(st *reviewUIState) {
+	a.updateUIState(a.review.ID, func(st *reviewUIState) {
 		st.ActiveWalkthrough = activeID
 		st.LatestWalkthrough = latestID
 		st.WalkthroughHidden = hidden

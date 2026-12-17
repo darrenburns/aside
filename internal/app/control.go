@@ -307,8 +307,11 @@ func (c *controlServer) Update(fn func(*instanceInfo)) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	prev := c.info
 	fn(&c.info)
-	_ = c.writeInfoLocked()
+	if prev != c.info {
+		_ = c.writeInfoLocked()
+	}
 }
 
 func (c *controlServer) writeInfoLocked() error {

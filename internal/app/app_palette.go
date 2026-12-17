@@ -372,28 +372,50 @@ func (a *Aside) openPairPicker() {
 			return
 		}
 	}
+	a.palette.PushLevel("Pair with agent", []t.CommandPaletteItem{{Label: "Finding terminals…", Disabled: true}})
+	a.paletteNested.Set(a.palette.IsNested())
+	level, w, host := a.palette.CurrentLevel(), a.workspace, a.host
+	level.FilterState.Mode.Set(t.FilterFuzzy)
+	t.RequestFocus(paletteID + "-input")
+	load := func() {
+		options, err := pairOptions(host, self)
+		a.dispatch(func() {
+			if a.workspace != w || a.palette.CurrentLevel() != level || (a.async && !a.palette.Visible.Peek()) {
+				return
+			}
+			if err != nil {
+				a.palette.Close()
+				a.notifyError(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
+				return
+			}
+			a.installPairOptions(hostName, self, options)
+		})
+	}
+	if a.async {
+		go load()
+	} else {
+		load()
+	}
+}
+
+func pairOptions(host TerminalHost, self string) ([]siblingOption, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	var options []siblingOption
-	if dh, ok := a.host.(detailedSiblingsHost); ok {
-		var err error
-		options, err = dh.DetailedSiblings(ctx, self)
-		if err != nil {
-			a.palette.Close()
-			a.notifyError(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
-			return
-		}
-	} else {
-		siblings, err := a.host.Siblings(ctx, self)
-		if err != nil {
-			a.palette.Close()
-			a.notifyError(fmt.Sprintf("Cannot list sibling terminals (host: %s): %v", hostName, err))
-			return
-		}
-		for _, ep := range siblings {
-			options = append(options, siblingOption{Endpoint: ep})
-		}
+	if dh, ok := host.(detailedSiblingsHost); ok {
+		return dh.DetailedSiblings(ctx, self)
 	}
+	siblings, err := host.Siblings(ctx, self)
+	if err != nil {
+		return nil, err
+	}
+	var options []siblingOption
+	for _, ep := range siblings {
+		options = append(options, siblingOption{Endpoint: ep})
+	}
+	return options, nil
+}
+
+func (a *Aside) installPairOptions(hostName, self string, options []siblingOption) {
 	var items []t.CommandPaletteItem
 	for _, opt := range options {
 		if opt.Endpoint == self {
@@ -412,12 +434,24 @@ func (a *Aside) openPairPicker() {
 			Hint:  strings.Join(hintParts, " · "),
 			Action: a.paletteAction(func() {
 				a.setOwner(HostEndpoint{Host: hostName, Endpoint: target})
-				_ = a.store.SavePaneBinding(hostName, target, a.instanceID, self)
-				if a.review != nil && a.review.ID != "" {
-					_ = a.store.SaveReviewOwner(a.review.ID, hostName, target)
-				}
+				store, id, instance := a.store, a.review.ID, a.instanceID
 				a.bump()
-				a.notifySuccess(fmt.Sprintf("Paired with %s:%s", hostName, target))
+				a.enqueue(&a.writes, func() {
+					err := store.SavePaneBinding(hostName, target, instance, self)
+					if err == nil && id != "" {
+						err = store.SaveReviewOwner(id, hostName, target)
+					}
+					a.dispatch(func() {
+						if a.owner.Host != hostName || a.owner.Endpoint != target {
+							return
+						}
+						if err != nil {
+							a.notifyError("Could not save pairing: " + err.Error())
+							return
+						}
+						a.notifySuccess(fmt.Sprintf("Paired with %s:%s", hostName, target))
+					})
+				})
 			}),
 		})
 	}
@@ -426,8 +460,5 @@ func (a *Aside) openPairPicker() {
 		a.notifyInfo(fmt.Sprintf("No other terminals in this tab (host: %s, only %s found)", hostName, self))
 		return
 	}
-	a.palette.PushLevel("Pair with agent", items)
-	a.paletteNested.Set(a.palette.IsNested())
-	a.palette.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
-	t.RequestFocus(paletteID + "-input")
+	a.palette.SetItems(items)
 }

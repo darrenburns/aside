@@ -944,7 +944,7 @@ func (a *Aside) dirSeenProgress(dirPath string) (seen, total int) {
 }
 
 func (a *Aside) selectDir(dirPath string) {
-	if !a.stashComposer() {
+	if !a.stashComposer(func() { a.selectDir(dirPath) }) {
 		if p, ok := a.treePaths[a.active]; ok {
 			a.tree.CursorPath.Set(p)
 		} else if p, ok := a.dirTreePaths[a.activeDir]; ok {
@@ -1052,7 +1052,7 @@ func (a *Aside) toggleDirSeen(dirPath string) {
 		for _, p := range paths {
 			delete(a.seen, p)
 		}
-		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
+		a.saveSeenFiles()
 		a.notifyInfo(fmt.Sprintf("Cleared seen marks in %s/", dirPath))
 	} else {
 		for _, p := range paths {
@@ -1060,7 +1060,7 @@ func (a *Aside) toggleDirSeen(dirPath string) {
 				a.seen[p] = a.fingerprint(file)
 			}
 		}
-		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
+		a.saveSeenFiles()
 		a.playCue(seenCue, dirPath+"/")
 		a.notifySuccess(fmt.Sprintf("Marked %d %s in %s/ seen", len(paths), pluralize(len(paths), "file", "files"), dirPath))
 	}

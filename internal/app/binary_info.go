@@ -131,12 +131,51 @@ func (a *Aside) inspectBinaryFile(file *DiffFile, compareNote string) *binaryFil
 			return cached
 		}
 	}
+	if a.async && a.review.Repo != "" {
+		if !a.readingBinary {
+			a.loadBinary(a.workspace, file, compareNote, key)
+		}
+		// The diff already tells us the path, modes and file type. Show
+		// those while the repository supplies bytes for the preview.
+		return buildBinaryFileInfo(nil, a.compareFrom, file, compareNote)
+	}
 	info := buildBinaryFileInfo(a.review, a.compareFrom, file, compareNote)
 	if a.binaryMeta == nil {
 		a.binaryMeta = map[string]*binaryFileInfo{}
 	}
 	a.binaryMeta[key] = info
 	return info
+}
+
+func (a *Aside) loadBinary(w *workspace, file *DiffFile, note, key string) {
+	w.readingBinary = true
+	r, from := w.review, w.compareFrom
+	go func() {
+		info := buildBinaryFileInfo(r, from, file, note)
+		a.dispatch(func() {
+			w.readingBinary = false
+			if w.review.Current == r.Current && w.review.LastCapture.Equal(r.LastCapture) {
+				if w.binaryMeta == nil {
+					w.binaryMeta = map[string]*binaryFileInfo{}
+				}
+				w.binaryMeta[key] = info
+			}
+			// Coalesce rapid navigation into a single follow-up for the
+			// last selected binary. Leave cursor, composer and scroll alone.
+			if w.activeBinary == nil || w.files[w.active] == nil {
+				return
+			}
+			next := w.review.Current + "\x00" + w.compareFrom + "\x00" + w.active + "\x00" + w.activeBinary.CompareNote
+			if latest := w.binaryMeta[next]; latest != nil {
+				w.activeBinary = latest
+				if a.workspace == w {
+					a.bump()
+				}
+			} else {
+				a.loadBinary(w, w.files[w.active], w.activeBinary.CompareNote, next)
+			}
+		})
+	}()
 }
 
 func buildBinaryFileInfo(r *Review, compareFrom string, file *DiffFile, compareNote string) *binaryFileInfo {

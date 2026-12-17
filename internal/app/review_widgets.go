@@ -1401,18 +1401,20 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 	editorBg := theme.Surface.Blend(theme.Background, .28)
 	children = append(children,
 		t.TextArea{ID: editorID, State: a.editor, Style: t.Style{Width: t.Flex(1), Height: t.Cells(a.composerHeight()), Padding: t.EdgeInsetsXY(1, 0), BackgroundColor: editorBg}, Placeholder: "Write feedback…", ExtraKeybinds: []t.Keybind{
-			{Key: "ctrl+s", Name: "save draft", Action: a.saveComment},
-			{Key: "ctrl+enter", Name: "add & submit", Action: a.saveAndSubmitComment},
+			{Key: "ctrl+s", Name: "save draft", Hidden: a.editor.ReadOnly.Get(), Action: a.saveComment},
+			{Key: "ctrl+enter", Name: "add & submit", Hidden: a.editor.ReadOnly.Get(), Action: a.saveAndSubmitComment},
 			{Key: "ctrl+u", Name: "scroll diff", Action: func() { a.scroll.ScrollUp(scrollStep) }},
 			{Key: "ctrl+d", Name: "scroll diff", Action: func() { a.scroll.ScrollDown(scrollStep) }},
-			{Key: "escape", Name: "cancel", Action: a.cancelComment},
+			{Key: "escape", Name: "cancel", Hidden: a.editor.ReadOnly.Get(), Action: a.cancelComment},
 			{Key: "pgup", Name: "Scroll diff up", Hidden: true, Action: func() { a.scroll.ScrollUp(scrollStep) }},
 			{Key: "pgdown", Name: "Scroll diff down", Hidden: true, Action: func() { a.scroll.ScrollDown(scrollStep) }},
 		}},
 		t.Spacer{Height: t.Cells(1)},
 	)
 	save := shortcutButton{Button: t.Button{ID: "aside-save-comment", Label: saveLabel, OnPress: a.saveComment, Variant: t.ButtonPrimary}, Shortcut: "Ctrl+S", Key: "ctrl+s"}
-	if composerHasFocus(ctx) {
+	if a.editor.ReadOnly.Get() {
+		children = append(children, t.Text{Content: "Saving…", Style: t.Style{ForegroundColor: theme.TextMuted}})
+	} else if composerHasFocus(ctx) {
 		children = append(children, t.Row{Spacing: 2, Style: t.Style{Width: t.Flex(1)}, Children: []t.Widget{
 			save,
 			shortcutButton{Button: t.Button{ID: "aside-cancel-comment", Label: "Cancel", OnPress: a.cancelComment}, Shortcut: "Esc", Key: "escape"},
@@ -1436,6 +1438,9 @@ func (c inlineComposer) Build(ctx t.BuildContext) t.Widget {
 }
 
 func (c inlineComposer) Keybinds() []t.Keybind {
+	if c.app.editor.ReadOnly.Get() {
+		return nil
+	}
 	scrollStep := max(1, c.app.reviewViewportHeight/2)
 	if scrollStep < 4 {
 		scrollStep = 6

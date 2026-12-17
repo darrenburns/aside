@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
-	uv "github.com/darrenburns/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	t "github.com/darrenburns/terma"
+	uv "github.com/darrenburns/ultraviolet"
 )
 
 // Prefer a native helper so success means the clipboard was actually written.
@@ -44,8 +45,6 @@ func copyToClipboard(text string) error {
 			return nil
 		}
 	}
-	if _, err := os.Stdout.WriteString(ansi.SetClipboard(uv.SystemClipboard, text)); err != nil {
-		return err
-	}
+	t.WriteTerminal(ansi.SetClipboard(uv.SystemClipboard, text))
 	return fmt.Errorf("clipboard requested, unconfirmed; aside review feedback can export it")
 }

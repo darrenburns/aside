@@ -266,10 +266,12 @@ func findKnownRepoForPR(store ReviewStore, host, owner, name string) string {
 		return ""
 	}
 	checked := map[string]bool{}
+	paths := map[string]bool{}
 	for _, r := range reviews {
-		if r.Repo == "" {
+		if r.Repo == "" || paths[r.Repo] {
 			continue
 		}
+		paths[r.Repo] = true
 		if _, err := os.Stat(r.Repo); err != nil {
 			continue
 		}

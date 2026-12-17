@@ -458,6 +458,7 @@ func TestSnapshotAsideCompareSnapshots(tt *testing.T) {
 	a.toggleCompare()
 	a.status.Set("")
 	a.toasts.Clear()
+	t.RequestFocus(filesTreeID)
 	t.AssertSnapshot(tt, a, 100, 26, "Comparing snapshots shows only the second round; the earlier comment sits beside the old text")
 }
 

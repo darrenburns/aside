@@ -157,7 +157,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	fingerprint, jumped := "", ""
 	refreshCachedPR := false
 	standbyStart := false
-	seeds := []string{}
+	scanner := newWorktreeScanner(store, nil)
 	if *reviewID != "" {
 		review, err = store.Read(*reviewID)
 		if err == nil && *savedSet != "" {
@@ -171,11 +171,11 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	} else {
 		root, rootErr := repoRoot(*repo)
 		if rootErr == nil {
-			seeds = append(seeds, root)
+			scanner.seeds = append(scanner.seeds, root)
 		}
 		// Inside a repo with nothing named, start where an agent is waiting on you.
 		if rootErr == nil && values.OpenUnread && !explicit["repo"] && *base == "" && pr == "" {
-			review, fingerprint, jumped = openNewestUnread(store)
+			review, fingerprint, jumped = scanner.openNewestUnread()
 		}
 		if review == nil && pr != "" && *base == "" {
 			// Render an already-captured PR immediately, then refresh in the background.
@@ -203,6 +203,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	t.SetTheme(initial.ThemeName)
 	t.SetNerdFontsEnabled(resolveNerdFontsEnabled(initial.NerdFontsMode, os.Getenv))
 	app := newAside(store, review, initial, true)
+	app.async = true
 	if len(set) > 0 {
 		app.replaceSet(set)
 		app.syncOverviewLists()
@@ -212,16 +213,6 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	if standbyStart {
 		app.openSwitcherOnReady = true
-	} else {
-		if *all {
-			app.allFiles.Set(true)
-			app.rebuildFiles()
-		}
-		app.revealUnread(store.SeenRevisions()[review.ID])
-		app.markRead()
-		if jumped != "" {
-			app.notifyInfo(jumped)
-		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -242,29 +233,47 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 			oHost = app.host.Name()
 		}
 		app.owner = HostEndpoint{Host: oHost, Endpoint: *ownerEndpoint}
-		_ = store.SavePaneBinding(oHost, *ownerEndpoint, app.instanceID, app.selfEndpoint.Endpoint)
+		owner, instance, self := *ownerEndpoint, app.instanceID, app.selfEndpoint.Endpoint
+		app.enqueue(&app.writes, func() { _ = store.SavePaneBinding(oHost, owner, instance, self) })
 	}
 	if review.IsPR() {
 		fingerprint = review.Snapshots[review.Current].Head
 	}
 	app.captured = fingerprint
-	app.async = true
-	app.WatchControl(ctx)
-	app.Watch(ctx)
-	app.watchPRStatus(ctx)
-	if refreshCachedPR {
-		app.refreshPR(true)
-	}
 	// Start in the diff so j/k move between hunks straight away.
 	if !standbyStart {
 		t.RequestFocus(viewerScrollID)
 	}
 	if review.Repo != "" {
-		seeds = append(seeds, review.Repo)
+		scanner.seeds = append(scanner.seeds, review.Repo)
 	}
-	app.WatchWorktrees(ctx, seeds, pollInterval)
-	go func() { <-ctx.Done(); t.Quit() }()
-	return t.Run(app)
+	// Start dispatching workers only after Terma owns the event loop.
+	app.onReady = func() {
+		if !standbyStart {
+			if *all {
+				app.allFiles.Set(true)
+				app.rebuildFiles()
+				app.bump()
+			}
+			app.revealUnread(store.SeenRevisions()[review.ID])
+			app.markRead()
+			if jumped != "" {
+				app.notifyInfo(jumped)
+			}
+		}
+		app.WatchControl(ctx)
+		app.Watch(ctx)
+		app.watchPRStatus(ctx)
+		app.WatchWorktrees(ctx, scanner, pollInterval)
+		if refreshCachedPR {
+			app.refreshPR(true)
+		}
+		go func() { <-ctx.Done(); t.Quit() }()
+	}
+	err = t.Run(app)
+	app.closed.Store(true)
+	cancel()
+	return errors.Join(err, app.flushIO())
 }
 
 type ReviewRequest struct {

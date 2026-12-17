@@ -20,6 +20,7 @@ import (
 // checkout that Aside can switch to across every known project.
 type worktreeEntry struct {
 	Worktree
+	commonDir   string // Obtained by background discovery, shared with the pane registry.
 	Project     string // Worktree family, named by its main checkout (or PR repo).
 	Source      string
 	ReviewID    string
@@ -111,9 +112,8 @@ func sortWorktrees(entries []worktreeEntry, current string) {
 }
 
 type indexedReview struct {
-	modified      time.Time
-	head          string
-	review        *Review // Threads and metadata only; snapshots are dropped to bound memory.
+	info          os.FileInfo
+	review        *discoverySummary
 	remoteChecked time.Time
 	remoteHead    string
 }
@@ -148,6 +148,10 @@ type worktreeScanner struct {
 	families       map[string]string // Repository path → Git common directory ("" if gone).
 	lists          map[string]cachedWorktreeList
 	reviews        map[string]indexedReview
+	indexDir       os.FileInfo
+	indexedAt      time.Time
+	seen           scanCache[map[string]int]
+	states         scanCache[map[string]reviewUIState]
 	polled         map[string]polledWorktree // Live review ID → last background status.
 	statusInterval time.Duration
 	bases          map[string]string // Common directory → default base ref.
@@ -205,34 +209,6 @@ func worktreeListSig(dir string, prev []Worktree) string {
 		}
 	}
 	return b.String()
-}
-
-func (s *worktreeScanner) indexReviews() {
-	entries, _ := os.ReadDir(s.store.Dir)
-	present := map[string]bool{}
-	for _, entry := range entries {
-		id, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok || !reviewIDPattern.MatchString(id) {
-			continue
-		}
-		present[id] = true
-		info, err := entry.Info()
-		if err != nil || info.ModTime().Equal(s.reviews[id].modified) {
-			continue
-		}
-		r, err := s.store.Read(id)
-		if err != nil {
-			continue
-		}
-		head := r.Snapshots[r.Current].Head
-		r.Snapshots = nil
-		s.reviews[id] = indexedReview{modified: info.ModTime(), head: head, review: r}
-	}
-	for id := range s.reviews {
-		if !present[id] {
-			delete(s.reviews, id)
-		}
-	}
 }
 
 func (s *worktreeScanner) family(repo string) string {
@@ -370,11 +346,39 @@ func scanFamily(in familyScanInput, now time.Time) familyScanResult {
 	return res
 }
 
+// Resolve due tracking refs in batches per checkout, including misses for
+// branches from forks. Only the current PR needs the shorter refresh interval.
+func (s *worktreeScanner) checkPRHeads(now time.Time, current string, states map[string]reviewUIState) {
+	byRepo := make(map[string][]string)
+	for id, entry := range s.reviews {
+		r := entry.review
+		if r.Repo == "" || r.PR == nil || r.PR.HeadRef == "" || r.PR.State == "CLOSED" || r.PR.State == "MERGED" {
+			continue
+		}
+		if id != current && states[id].Archived || !s.refsDue(now, entry.remoteChecked, id == current) {
+			continue
+		}
+		byRepo[r.Repo] = append(byRepo[r.Repo], id)
+	}
+	for repo, ids := range byRepo {
+		branches := make([]string, len(ids))
+		for i, id := range ids {
+			branches[i] = s.reviews[id].review.PR.HeadRef
+		}
+		heads := remoteBranchHeads(repo, branches)
+		for i, id := range ids {
+			entry := s.reviews[id]
+			entry.remoteHead, entry.remoteChecked = heads[branches[i]], now
+			s.reviews[id] = entry
+		}
+	}
+}
+
 // scan discovers checkouts without reading their working trees. Only the
 // current live checkout needs a background status check.
 func (s *worktreeScanner) scan(current string) []worktreeEntry {
 	s.indexReviews()
-	seen := s.store.SeenRevisions()
+	seen := s.seen.get(s.store.seenPath(), s.store.SeenRevisions)
 	members := map[string]string{} // Common directory → an existing member.
 	repos := append([]string{}, s.seeds...)
 	for _, indexed := range s.reviews {
@@ -438,7 +442,7 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 	found := map[string]bool{} // Review IDs.
 	withReview := func(e *worktreeEntry) {
 		if indexed, ok := s.reviews[e.ReviewID]; ok {
-			e.Unread, e.Waiting = unreadThreads(indexed.review, seen[e.ReviewID])
+			e.Unread, e.Waiting = indexed.review.unread(seen[e.ReviewID])
 			if indexed.review.Updated.After(e.Activity) {
 				e.Activity = indexed.review.Updated
 			}
@@ -455,6 +459,7 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			s.branches[res.dir] = res.branchPoll
 		}
 		for _, e := range res.entries {
+			e.commonDir = res.dir
 			if !e.Removed && !e.BranchOnly() {
 				s.checkoutActivity(&e, current)
 			}
@@ -464,7 +469,8 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		}
 	}
 	// Saved PR reviews appear alongside worktrees in the switcher.
-	uiStates := s.store.LoadAllReviewUIStates()
+	uiStates := s.states.get(s.store.reviewStatePath(), s.store.LoadAllReviewUIStates)
+	s.checkPRHeads(now, current, uiStates)
 	for id, indexed := range s.reviews {
 		r := indexed.review
 		if found[id] || !r.IsPR() {
@@ -474,19 +480,10 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		if st.Archived && id != current {
 			continue
 		}
-		e := prEntry(r, indexed.head)
-		branch := e.Branch
-		// Detect pushes without spawning one Git process per saved PR on every
-		// store scan. Cache misses too, e.g. branches from a fork.
-		if r.Repo != "" && branch != "" && !e.PRClosed() {
-			if s.refsDue(now, indexed.remoteChecked, id == current) {
-				indexed.remoteHead, _ = gitQuick(r.Repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
-				indexed.remoteChecked = now
-				s.reviews[id] = indexed
-			}
-			if indexed.remoteHead != "" {
-				e.Fingerprint = indexed.remoteHead
-			}
+		e := r.prEntry()
+		e.commonDir = s.families[r.Repo]
+		if indexed.remoteHead != "" {
+			e.Fingerprint = indexed.remoteHead
 		}
 		unviewed := false
 		if id != current && (r.PR == nil || (r.PR.State != "MERGED" && r.PR.State != "CLOSED")) {
@@ -525,7 +522,7 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 // something you haven't seen, so Aside can open there instead of where it was started.
 func (s *worktreeScanner) newestUnread() (id, repo, source string, isPR bool, unread int, ok bool) {
 	s.indexReviews()
-	seen := s.store.SeenRevisions()
+	seen := s.seen.get(s.store.seenPath(), s.store.SeenRevisions)
 	var newest time.Time
 	for reviewID, indexed := range s.reviews {
 		r := indexed.review
@@ -533,7 +530,7 @@ func (s *worktreeScanner) newestUnread() (id, repo, source string, isPR bool, un
 		if !pr && (!isLiveSource(r.Source) || reviewID != liveReviewID(r.Repo, r.Source)) {
 			continue // Arbitrary range and saved reviews aren't auto-opened.
 		}
-		n, at := unreadThreads(r, seen[reviewID])
+		n, at := indexed.review.unread(seen[reviewID])
 		if n == 0 || !at.After(newest) {
 			continue
 		}
@@ -550,18 +547,23 @@ func (s *worktreeScanner) newestUnread() (id, repo, source string, isPR bool, un
 // openNewestUnread opens the worktree or PR review with the newest unread agent
 // activity. It returns nil when nothing is waiting or it can't be captured.
 func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string) {
-	id, repo, source, isPR, unread, ok := newWorktreeScanner(store, nil).newestUnread()
+	return newWorktreeScanner(store, nil).openNewestUnread()
+}
+
+func (s *worktreeScanner) openNewestUnread() (r *Review, fingerprint, status string) {
+	store := s.store
+	id, repo, source, isPR, unread, ok := s.newestUnread()
 	if !ok {
 		return nil, "", ""
 	}
+	r, err := store.Read(id)
+	if err != nil || r.Repo != repo || r.Source != source || r.IsPR() != isPR {
+		return nil, "", ""
+	}
 	if isPR {
-		r, err := store.Read(id)
-		if err != nil {
-			return nil, "", ""
-		}
 		return r, r.Snapshots[r.Current].Head, fmt.Sprintf("Opened %s: %d new", prDisplayTitle(r), unread)
 	}
-	r, fingerprint, err := openLiveReviewWithFingerprint(store, repo, source)
+	r, fingerprint, err = openLiveReviewWithFingerprint(store, repo, source)
 	if err != nil {
 		return nil, "", ""
 	}
@@ -570,24 +572,23 @@ func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string)
 }
 
 // WatchWorktrees rescans in the background and hands results to the UI loop.
-func (a *Aside) WatchWorktrees(ctx context.Context, seeds []string, statusInterval time.Duration) {
-	scanner := newWorktreeScanner(a.store, seeds)
+func (a *Aside) WatchWorktrees(ctx context.Context, scanner *worktreeScanner, statusInterval time.Duration) {
 	scanner.statusInterval = statusInterval
 	a.scanRequests = make(chan struct{}, 1)
 	go func() {
 		// Publish saved PRs before any Git commands, including family discovery.
 		scanner.indexReviews()
 		var saved []worktreeEntry
-		states := a.store.LoadAllReviewUIStates()
+		states := scanner.states.get(a.store.reviewStatePath(), a.store.LoadAllReviewUIStates)
 		current := *a.watchedID.Load()
 		for id, idx := range scanner.reviews {
 			if idx.review.IsPR() && (!states[id].Archived || id == current) {
-				saved = append(saved, prEntry(idx.review, idx.head))
+				saved = append(saved, idx.review.prEntry())
 			}
 		}
 		if len(saved) > 0 {
 			sortWorktrees(saved, current)
-			t.Dispatch(func() { a.setWorktrees(saved) })
+			a.dispatch(func() { a.setWorktrees(saved) })
 		}
 		var lastEntries []worktreeEntry
 		var lastCurrent string
@@ -599,7 +600,7 @@ func (a *Aside) WatchWorktrees(ctx context.Context, seeds []string, statusInterv
 				dispatched = true
 				lastCurrent = current
 				lastEntries = append([]worktreeEntry(nil), entries...)
-				t.Dispatch(func() { a.setWorktrees(entries) })
+				a.dispatch(func() { a.setWorktrees(entries) })
 			}
 			select {
 			case <-ctx.Done():
@@ -658,6 +659,7 @@ func (a *Aside) setWorktrees(entries []worktreeEntry) {
 	changed := !reflect.DeepEqual(entries, a.worktrees)
 	if changed {
 		a.worktrees = entries
+		a.syncControlInfo()
 		a.syncOverviewLists()
 	}
 	if (changed || firstScan) && a.switcher.Visible.Peek() {
@@ -724,12 +726,19 @@ func (a *Aside) unreadElsewhere() (threads, worktrees int) {
 }
 
 func (a *Aside) markRead() {
-	if a.review != nil && a.review.ID != "" {
-		_ = a.store.MarkSeen(a.review.ID, a.review.Revision)
-		_ = a.store.UpdateReviewUIState(a.review.ID, func(st *reviewUIState) {
-			st.LastSeenSnapshot = a.review.Current
-		})
+	if a.review == nil || a.review.ID == "" {
+		return
 	}
+	store, id, rev, snapshot := a.store, a.review.ID, a.review.Revision, a.review.Current
+	a.enqueue(&a.preferences, func() {
+		if store.SeenRevisions()[id] < rev {
+			_ = store.MarkSeen(id, rev)
+		}
+		if store.LoadReviewUIState(id).LastSeenSnapshot == snapshot {
+			return
+		}
+		_ = store.UpdateReviewUIState(id, func(st *reviewUIState) { st.LastSeenSnapshot = snapshot })
+	})
 }
 
 func (a *Aside) archiveCurrentReview() {
@@ -740,7 +749,7 @@ func (a *Aside) archiveCurrentReview() {
 	if i := a.memberIndex(id); i >= 0 {
 		a.reviewSet = slices.Delete(a.reviewSet, i, i+1)
 	}
-	_ = a.store.UpdateReviewUIState(id, func(st *reviewUIState) {
+	a.updateUIState(id, func(st *reviewUIState) {
 		st.Archived = true
 	})
 	kept := a.worktrees[:0]
@@ -768,81 +777,81 @@ func (a *Aside) archiveCurrentReview() {
 // switchWorktree shows the entry's workspace, keeping any other workspace's
 // cursor, scroll, filter, and half-written comment for when you return.
 func (a *Aside) switchWorktree(e worktreeEntry) {
+	a.switchSeq++
+	a.loading = ""
 	if e.ReviewID == a.review.ID {
 		return
 	}
 	if w := a.workspaces[e.ReviewID]; w != nil {
-		a.show(w)
-		return
-	}
-	if e.IsPR() {
-		r, err := a.store.Read(e.ReviewID)
-		if err != nil {
-			a.notifyError(err.Error())
+		// A cached workspace was marked read on departure. Avoid decoding its
+		// history again when discovery reports no activity. Watch still checks
+		// for newer revisions, including writes racing this switch.
+		if w.editing.Peek() || w.writing != nil || (a.async && e.Unread == 0 && !e.Activity.After(w.review.Updated)) {
+			a.show(w, w.review, w.review.Revision)
 			return
 		}
-		w := a.newWorkspace(r)
-		w.meta = e
-		w.captured = r.Snapshots[r.Current].Head
-		a.show(w)
+		a.switchSaved(e)
 		return
 	}
-	if e.Removed {
-		r, err := a.store.Read(e.ReviewID)
-		if err != nil {
-			a.notifyWarning(e.Name() + " was removed before Aside captured it")
-			return
-		}
-		w := a.newWorkspace(r)
-		w.meta = e
-		a.show(w)
+	if e.IsPR() || e.Removed {
+		a.switchSaved(e)
 		return
 	}
 	a.loading = e.ReviewID
-	store := a.store
+	store, seq := a.store, a.switchSeq
 	go func() {
 		r, fingerprint, err := openLiveReviewWithFingerprint(store, e.Path, e.Source)
-		t.Dispatch(func() { a.finishSwitch(e, fingerprint, r, err) })
+		pane := store.preparePane(r)
+		if err == nil {
+			pane.doc, err = store.snapshotDocument(r.Snapshots[r.Current])
+		}
+		a.dispatch(func() {
+			if a.switchSeq != seq || a.loading != e.ReviewID {
+				return
+			}
+			a.loading = ""
+			if err != nil {
+				a.notifyError(err.Error())
+				return
+			}
+			w := a.newWorkspace(pane)
+			w.meta, w.captured = e, fingerprint
+			a.status.Set("")
+			a.show(w, r, pane.seen)
+		})
 	}()
-}
-func (a *Aside) finishSwitch(e worktreeEntry, fingerprint string, r *Review, err error) {
-	if a.loading != e.ReviewID {
-		return // A later switch superseded this one.
-	}
-	a.loading = ""
-	if err != nil {
-		a.notifyError(err.Error())
-		return
-	}
-	w := a.newWorkspace(r)
-	w.meta, w.captured = e, fingerprint
-	a.status.Set("")
-	a.show(w)
 }
 
 // show activates w and, unless you left a draft or filter there, opens the
 // newest comment that arrived since you last looked.
-func (a *Aside) show(w *workspace) {
+func (a *Aside) show(w *workspace, latest *Review, seen int) {
 	wasStandby := a.standby()
 	a.openSwitcherOnReady = false
 	a.rememberPosition()
 	a.loading = ""
-	seen := a.store.SeenRevisions()[w.review.ID]
 	a.activate(w)
+	if p := w.writing; p != nil && p.finish != nil {
+		p.finish()
+	}
 	if wasStandby {
 		a.status.Set("")
 	}
 	if w.files == nil {
 		a.rebuildFiles()
+	} else if w.waitingForText && !w.readingText {
+		a.renderActive(true)
 	} else if w.fileUnified != nil && w.sectionMode != a.displayMode() {
 		// Layout is shared, but each cached section only has rows for the
 		// layout in which it was built. Reuse both rendered files on return.
 		a.resectionActive(true)
 	}
-	if r, err := a.store.Read(w.review.ID); err == nil && r.Revision > w.review.Revision && !w.editing.Peek() {
-		a.apply(r)
+	if latest.Revision > w.review.Revision && w.writing == nil && !w.editing.Peek() && !a.hasCharSelection() && !a.selectionDragging() {
+		if latest.IsPR() {
+			w.captured = latest.Snapshots[latest.Current].Head
+		}
+		a.apply(latest)
 	}
-	if !w.editing.Peek() && !w.filtering.Peek() {
+	if w.writing == nil && !w.editing.Peek() && !w.filtering.Peek() && !a.hasAnySelection() {
 		a.revealUnread(seen)
 	}
 	a.markRead()

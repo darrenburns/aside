@@ -144,7 +144,7 @@ func (a *Aside) navigatorThreads() []ReviewThread {
 // selectReviewEntry shows a comment beside its code, opening its file first
 // (and clearing a file filter that hides it) when it belongs to another file.
 func (a *Aside) selectReviewEntry(thread ReviewThread) {
-	if !a.stashComposer() {
+	if !a.stashComposer(func() { a.selectReviewEntry(thread) }) {
 		return
 	}
 	if thread.Anchor.Path != a.active {

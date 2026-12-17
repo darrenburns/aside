@@ -85,6 +85,11 @@ func (a *Aside) toggleCompare() {
 	if a.editing.Peek() {
 		return
 	}
+	if a.comparingFrom != "" {
+		a.cancelComparison()
+		a.bump()
+		return
+	}
 	if a.compareFrom != "" {
 		a.compareFrom = ""
 		a.resetScroll()
@@ -136,7 +141,13 @@ func (a *Aside) turnBaselineSnapshot() string {
 	return previousSnapshot(a.review)
 }
 
+func (a *Aside) cancelComparison() {
+	a.compareID++
+	a.comparingFrom = ""
+}
+
 func (a *Aside) compareWith(id string) {
+	a.cancelComparison()
 	if id == a.review.Current {
 		return
 	}
@@ -149,21 +160,28 @@ func (a *Aside) compareWith(id string) {
 		a.applyCompare(id)
 		return
 	}
-	a.compareID++
+	a.comparingFrom = id
 	seq := a.compareID
 	review := a.review
 	current := review.Current
 	store := a.store
 	go func() {
 		doc, err := compareSnapshots(store, review, id, current)
-		t.Dispatch(func() {
+		a.dispatch(func() {
 			a.finishCompare(seq, review.ID, id, current, doc, err)
 		})
 	}()
 }
 
 func (a *Aside) finishCompare(seq uint64, reviewID, id, current string, doc *DiffDocument, err error) {
-	if seq != a.compareID || a.review.ID != reviewID || a.review.Current != current {
+	if seq != a.compareID || a.review.ID != reviewID {
+		return
+	}
+	a.comparingFrom = ""
+	if a.review.Current != current {
+		if !a.isComposingOrSelecting() {
+			a.compareWith(id)
+		}
 		return
 	}
 	if err != nil {
@@ -171,6 +189,9 @@ func (a *Aside) finishCompare(seq uint64, reviewID, id, current string, doc *Dif
 		return
 	}
 	a.comparisons[id+">"+current] = doc
+	if a.isComposingOrSelecting() {
+		return
+	}
 	a.applyCompare(id)
 }
 

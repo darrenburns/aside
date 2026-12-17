@@ -504,6 +504,20 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Attached PRs share access rules by checkout. Bound this cache to one
+	// listing so a changed worktree cannot transfer access to a later request.
+	attached := make(map[string]bool)
+	accessible := func(r *Review) bool {
+		if !r.IsPR() || r.Repo == "" {
+			return reviewAccessibleFrom(r, repo)
+		}
+		ok, found := attached[r.Repo]
+		if !found {
+			ok = reviewAccessibleFrom(r, repo)
+			attached[r.Repo] = ok
+		}
+		return ok
+	}
 	var reviews []*Review
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -527,7 +541,7 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 			if err := json.Unmarshal(data, &header); err != nil {
 				return nil, fmt.Errorf("read review: %w", err)
 			}
-			if !reviewAccessibleFrom(&Review{Repo: header.Repo, Source: header.Source, PR: header.PR}, repo) {
+			if !accessible(&Review{Repo: header.Repo, Source: header.Source, PR: header.PR}) {
 				continue
 			}
 		}
@@ -535,7 +549,7 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 		if err != nil {
 			return nil, err
 		}
-		if repo == "" || reviewAccessibleFrom(r, repo) {
+		if repo == "" || accessible(r) {
 			reviews = append(reviews, r)
 		}
 	}

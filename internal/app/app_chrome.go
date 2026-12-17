@@ -18,6 +18,10 @@ type asideRoot struct {
 func (r asideRoot) Build(t.BuildContext) t.Widget { return r }
 func (r asideRoot) ChildWidgets() []t.Widget      { return r.Children }
 func (r asideRoot) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
+	if ready := r.app.onReady; ready != nil {
+		r.app.onReady = nil
+		t.Dispatch(ready)
+	}
 	r.app.syncMovePulse(r.pulseTarget)
 	w := metrics.Box().ContentWidth()
 	if w > 0 && w != r.app.termWidth.Peek() {

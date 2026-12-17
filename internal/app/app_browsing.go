@@ -27,6 +27,7 @@ func (a *Aside) restorePosition(fallback int) {
 	}
 	a.scroll.Offset.Set(fallback)
 }
+
 const (
 	narrowSplitSidebarHideWidth = 104
 	minSplitViewerWidth         = 80
@@ -98,6 +99,7 @@ func (a *Aside) toggleWrap() {
 	}
 	a.bump()
 }
+
 // bump re-renders after a handler changed state. The overview card's row lists
 // derive from that state, so they are refreshed here rather than in Build.
 func (a *Aside) bump() {
@@ -175,11 +177,7 @@ func (a *Aside) copySelectionOrPath() {
 	if text == "" {
 		return
 	}
-	if err := a.copyFeedback(text); err != nil {
-		a.notifyError(err.Error())
-		return
-	}
-	a.notifySuccess(label + " copied")
+	a.runHelper(a.copyFeedback, text, "", label+" copied")
 }
 func (a *Aside) scrollHorizontal(delta int) bool {
 	if a.hardWrap.Peek() {
@@ -238,7 +236,7 @@ func (a *Aside) markSeen() {
 			a.seen[a.active] = a.fingerprint(file)
 			a.playCue(seenCue, a.active)
 		}
-		_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
+		a.saveSeenFiles()
 		a.bump()
 	}
 }
@@ -264,7 +262,7 @@ func (a *Aside) isSeen(path string) bool {
 }
 func (a *Aside) clearSeen() {
 	a.seen = map[string]string{}
-	_ = a.store.SaveSeenFiles(a.review.ID, a.seen)
+	a.saveSeenFiles()
 	a.bump()
 }
 func (a *Aside) nextUnseenFile() {
@@ -333,7 +331,7 @@ func (a *Aside) persistUIPrefs() {
 		return
 	}
 	a.lastSavedPrefs = prefs
-	_ = a.store.SaveUIPrefs(prefs)
+	a.enqueue(&a.preferences, func() { _ = a.store.SaveUIPrefs(prefs) })
 }
 func (a *Aside) saveCurrentDefaults() {
 	sidebar := a.sidebarVisible.Peek()
@@ -363,11 +361,17 @@ func (a *Aside) saveCurrentDefaults() {
 		Theme:            &theme,
 		IntralineStyle:   &intra,
 	}
-	if err := saveStartupConfig(a.configPath, cfg); err != nil {
-		a.notifyError("Could not save defaults: " + err.Error())
-		return
-	}
-	a.notifySuccess("Saved view settings to " + a.configPath)
+	path := a.configPath
+	a.enqueue(&a.preferences, func() {
+		err := saveStartupConfig(path, cfg)
+		a.dispatch(func() {
+			if err != nil {
+				a.notifyError("Could not save defaults: " + err.Error())
+				return
+			}
+			a.notifySuccess("Saved view settings to " + path)
+		})
+	})
 }
 func (a *Aside) seenProgress() (seen, total int) {
 	for _, path := range a.paths {

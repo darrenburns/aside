@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // A set is an ordered list of existing PR reviews. Membership belongs to
@@ -63,34 +64,75 @@ func captureSet(store ReviewStore, repo string, refs []string) ([]*Review, error
 		}
 	}
 
-	// Numbered PRs share a checkout. For URLs, reuse the matched clone
-	// within each GitHub project, including across forked worktrees.
+	// Keep only a few captured diffs in memory. Git and gh reads may
+	// overlap, but publish strictly in order, stopping at the first failure.
+	// Separate numbers from URLs so an already resolved number can suppress
+	// a later URL before making another request.
+	const parallel = 3
 	roots := map[string]string{}
 	captured := map[string]bool{}
 	var reviews []*Review
-	for _, target := range targets {
-		if captured[prReviewID(target.ref)] {
-			continue
-		}
-		root, ok := roots[target.project]
-		if !ok {
-			var err error
-			root, err = resolvePRRepo(store, repo, target.ref)
-			if err != nil {
-				return nil, err
+	for len(targets) > 0 {
+		var batch []*setCapture
+		var wg sync.WaitGroup
+		for len(targets) > 0 && len(batch) < parallel {
+			next := targets[0]
+			if len(batch) > 0 && (next.project == "") != (batch[0].rootByNumber) {
+				break
 			}
-			roots[target.project] = root
+			targets = targets[1:]
+			if captured[prReviewID(next.ref)] {
+				continue
+			}
+			job := &setCapture{ref: next.ref, rootByNumber: next.project == ""}
+			batch = append(batch, job)
+			var ok bool
+			job.repo, ok = roots[next.project]
+			if !ok {
+				job.repo, job.err = resolvePRRepo(store, repo, next.ref)
+				if job.err != nil {
+					break
+				}
+				roots[next.project] = job.repo
+			}
+			wg.Go(job.read)
 		}
-		r, err := capturePRReview(store, root, target.ref)
-		if err != nil {
-			return nil, fmt.Errorf("open PR %s: %w", target.ref, err)
-		}
-		if !captured[r.ID] {
+		wg.Wait()
+		for _, job := range batch {
+			if job.err != nil {
+				return nil, fmt.Errorf("open PR %s: %w", job.ref, job.err)
+			}
+			if captured[prReviewID(job.meta.URL)] {
+				continue
+			}
+			r, err := store.OpenPR(job.repo, job.title, job.meta, job.snapshot)
+			if errors.Is(err, errCaptureSuperseded) {
+				job.read()
+				if job.err != nil {
+					return nil, fmt.Errorf("open PR %s: %w", job.ref, job.err)
+				}
+				r, err = store.OpenPR(job.repo, job.title, job.meta, job.snapshot)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("open PR %s: %w", job.ref, err)
+			}
 			captured[r.ID] = true
 			reviews = append(reviews, r)
 		}
 	}
 	return reviews, nil
+}
+
+type setCapture struct {
+	repo, ref, title string
+	rootByNumber     bool
+	snapshot         ReviewSnapshot
+	meta             PRMeta
+	err              error
+}
+
+func (c *setCapture) read() {
+	c.snapshot, c.title, c.meta, c.err = capturePR(c.repo, c.ref)
 }
 
 func reviewIDs(reviews []*Review) []string {
@@ -172,6 +214,9 @@ func (a *Aside) stepPR(delta int) {
 		return
 	}
 	i := a.memberIndex(a.review.ID)
+	if pending := a.memberIndex(a.loading); pending >= 0 {
+		i = pending
+	}
 	if i < 0 && delta < 0 {
 		i = 0
 	}

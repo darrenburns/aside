@@ -23,17 +23,59 @@ func (a *Aside) sideText(snapshotID, path, side string) textResult {
 	if cached, ok := a.texts[key]; ok {
 		return cached
 	}
-	lines, exists, inDiff, err := a.store.snapshotText(a.review, snapshotID, path, side)
-	if err == nil && !exists && !inDiff {
-		err = fmt.Errorf("%s is not in this snapshot", path)
+	if a.waitingForText && path == a.active && snapshotID == a.review.Current && side == "new" {
+		return textResult{err: fmt.Errorf("still loading %s", path)}
 	}
-	result := textResult{lines, exists, err}
+	result := readSideText(a.store, a.review, snapshotID, path, side)
 	// Failures are not cached: refreshing can fill in text for a snapshot
 	// captured by an older build.
-	if err == nil {
+	if result.err == nil {
 		a.texts[key] = result
 	}
 	return result
+}
+
+func readSideText(store ReviewStore, r *Review, snapshotID, path, side string) textResult {
+	lines, exists, inDiff, err := store.snapshotText(r, snapshotID, path, side)
+	if err == nil && !exists && !inDiff {
+		err = fmt.Errorf("%s is not in this snapshot", path)
+	}
+	return textResult{lines, exists, err}
+}
+
+// Reading a file outside the diff can cause Git to fetch a missing blob
+// from a partial clone. Allow one read per workspace, then service only the
+// most recent selection. Never replace a different file with a late result.
+func (a *Aside) deferFileText(path string) bool {
+	w, store, r := a.workspace, a.store, a.review
+	key := r.Current + "\x00" + path + "\x00new"
+	if _, cached := w.texts[key]; cached {
+		return false
+	}
+	w.waitingForText = true
+	if !w.readingText {
+		w.readingText = true
+		go func() {
+			result := readSideText(store, r, r.Current, path, "new")
+			a.dispatch(func() {
+				w.readingText = false
+				if result.err == nil {
+					w.texts[key] = result
+				}
+				if w != a.workspace || !w.waitingForText {
+					return
+				}
+				if result.err != nil && w.review.Current == r.Current && w.active == path {
+					// Show the failure once. A later refresh or revisit can retry.
+					w.texts[key] = result
+					defer delete(w.texts, key)
+				}
+				a.renderActive(true)
+				a.bump()
+			})
+		}()
+	}
+	return true
 }
 
 // displayTexts returns the text shown on each side of the active document.
@@ -92,6 +134,9 @@ func (a *Aside) viewFile(file *DiffFile) (*DiffFile, []string) {
 	}
 	if a.largeDiffHidden(file) {
 		return nil, []string{fmt.Sprintf("Large diff not shown · %d changed lines (+%d −%d)", file.Additions+file.Deletions, file.Additions, file.Deletions)}
+	}
+	if a.async && a.allFiles.Peek() && file.OldPath == "" && file.NewPath == "" && len(file.Hunks) == 0 && a.deferFileText(file.DisplayPath) {
+		return nil, []string{"Loading file…"}
 	}
 	oldLines, newLines, err := a.displayTexts(file)
 	if len(file.Hunks) == 0 {

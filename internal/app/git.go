@@ -193,10 +193,12 @@ func listSnapshotFiles(repo string, snap ReviewSnapshot) ([]string, error) {
 	}
 	if snap.Head == "working-tree" {
 		ctx, cancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
-		cached, err := runGit(ctx, repo, "ls-files", "--cached", "--sparse", "-z")
+		// The file browser only needs names. Listing tracked and untracked
+		// files together avoids computing status for every modified path.
+		cached, err := runGit(ctx, repo, "ls-files", "--cached", "--others", "--exclude-standard", "--sparse", "-z")
 		if err != nil && ctx.Err() == nil && strings.Contains(strings.ToLower(err.Error()), "sparse") {
 			// Git < 2.38 does not accept --sparse on ls-files.
-			cached, err = runGit(ctx, repo, "ls-files", "--cached", "-z")
+			cached, err = runGit(ctx, repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 		}
 		cancel()
 		if err != nil {
@@ -204,18 +206,6 @@ func listSnapshotFiles(repo string, snap ReviewSnapshot) ([]string, error) {
 		}
 		for _, p := range strings.Split(cached, "\x00") {
 			// Skip sparse directory markers so only checked-out files appear.
-			if p == "" || strings.HasSuffix(p, "/") {
-				continue
-			}
-			add(p)
-		}
-		statusCtx, statusCancel := context.WithTimeout(context.Background(), gitCaptureTimeout)
-		statusRes, err := readWorktreeStatus(statusCtx, repo, gitCaptureTimeout)
-		statusCancel()
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range statusRes.untracked {
 			if p == "" || strings.HasSuffix(p, "/") {
 				continue
 			}
@@ -448,6 +438,39 @@ func gitQuick(repo string, args ...string) (string, error) {
 	defer cancel()
 	out, err := runGit(ctx, repo, args...)
 	return strings.TrimSpace(out), err
+}
+
+// remoteBranchHeads checks local tracking refs only. Name the exact refs
+// instead of listing every remote branch in a large clone.
+func remoteBranchHeads(repo string, branches []string) map[string]string {
+	const prefix = "refs/remotes/origin/"
+	heads := make(map[string]string)
+	if len(branches) == 1 {
+		branch := branches[0]
+		heads[branch], _ = gitQuick(repo, "rev-parse", "--verify", "--quiet", prefix+branch)
+		return heads
+	}
+	for len(branches) > 0 {
+		args := []string{"for-each-ref", "--format=%(refname)%00%(objectname)", "--"}
+		// Leave space in the Windows command line for the executable and flags.
+		for size := 0; len(branches) > 0 && size < 24000; {
+			ref := prefix + branches[0]
+			branches = branches[1:]
+			args = append(args, ref)
+			size += len(ref) + 1
+		}
+		out, err := gitQuick(repo, args...)
+		if err != nil {
+			continue
+		}
+		for line := range strings.SplitSeq(out, "\n") {
+			ref, sha, ok := strings.Cut(line, "\x00")
+			if ok && strings.HasPrefix(ref, prefix) {
+				heads[strings.TrimPrefix(ref, prefix)] = sha
+			}
+		}
+	}
+	return heads
 }
 
 // listWorktrees reads the family containing repo. The main worktree is first;

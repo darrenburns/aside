@@ -10,8 +10,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	t "github.com/darrenburns/terma"
 )
 
 // Capture only a summary of check contexts. In particular, URLs, log messages
@@ -121,6 +119,22 @@ func runGH(ctx context.Context, repo string, args ...string) ([]byte, error) {
 const prFields = "number,headRefOid,baseRefName,headRefName,title,url,state,isDraft"
 const extraPRFields = ",author,body,reviewDecision,mergeable,mergeStateStatus,autoMergeRequest,labels,statusCheckRollup"
 
+// gh reports connection errors on stderr, without a distinct exit code.
+// Removing fields helps with missing permissions, but cannot repair a
+// disconnected network. Keep compatibility retries for unrecognized errors.
+func ghConnectionFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, reason := range []string{"error connecting to ", "no such host", "network is unreachable", "connection refused", "i/o timeout", "tls handshake timeout"} {
+		if strings.Contains(msg, reason) {
+			return true
+		}
+	}
+	return false
+}
+
 func readGHPR(ctx context.Context, repo, ref string, capture bool) (ghPR, error) {
 	var m ghPR
 	fields := prFields
@@ -143,10 +157,10 @@ func readGHPR(ctx context.Context, repo, ref string, capture bool) (ghPR, error)
 		fields = prFields
 		err = read(fields + extraPRFields)
 	}
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !ghConnectionFailed(err) {
 		// Some tokens can see the PR but cannot read check runs.
 		err = read(fields + strings.TrimSuffix(extraPRFields, ",statusCheckRollup"))
-		if err != nil && capture && ctx.Err() == nil {
+		if err != nil && capture && ctx.Err() == nil && !ghConnectionFailed(err) {
 			err = read(fields)
 		}
 	}
@@ -178,6 +192,7 @@ type livePRStatus struct {
 	head        string
 	meta        PRMeta
 	unavailable bool
+	offline     bool
 }
 
 func (a *Aside) prStatus(id string, pr *PRMeta) *PRMeta {
@@ -198,6 +213,7 @@ func fetchPRStatus(ctx context.Context, meta PRMeta, now time.Time) livePRStatus
 	live := livePRStatus{checked: now, meta: meta}
 	if err != nil || m.HeadRefOid == "" || m.State == "" || prReviewID(m.URL) != prReviewID(meta.URL) {
 		live.unavailable = true
+		live.offline = ghConnectionFailed(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 		return live
 	}
 	live.head = m.HeadRefOid
@@ -215,7 +231,7 @@ func (a *Aside) watchPRStatus(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				t.Dispatch(func() { a.pollNextPR(ctx, time.Now()) })
+				a.dispatch(func() { a.pollNextPR(ctx, time.Now()) })
 			}
 		}
 	}()
@@ -237,7 +253,11 @@ func (a *Aside) pollNextPR(ctx context.Context, now time.Time) {
 			continue
 		}
 		pr := a.prStatus(id, e.PR)
-		if pr == nil || !isPRURL(pr.URL) || pr.State == "MERGED" || pr.State == "CLOSED" || a.refreshingPR == id {
+		if pr == nil || pr.State == "MERGED" || pr.State == "CLOSED" || a.refreshingPR == id {
+			continue
+		}
+		target, ok := parsePRURL(pr.URL)
+		if !ok || now.Before(a.ghRetryAfter[target.Host]) {
 			continue
 		}
 		delay := 3 * time.Minute
@@ -253,9 +273,15 @@ func (a *Aside) pollNextPR(ctx context.Context, now time.Time) {
 		}
 		a.pollingPR = true
 		go func(meta PRMeta) {
-			live := fetchPRStatus(ctx, meta, now)
-			t.Dispatch(func() {
+			live := a.statusPoller.check(ctx, a.store, target, meta, now)
+			a.dispatch(func() {
 				a.pollingPR = false
+				if live.offline {
+					if a.ghRetryAfter == nil {
+						a.ghRetryAfter = make(map[string]time.Time)
+					}
+					a.ghRetryAfter[target.Host] = time.Now().Add(time.Minute)
+				}
 				if live.unavailable {
 					live.head = a.livePRs[id].head
 				}

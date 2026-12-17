@@ -447,7 +447,7 @@ func (a *Aside) selectFileFromOverscroll(path string, landAtBottom bool) {
 	if path == "" || path == a.active {
 		return
 	}
-	if !a.stashComposer() {
+	if !a.stashComposer(func() { a.selectFileFromOverscroll(path, landAtBottom) }) {
 		if p, ok := a.treePaths[a.active]; ok {
 			a.tree.CursorPath.Set(p)
 		}
