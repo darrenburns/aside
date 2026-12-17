@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -14,33 +15,35 @@ import (
 const defaultConfigRelPath = "aside/config.yaml"
 
 const (
-	flagNameView            = "view"
-	flagNameTheme           = "theme"
-	flagNameSidebarGradient = "sidebar-gradient"
-	flagNameIntralineStyle  = "intraline-style"
-	flagNameLauncher        = "launcher"
-	flagNameReuseScope      = "reuse-scope"
-	flagNameNerdFonts       = "nerd-fonts"
+	flagNameView              = "view"
+	flagNameTheme             = "theme"
+	flagNameSidebarGradient   = "sidebar-gradient"
+	flagNameIntralineStyle    = "intraline-style"
+	flagNameLauncher          = "launcher"
+	flagNameReuseScope        = "reuse-scope"
+	flagNameNerdFonts         = "nerd-fonts"
+	flagNameGitStatusInterval = "git-status-interval"
 )
 
 type startupConfig struct {
-	Sidebar          *bool   `yaml:"sidebar,omitempty"`
-	SidebarGradient  *string `yaml:"sidebar-gradient,omitempty"`
-	ShowSymbols      *bool   `yaml:"show-symbols,omitempty"`
-	Wrap             *bool   `yaml:"wrap,omitempty"`
-	IgnoreWhitespace *bool   `yaml:"ignore-whitespace,omitempty"`
-	View             *string `yaml:"view,omitempty"`
-	Theme            *string `yaml:"theme,omitempty"`
-	IntralineStyle   *string `yaml:"intraline-style,omitempty"`
-	NerdFonts        *string `yaml:"nerd-fonts,omitempty"`
-	OpenUnread       *bool   `yaml:"open-unread,omitempty"`
-	Launcher         *string `yaml:"launcher,omitempty"`
-	OpenCommand      *string `yaml:"open-command,omitempty"`
-	FocusCommand     *string `yaml:"focus-command,omitempty"`
-	SendCommand      *string `yaml:"send-command,omitempty"`
-	SiblingsCommand  *string `yaml:"siblings-command,omitempty"`
-	ReuseScope       *string `yaml:"reuse-scope,omitempty"`
-	AutoApplyUpdates *bool   `yaml:"auto-apply-updates,omitempty"`
+	Sidebar           *bool   `yaml:"sidebar,omitempty"`
+	SidebarGradient   *string `yaml:"sidebar-gradient,omitempty"`
+	ShowSymbols       *bool   `yaml:"show-symbols,omitempty"`
+	Wrap              *bool   `yaml:"wrap,omitempty"`
+	IgnoreWhitespace  *bool   `yaml:"ignore-whitespace,omitempty"`
+	View              *string `yaml:"view,omitempty"`
+	Theme             *string `yaml:"theme,omitempty"`
+	IntralineStyle    *string `yaml:"intraline-style,omitempty"`
+	NerdFonts         *string `yaml:"nerd-fonts,omitempty"`
+	OpenUnread        *bool   `yaml:"open-unread,omitempty"`
+	Launcher          *string `yaml:"launcher,omitempty"`
+	OpenCommand       *string `yaml:"open-command,omitempty"`
+	FocusCommand      *string `yaml:"focus-command,omitempty"`
+	SendCommand       *string `yaml:"send-command,omitempty"`
+	SiblingsCommand   *string `yaml:"siblings-command,omitempty"`
+	ReuseScope        *string `yaml:"reuse-scope,omitempty"`
+	AutoApplyUpdates  *bool   `yaml:"auto-apply-updates,omitempty"`
+	GitStatusInterval *string `yaml:"git-status-interval,omitempty"`
 }
 
 func (c startupConfig) hostConfig() hostConfig {
@@ -90,6 +93,7 @@ type startupFlagValues struct {
 	SidebarGradient                   string
 	IntralineStyle                    string
 	NerdFonts                         string
+	GitStatusInterval                 string
 }
 
 type resolvedConfigPath struct {
@@ -152,6 +156,12 @@ func readStartupConfig(path string, required bool) (startupConfig, error) {
 }
 
 func validateStartupConfig(path string, cfg startupConfig) error {
+	if cfg.GitStatusInterval != nil {
+		if _, err := parseGitStatusInterval(*cfg.GitStatusInterval); err != nil {
+			return fmt.Errorf("invalid config value for key %q in %q: %w", flagNameGitStatusInterval, path, err)
+		}
+	}
+
 	if cfg.View != nil {
 		if _, err := parseDiffLayoutMode(*cfg.View); err != nil {
 			return fmt.Errorf("invalid config value for key %q in %q: %w", flagNameView, path, err)
@@ -201,7 +211,18 @@ func validateStartupConfig(path string, cfg startupConfig) error {
 	return nil
 }
 
+func parseGitStatusInterval(value string) (time.Duration, error) {
+	interval, err := time.ParseDuration(value)
+	if err != nil || interval < 0 {
+		return 0, fmt.Errorf("git-status-interval must be a duration such as 30s or 2m, or 0 to disable polling")
+	}
+	return interval, nil
+}
+
 func applyStartupConfig(values startupFlagValues, cfg startupConfig, explicitlySet map[string]bool) startupFlagValues {
+	if cfg.GitStatusInterval != nil && !explicitlySet[flagNameGitStatusInterval] {
+		values.GitStatusInterval = *cfg.GitStatusInterval
+	}
 	if cfg.Sidebar != nil && !explicitlySet["sidebar"] {
 		values.SidebarVisible = *cfg.Sidebar
 	}

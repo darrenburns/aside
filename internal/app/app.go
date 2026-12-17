@@ -131,6 +131,7 @@ type Aside struct {
 	refreshingPR        string          // PR review ID currently refreshing in the background.
 	refreshingLocal     string          // Local review ID currently refreshing asynchronously.
 	watchedID           atomic.Pointer[string]
+	scanRequests        chan struct{} // Coalesced switcher refresh requests.
 	watchedRev   atomic.Int64
 	async        bool // Run Git refresh/comparison off the UI loop when t.Run is active.
 	refreshID    uint64

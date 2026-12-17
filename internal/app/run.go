@@ -93,6 +93,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	noConfig := flags.Bool("no-config", false, "ignore configuration")
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
 	openUnread := flags.Bool("open-unread", true, "without --repo, start in the review with the newest unread agent comment")
+	statusInterval := flags.String(flagNameGitStatusInterval, defaultGitStatusInterval.String(), "minimum time between background git status checks of the active checkout (0 disables polling)")
 	instanceID := flags.String("instance", "", "name this Aside UI instance for control socket targeting (defaults to $ASIDE_INSTANCE or pid)")
 	ownerEndpoint := flags.String("owner", "", "terminal endpoint of the agent that owns this Aside instance")
 	ownerHost := flags.String("owner-host", "", "terminal host name for --owner")
@@ -121,7 +122,11 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	explicit := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	ignoreWS := *ignoreWhitespace || *ignoreWhitespaceLong
-	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, SidebarGradient: *sidebarGradient, IntralineStyle: *intraline, NerdFonts: *nerdFonts, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread}, cfg, explicit)
+	values := applyStartupConfig(startupFlagValues{ViewMode: *view, ThemeName: *theme, SidebarGradient: *sidebarGradient, IntralineStyle: *intraline, NerdFonts: *nerdFonts, SidebarVisible: *sidebar, ShowSymbols: *symbols, Wrap: *wrap, IgnoreWhitespace: ignoreWS, OpenUnread: *openUnread, GitStatusInterval: *statusInterval}, cfg, explicit)
+	pollInterval, err := parseGitStatusInterval(values.GitStatusInterval)
+	if err != nil {
+		return err
+	}
 	initial, err := startupInitialStateFromFlags(values.ViewMode, values.ThemeName, values.IntralineStyle)
 	if err != nil {
 		return err
@@ -257,7 +262,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if review.Repo != "" {
 		seeds = append(seeds, review.Repo)
 	}
-	app.WatchWorktrees(ctx, seeds)
+	app.WatchWorktrees(ctx, seeds, pollInterval)
 	go func() { <-ctx.Done(); t.Quit() }()
 	return t.Run(app)
 }

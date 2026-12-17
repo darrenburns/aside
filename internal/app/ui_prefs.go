@@ -232,6 +232,9 @@ func saveStartupConfig(path string, cfg startupConfig) error {
 		if cfg.AutoApplyUpdates == nil && existing.AutoApplyUpdates != nil {
 			cfg.AutoApplyUpdates = existing.AutoApplyUpdates
 		}
+		if cfg.GitStatusInterval == nil {
+			cfg.GitStatusInterval = existing.GitStatusInterval
+		}
 	}
 	if err := validateStartupConfig(path, cfg); err != nil {
 		return err

@@ -103,6 +103,18 @@ Settings live in `aside/config.yaml` under the XDG config directory (`~/Library/
 - **Keys**: `view` (`unified`, `split`), `theme` (`lantern`, `moonstone`, `bonsai`, `garnet`, `kintsugi`, `amethyst`, `patina`, `washi`, `alpenglow`, `dotonbori`, `night-city`, `skyline`, …), `sidebar-gradient` (`theme`, `off`, or any theme name), `intraline-style` (`background`, `underline`, `off`), `nerd-fonts` (`auto`, `true`, `false`), `sidebar`, `wrap`, `show-symbols`, `ignore-whitespace`, `open-unread`, `launcher` (`auto`, `hc`, `custom`, `none`), `reuse-scope` (`tab`, `global`).
 - **Store**: reviews live under `aside/reviews` in the XDG data directory. `ASIDE_DATA_DIR` overrides the location for the UI, CLI, and MCP server.
 
+### Large repositories
+
+To skip background `git status` checks, run `aside --git-status-interval=0` or add this to `aside/config.yaml` on that machine.
+
+```yaml
+git-status-interval: 0
+```
+
+Opening or refreshing a local diff still runs `git status` to include untracked files. With polling off, press `Ctrl+R` to pick up local edits. Agent updates, the review switcher, and GitHub PR status keep working.
+
+By default, Aside checks only the active local checkout, at least **30 seconds** after capture or the last check. Slow or failed checks wait longer. Panes sharing the same review store reuse the result. To check less often, set `git-status-interval: 2m`. PRs, committed ranges, and inactive checkouts never trigger background `git status`.
+
 Run `aside --help` for every flag.
 
 ## Development

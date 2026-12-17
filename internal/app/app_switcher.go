@@ -25,6 +25,10 @@ func (a *Aside) openSwitcher() {
 		a.switcher.Close()
 		return
 	}
+	select {
+	case a.scanRequests <- struct{}{}:
+	default:
+	}
 	if a.worktreesLoaded && len(a.worktrees) == 0 && len(a.reviewSet) == 0 {
 		a.notifyInfo("No saved reviews or known repos yet — run aside in a repo or with --pr <url>")
 		return

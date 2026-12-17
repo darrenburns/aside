@@ -13,6 +13,7 @@ import (
 	"time"
 
 	t "github.com/darrenburns/terma"
+	"github.com/gofrs/flock"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -140,7 +141,7 @@ func TestWorktreeScannerFindsUnreadActivityAndRemovals(tt *testing.T) {
 	project, linked := worktreeFixture(tt)
 	store := ReviewStore{Dir: tt.TempDir()}
 	scanner := newWorktreeScanner(store, []string{project})
-	entries := scanner.scan("")
+	entries := scanner.scan(liveReviewID(linked, "branch:main"))
 	require.Len(tt, entries, 2)
 	byPath := map[string]worktreeEntry{}
 	for _, e := range entries {
@@ -152,6 +153,7 @@ func TestWorktreeScannerFindsUnreadActivityAndRemovals(tt *testing.T) {
 	require.Equal(tt, "fix/login", byPath[linked].Branch)
 	require.Equal(tt, liveReviewID(linked, "branch:main"), byPath[linked].ReviewID)
 	require.NotEmpty(tt, byPath[linked].Fingerprint)
+	require.Empty(tt, byPath[project].Fingerprint, "discovery leaves the inactive checkout alone")
 
 	// An agent's finding is unread until the user sees that revision.
 	r, err := openReview(store, linked, "", "", "")
@@ -219,6 +221,8 @@ func TestWorktreeScannerListsYourBranchesWithoutAWorktree(tt *testing.T) {
 	commitOnBranch(tt, project, "feature/later", "later.go", "package main\n")
 	require.Len(tt, scanner.scan(""), 5, "branches are relisted at most every 10 seconds")
 	clock = clock.Add(10 * time.Second)
+	require.Len(tt, scanner.scan(""), 5, "background discovery reuses the branch list")
+	scanner.requested = clock
 	require.Len(tt, scanner.scan(""), 6)
 
 	testGit(tt, project, "worktree", "add", "-q", filepath.Join(tt.TempDir(), "later"), "feature/later")
@@ -606,49 +610,195 @@ func TestWorktreeActivityNoticesEditsInsideUntrackedDirs(tt *testing.T) {
 	require.Equal(tt, after, captureFP)
 }
 
-func TestWorktreeScannerBacksOffAfterActivityFailure(tt *testing.T) {
+func recordGitStatus(tt *testing.T) func() []string {
+	tt.Helper()
 	if runtime.GOOS == "windows" {
 		tt.Skip("POSIX git shim")
 	}
-	project, _ := worktreeFixture(tt)
 	realGit, err := exec.LookPath("git")
 	require.NoError(tt, err)
-	shimDir := tt.TempDir()
-	statusCountPath := filepath.Join(shimDir, "status.count")
-	script := fmt.Sprintf(`#!/bin/sh
-case "$*" in
-  *status*--porcelain=v1*)
-    echo 1 >> %q
-    exit 1
-    ;;
-esac
+	dir := tt.TempDir()
+	log := filepath.Join(dir, "calls")
+	require.NoError(tt, os.WriteFile(log, nil, 0600))
+	shim := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = status ]; then
+  pwd -P >> %q
+  if [ "$ASIDE_TEST_FAIL_STATUS" = 1 ]; then exit 1; fi
+fi
 exec %q "$@"
-`, statusCountPath, realGit)
-	require.NoError(tt, os.WriteFile(filepath.Join(shimDir, "git"), []byte(script), 0700))
-	tt.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+`, log, realGit)
+	require.NoError(tt, os.WriteFile(filepath.Join(dir, "git"), []byte(shim), 0700))
+	tt.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() []string {
+		data, err := os.ReadFile(log)
+		require.NoError(tt, err)
+		if len(data) == 0 {
+			return nil
+		}
+		return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	}
+}
 
-	scanner := newWorktreeScanner(ReviewStore{Dir: tt.TempDir()}, []string{project})
+func TestPRDiscoverySkipsGitStatus(tt *testing.T) {
+	project := fixtureRepo(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	pr := seedTestPRReview(tt, store, project, 42, "OPEN")
+	calls := recordGitStatus(tt)
+	scanner := newWorktreeScanner(store, []string{project})
+	now := time.Now()
+	scanner.now = func() time.Time { return now }
+	for range 3 {
+		entries := scanner.scan(pr.ID)
+		require.Len(tt, entries, 2, "the PR and its local checkout remain discoverable")
+		now = now.Add(32 * time.Second)
+	}
+	require.Empty(tt, calls(), "a PR pane must not run git status in the background")
+}
+
+func TestLiveStatusOnlyChecksActiveCheckoutAndSharesResult(tt *testing.T) {
+	project, linked := worktreeFixture(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, captured, err := openLiveReviewWithFingerprint(store, linked, "branch:main")
+	require.NoError(tt, err)
+	calls := recordGitStatus(tt)
+	now := r.LastCapture
+	one := newWorktreeScanner(store, []string{project})
+	two := newWorktreeScanner(store, []string{linked})
+	one.now = func() time.Time { return now }
+	two.now = one.now
+	check := func(scanner *worktreeScanner) string {
+		tt.Helper()
+		for _, e := range scanner.scan(r.ID) {
+			if e.ReviewID == r.ID {
+				return e.Fingerprint
+			}
+		}
+		tt.Fatal("active checkout missing")
+		return ""
+	}
+	check(one)
+	now = now.Add(29 * time.Second)
+	check(two)
+	require.Empty(tt, calls(), "the initial capture already ran status")
+
+	now = now.Add(time.Second)
+	require.Equal(tt, captured, check(one))
+	require.Equal(tt, captured, check(two))
+	require.Equal(tt, []string{linked}, calls(), "two panes should share one status result")
+
+	require.NoError(tt, os.WriteFile(filepath.Join(linked, "new.txt"), []byte("new"), 0600))
+	now = now.Add(31 * time.Second)
+	changed := check(two)
+	require.NotEmpty(tt, changed)
+	require.NotEqual(tt, captured, changed)
+	require.Equal(tt, changed, check(one))
+	require.Equal(tt, []string{linked, linked}, calls())
+
+	now = now.Add(2 * time.Minute)
+	one.scan("")
+	two.scan(liveReviewID(project, refSource("other", "main")))
+	require.Len(tt, calls(), 2, "standby and ref reviews do not check the working tree")
+}
+
+func TestGitStatusBackoffStartsAtCompletion(tt *testing.T) {
+	start := time.Now()
+	poll := polledWorktree{Started: start, Finished: start.Add(3 * time.Second)}
+	require.False(tt, poll.due(start.Add(time.Minute), defaultGitStatusInterval))
+	require.True(tt, poll.due(poll.Finished.Add(time.Minute), defaultGitStatusInterval))
+	require.False(tt, poll.due(start.Add(time.Hour), 0))
+	require.False(tt, poll.due(start.Add(time.Minute), 2*time.Minute))
+}
+
+func TestDisabledStatusStillCapturesAndRefreshes(tt *testing.T) {
+	repo := fixtureRepo(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	calls := recordGitStatus(tt)
+	review, err := openLiveReview(store, repo, "worktree")
+	require.NoError(tt, err)
+	scanner := newWorktreeScanner(store, []string{repo})
+	scanner.statusInterval = 0
+	scanner.now = func() time.Time { return review.LastCapture.Add(time.Hour) }
+	require.NotEmpty(tt, scanner.scan(review.ID))
+	require.Equal(tt, []string{repo}, calls())
+	require.NoError(tt, os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("new file"), 0600))
+	refreshed, err := openLiveReview(store, repo, "worktree")
+	require.NoError(tt, err)
+	require.Contains(tt, refreshed.Snapshots[refreshed.Current].Diff, "new file")
+	require.Equal(tt, []string{repo, repo}, calls())
+}
+
+func TestWorktreeScannerBacksOffAfterActivityFailure(tt *testing.T) {
+	project := fixtureRepo(tt)
+	calls := recordGitStatus(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
 	clock := time.Now()
+	scanner := newWorktreeScanner(store, []string{project})
 	scanner.now = func() time.Time { return clock }
 	current := liveReviewID(project, "worktree")
 
-	scanner.scan(current)
-	raw, err := os.ReadFile(statusCountPath)
-	require.NoError(tt, err)
-	firstCount := len(strings.Fields(string(raw)))
-	require.GreaterOrEqual(tt, firstCount, 1)
+	good := scanner.scan(current)[0].Fingerprint
+	require.NotEmpty(tt, good)
+	tt.Setenv("ASIDE_TEST_FAIL_STATUS", "1")
+	clock = clock.Add(35 * time.Second)
+	require.Equal(tt, good, scanner.scan(current)[0].Fingerprint, "keep the last good observation")
+	require.Len(tt, calls(), 2)
 
-	// Even after the normal 5s active-worktree interval, a failed status backs off for 60s.
-	clock = clock.Add(10 * time.Second)
-	scanner.scan(current)
-	raw, err = os.ReadFile(statusCountPath)
-	require.NoError(tt, err)
-	require.Equal(tt, firstCount, len(strings.Fields(string(raw))), "failed worktreeActivity must back off instead of retrying every tick")
+	// A second pane should share the failure delay and the last good result.
+	other := newWorktreeScanner(store, []string{project})
+	other.now = scanner.now
+	clock = clock.Add(35 * time.Second)
+	require.Equal(tt, good, other.scan(current)[0].Fingerprint)
+	require.Len(tt, calls(), 2)
 
-	// After 60s backoff, it retries.
-	clock = clock.Add(55 * time.Second)
-	scanner.scan(current)
-	raw, err = os.ReadFile(statusCountPath)
-	require.NoError(tt, err)
-	require.Greater(tt, len(strings.Fields(string(raw))), firstCount)
+	tt.Setenv("ASIDE_TEST_FAIL_STATUS", "")
+	clock = clock.Add(30 * time.Second)
+	other.scan(current)
+	require.Len(tt, calls(), 3, "retry once after the minute has elapsed")
+}
+
+func TestStatusPollSkipsBusyCheckoutAndRecoversFromBadCache(tt *testing.T) {
+	repo := fixtureRepo(tt)
+	calls := recordGitStatus(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	scanner := newWorktreeScanner(store, []string{repo})
+	id := liveReviewID(repo, "worktree")
+	path := filepath.Join(store.Dir, "ui", "status", id+".json")
+	require.NoError(tt, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(tt, os.WriteFile(path, []byte("{"), 0600))
+	lock := flock.New(path + ".lock")
+	require.NoError(tt, lock.Lock())
+	entries := scanner.scan(id)
+	require.NoError(tt, lock.Unlock())
+	require.NotEmpty(tt, entries)
+	require.Empty(tt, calls(), "another pane is already checking this checkout")
+	require.NotEmpty(tt, scanner.scan(id)[0].Fingerprint)
+	require.Equal(tt, []string{repo}, calls())
+}
+
+func TestCachedPRRefRefreshesOnDemand(tt *testing.T) {
+	repo := fixtureRepo(tt)
+	store := ReviewStore{Dir: tt.TempDir()}
+	pr := seedTestPRReview(tt, store, repo, 42, "OPEN")
+	scanner := newWorktreeScanner(store, []string{repo})
+	clock := time.Now()
+	scanner.now = func() time.Time { return clock }
+	head := func() string {
+		for _, e := range scanner.scan("") {
+			if e.ReviewID == pr.ID {
+				return e.Fingerprint
+			}
+		}
+		tt.Fatal("missing PR")
+		return ""
+	}
+	old := head()
+	sha := testGit(tt, repo, "rev-parse", "HEAD")
+	testGit(tt, repo, "update-ref", "refs/remotes/origin/feat/pr", sha)
+	clock = clock.Add(15 * time.Second)
+	require.Equal(tt, old, head(), "a missing remote branch is cached too")
+	scanner.requested = clock
+	require.Equal(tt, sha, head(), "opening Reviews checks older refs")
+	testGit(tt, repo, "update-ref", "-d", "refs/remotes/origin/feat/pr")
+	clock = clock.Add(time.Minute)
+	require.Equal(tt, old, head(), "the background refresh expires old results")
 }

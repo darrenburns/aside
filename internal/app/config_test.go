@@ -1,9 +1,11 @@
 package app
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -124,6 +126,11 @@ func TestLoadStartupConfig_InvalidValuesIncludeKeyContext(t *testing.T) {
 		wantKeyName string
 	}{
 		{
+			name:        "gitStatusInterval",
+			yaml:        "git-status-interval: -1m",
+			wantKeyName: flagNameGitStatusInterval,
+		},
+		{
 			name:        "view",
 			yaml:        "view: stacked\n",
 			wantKeyName: flagNameView,
@@ -162,6 +169,30 @@ func TestLoadStartupConfig_InvalidValuesIncludeKeyContext(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantKeyName)
 		})
 	}
+}
+
+func TestGitStatusIntervalConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeTestConfig(t, path, "git-status-interval: 0\n")
+	cfg, err := readStartupConfig(path, true)
+	require.NoError(t, err)
+	flags := startupFlagValues{GitStatusInterval: "2m"}
+	values := applyStartupConfig(flags, cfg, nil)
+	interval, err := parseGitStatusInterval(values.GitStatusInterval)
+	require.NoError(t, err)
+	require.Zero(t, interval)
+	values = applyStartupConfig(flags, cfg, map[string]bool{flagNameGitStatusInterval: true})
+	interval, err = parseGitStatusInterval(values.GitStatusInterval)
+	require.NoError(t, err)
+	require.Equal(t, 2*time.Minute, interval)
+
+	wrap := true
+	require.NoError(t, saveStartupConfig(path, startupConfig{Wrap: &wrap}))
+	saved, err := readStartupConfig(path, true)
+	require.NoError(t, err)
+	require.Equal(t, cfg.GitStatusInterval, saved.GitStatusInterval)
+	err = run([]string{"--no-config", "--git-status-interval", "invalid"}, nil, io.Discard, io.Discard)
+	require.ErrorContains(t, err, flagNameGitStatusInterval)
 }
 
 func TestApplyStartupConfig_AppliesWhenFlagNotSet(t *testing.T) {

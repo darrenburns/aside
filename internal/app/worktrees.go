@@ -111,15 +111,11 @@ func sortWorktrees(entries []worktreeEntry, current string) {
 }
 
 type indexedReview struct {
-	modified time.Time
-	head     string
-	review   *Review // Threads and metadata only; snapshots are dropped to bound memory.
-}
-type polledWorktree struct {
-	at          time.Time
-	fingerprint string
-	latest      time.Time
-	failed      bool
+	modified      time.Time
+	head          string
+	review        *Review // Threads and metadata only; snapshots are dropped to bound memory.
+	remoteChecked time.Time
+	remoteHead    string
 }
 type ownBranch struct {
 	branchTip
@@ -145,23 +141,31 @@ type branchFact struct {
 
 // worktreeScanner discovers projects from the review store and from the
 // repositories Aside was started with, then lists each family's worktrees. It
-// runs off the UI thread and only reads Git and the store.
+// runs off the UI thread. Only background status hints are written to the UI cache.
 type worktreeScanner struct {
-	store    ReviewStore
-	seeds    []string
-	families map[string]string // Repository path → Git common directory ("" if gone).
-	lists    map[string]cachedWorktreeList
-	reviews  map[string]indexedReview
-	polled   map[string]polledWorktree
-	bases    map[string]string // Common directory → default base ref.
-	branches map[string]polledBranches
-	facts    map[string]map[string]branchFact // Common directory → branch → fact.
-	previous map[string]worktreeEntry         // Review ID → entry.
-	now      func() time.Time
+	store          ReviewStore
+	seeds          []string
+	families       map[string]string // Repository path → Git common directory ("" if gone).
+	lists          map[string]cachedWorktreeList
+	reviews        map[string]indexedReview
+	polled         map[string]polledWorktree // Live review ID → last background status.
+	statusInterval time.Duration
+	bases          map[string]string // Common directory → default base ref.
+	branches       map[string]polledBranches
+	facts          map[string]map[string]branchFact // Common directory → branch → fact.
+	previous       map[string]worktreeEntry         // Review ID → entry.
+	now            func() time.Time
+	requested      time.Time // Last time the user opened the switcher.
 }
 
 func newWorktreeScanner(store ReviewStore, seeds []string) *worktreeScanner {
-	return &worktreeScanner{store: store, seeds: seeds, families: map[string]string{}, lists: map[string]cachedWorktreeList{}, reviews: map[string]indexedReview{}, polled: map[string]polledWorktree{}, bases: map[string]string{}, branches: map[string]polledBranches{}, facts: map[string]map[string]branchFact{}, previous: map[string]worktreeEntry{}, now: time.Now}
+	return &worktreeScanner{
+		store: store, seeds: seeds, now: time.Now, statusInterval: defaultGitStatusInterval,
+		families: map[string]string{}, lists: map[string]cachedWorktreeList{},
+		reviews: map[string]indexedReview{}, polled: map[string]polledWorktree{},
+		bases: map[string]string{}, branches: map[string]polledBranches{},
+		facts: map[string]map[string]branchFact{}, previous: map[string]worktreeEntry{},
+	}
 }
 
 func worktreeListSig(dir string, prev []Worktree) string {
@@ -243,12 +247,15 @@ func (s *worktreeScanner) family(repo string) string {
 	return dir
 }
 
-// ownBranches lists the family's unmerged branches with your commits, at most
-// every 10 seconds. Each branch tip is read once.
-func ownBranchesFor(member, base string, now time.Time, prevPoll polledBranches, hasPoll bool, prevFacts map[string]branchFact) (polledBranches, map[string]branchFact) {
-	if hasPoll && now.Sub(prevPoll.at) < 10*time.Second {
-		return prevPoll, prevFacts
-	}
+// Keep Git ref lookups independent of the more frequent store and unread scans.
+// A switcher request stays pending until even a recently refreshed list can run.
+func (s *worktreeScanner) refsDue(now, checked time.Time, active bool) bool {
+	age := now.Sub(checked)
+	return checked.IsZero() || age >= time.Minute || age >= 10*time.Second && (active || s.requested.After(checked))
+}
+
+// ownBranchesFor lists the family's unmerged branches with your commits.
+func ownBranchesFor(member, base string, now time.Time, prevFacts map[string]branchFact) (polledBranches, map[string]branchFact) {
 	poll := polledBranches{at: now}
 	email := authorEmail(member)
 	baseOID, tips, err := unmergedBranches(member, base)
@@ -281,9 +288,8 @@ type familyScanInput struct {
 	base       string
 	hasBase    bool
 	branchPoll polledBranches
-	hasBranch  bool
+	readRefs   bool
 	facts      map[string]branchFact
-	polled     map[string]polledWorktree
 }
 
 type familyScanResult struct {
@@ -293,12 +299,11 @@ type familyScanResult struct {
 	base       string
 	branchPoll polledBranches
 	facts      map[string]branchFact
-	polled     map[string]polledWorktree
 	entries    []worktreeEntry
 }
 
-func scanFamily(in familyScanInput, current string, now time.Time) familyScanResult {
-	res := familyScanResult{dir: in.dir, polled: map[string]polledWorktree{}}
+func scanFamily(in familyScanInput, now time.Time) familyScanResult {
+	res := familyScanResult{dir: in.dir}
 	var worktrees []Worktree
 	if in.hasList && now.Sub(in.cachedList.at) < 60*time.Second && worktreeListSig(in.dir, in.cachedList.worktrees) == in.cachedList.sig {
 		worktrees = in.cachedList.worktrees
@@ -333,29 +338,6 @@ func scanFamily(in familyScanInput, current string, now time.Time) familyScanRes
 			source = "branch:" + base
 		}
 		e := worktreeEntry{Worktree: w, Project: project, Source: source, ReviewID: liveReviewID(w.Path, source), Removed: w.Prunable}
-		if !e.Removed {
-			poll := in.polled[w.Path]
-			interval := 30 * time.Second
-			switch {
-			case poll.failed:
-				interval = 60 * time.Second
-			case e.ReviewID == current:
-				interval = 5 * time.Second
-			case now.Sub(poll.latest) < 10*time.Minute:
-				interval = 10 * time.Second
-			}
-			if now.Sub(poll.at) >= interval {
-				if fingerprint, latest, err := worktreeActivity(w.Path); err == nil {
-					poll = polledWorktree{at: now, fingerprint: fingerprint, latest: latest}
-				} else {
-					poll.at = now
-					poll.failed = true
-				}
-				res.polled[w.Path] = poll
-			}
-			e.Fingerprint = poll.fingerprint
-			e.Activity = poll.latest
-		}
 		res.entries = append(res.entries, e)
 	}
 	// A checked-out branch is already its worktree's row. The others are
@@ -370,11 +352,13 @@ func scanFamily(in familyScanInput, current string, now time.Time) familyScanRes
 			}
 		}
 	}
+	res.branchPoll, res.facts = in.branchPoll, in.facts
 	if home == "" || base == "" {
-		res.branchPoll, res.facts = in.branchPoll, in.facts
 		return res
 	}
-	res.branchPoll, res.facts = ownBranchesFor(in.member, base, now, in.branchPoll, in.hasBranch, in.facts)
+	if in.readRefs {
+		res.branchPoll, res.facts = ownBranchesFor(in.member, base, now, in.facts)
+	}
 	for _, b := range res.branchPoll.branches {
 		if checkedOut[b.Name] {
 			continue
@@ -386,8 +370,8 @@ func scanFamily(in familyScanInput, current string, now time.Time) familyScanRes
 	return res
 }
 
-// scan returns every known worktree, sorted for the switcher. Busy or current
-// worktrees are fingerprinted every few seconds; idle ones less often.
+// scan discovers checkouts without reading their working trees. Only the
+// current live checkout needs a background status check.
 func (s *worktreeScanner) scan(current string) []worktreeEntry {
 	s.indexReviews()
 	seen := s.store.SeenRevisions()
@@ -404,20 +388,15 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		}
 	}
 	now := s.now()
+	var activeBranchFamily string
+	if r := s.reviews[current].review; r != nil && strings.HasPrefix(r.Source, "ref:") {
+		activeBranchFamily = s.family(r.Repo)
+	}
 	inputs := make([]familyScanInput, 0, len(members))
 	for dir, member := range members {
 		list, hasList := s.lists[dir]
 		base, hasBase := s.bases[dir]
-		bp, hasBranch := s.branches[dir]
-		polledCopy := map[string]polledWorktree{}
-		for _, w := range list.worktrees {
-			if p, ok := s.polled[w.Path]; ok {
-				polledCopy[w.Path] = p
-			}
-		}
-		if p, ok := s.polled[member]; ok {
-			polledCopy[member] = p
-		}
+		bp := s.branches[dir]
 		inputs = append(inputs, familyScanInput{
 			dir:        dir,
 			member:     member,
@@ -426,15 +405,14 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			base:       base,
 			hasBase:    hasBase,
 			branchPoll: bp,
-			hasBranch:  hasBranch,
+			readRefs:   s.refsDue(now, bp.at, dir == activeBranchFamily),
 			facts:      s.facts[dir],
-			polled:     polledCopy,
 		})
 	}
 	results := make([]familyScanResult, len(inputs))
 	if len(inputs) <= 1 {
 		for i, in := range inputs {
-			results[i] = scanFamily(in, current, now)
+			results[i] = scanFamily(in, now)
 		}
 	} else {
 		workers := min(len(inputs), 4)
@@ -449,7 +427,7 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			go func() {
 				defer wg.Done()
 				for idx := range jobs {
-					results[idx] = scanFamily(inputs[idx], current, now)
+					results[idx] = scanFamily(inputs[idx], now)
 				}
 			}()
 		}
@@ -476,10 +454,10 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			s.facts[res.dir] = res.facts
 			s.branches[res.dir] = res.branchPoll
 		}
-		for path, poll := range res.polled {
-			s.polled[path] = poll
-		}
 		for _, e := range res.entries {
+			if !e.Removed && !e.BranchOnly() {
+				s.checkoutActivity(&e, current)
+			}
 			withReview(&e)
 			found[e.ReviewID] = true
 			entries = append(entries, e)
@@ -498,14 +476,16 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 		}
 		e := prEntry(r, indexed.head)
 		branch := e.Branch
-		fingerprint := indexed.head
-		// Detect bare `git push` locally (<2ms, read-only) so `◌ Out of date` lights
-		// up even when an agent forgot to refresh Aside after pushing.
-		if r.Repo != "" && branch != "" && (r.PR == nil || (r.PR.State != "MERGED" && r.PR.State != "CLOSED")) {
-			if remoteHead, err := gitQuick(r.Repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
-				if sha := strings.TrimSpace(remoteHead); sha != "" {
-					fingerprint = sha
-				}
+		// Detect pushes without spawning one Git process per saved PR on every
+		// store scan. Cache misses too, e.g. branches from a fork.
+		if r.Repo != "" && branch != "" && !e.PRClosed() {
+			if s.refsDue(now, indexed.remoteChecked, id == current) {
+				indexed.remoteHead, _ = gitQuick(r.Repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
+				indexed.remoteChecked = now
+				s.reviews[id] = indexed
+			}
+			if indexed.remoteHead != "" {
+				e.Fingerprint = indexed.remoteHead
 			}
 		}
 		unviewed := false
@@ -517,7 +497,6 @@ func (s *worktreeScanner) scan(current string) []worktreeEntry {
 			}
 		}
 		e.Unviewed = unviewed
-		e.Fingerprint = fingerprint
 		withReview(&e)
 		if e.Unviewed && e.Waiting.IsZero() {
 			e.Waiting = r.Updated
@@ -591,8 +570,10 @@ func openNewestUnread(store ReviewStore) (r *Review, fingerprint, status string)
 }
 
 // WatchWorktrees rescans in the background and hands results to the UI loop.
-func (a *Aside) WatchWorktrees(ctx context.Context, seeds []string) {
+func (a *Aside) WatchWorktrees(ctx context.Context, seeds []string, statusInterval time.Duration) {
 	scanner := newWorktreeScanner(a.store, seeds)
+	scanner.statusInterval = statusInterval
+	a.scanRequests = make(chan struct{}, 1)
 	go func() {
 		// Publish saved PRs before any Git commands, including family discovery.
 		scanner.indexReviews()
@@ -623,6 +604,8 @@ func (a *Aside) WatchWorktrees(ctx context.Context, seeds []string) {
 			select {
 			case <-ctx.Done():
 				return
+			case <-a.scanRequests:
+				scanner.requested = scanner.now()
 			case <-time.After(4 * time.Second):
 			}
 		}
