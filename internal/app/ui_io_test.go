@@ -7,8 +7,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Pause an actual worker, not Terma's event loop. Outside Run, Dispatch
-// executes inline, so release and drain before inspecting UI completion.
+// Terma dispatches inline outside Run. Model its live event loop so that
+// callbacks (including a file read started by another callback) can run
+// only on the test goroutine, at a point selected by the test.
+func testEventLoop(a *Aside) func() {
+	var mu sync.Mutex
+	var queue []func()
+	a.postToUI = func(fn func()) {
+		mu.Lock()
+		queue = append(queue, fn)
+		mu.Unlock()
+	}
+	return func() {
+		mu.Lock()
+		ready := queue
+		queue = nil
+		mu.Unlock()
+		for _, fn := range ready {
+			fn()
+		}
+	}
+}
+
+// Delay an actual worker until the test is ready to let it finish.
 func pauseLane(t *testing.T, q *serialIO) func() {
 	t.Helper()
 	gate := make(chan struct{})
@@ -25,7 +46,7 @@ func TestSavingDraftWhileSwitchingWorkspaces(t *testing.T) {
 	selectNewLine(a)
 	a.beginComment()
 	a.editor.SetText("private pending feedback")
-	a.async = true
+	dispatch := testEventLoop(a)
 	release := pauseLane(t, &a.writes)
 	a.saveComment()
 	a.saveComment()
@@ -36,6 +57,7 @@ func TestSavingDraftWhileSwitchingWorkspaces(t *testing.T) {
 	require.Equal(t, other.ID, a.review.ID)
 	release()
 	a.writes.wait()
+	dispatch()
 	require.Equal(t, other.ID, a.review.ID)
 	require.Empty(t, a.review.Threads)
 	saved, err := a.store.Read(original.review.ID)
@@ -60,7 +82,7 @@ func TestAsyncDraftEditConflictKeepsComposer(t *testing.T) {
 	a.saveComment()
 	a.beginEditDraft()
 	a.editor.SetText("my version")
-	a.async = true
+	dispatch := testEventLoop(a)
 	release := pauseLane(t, &a.writes)
 	a.saveComment()
 	moved := false
@@ -71,6 +93,7 @@ func TestAsyncDraftEditConflictKeepsComposer(t *testing.T) {
 	require.Equal(t, "my version", a.editor.GetText())
 	release()
 	a.writes.wait()
+	dispatch()
 	require.False(t, moved)
 	require.True(t, a.editing.Peek())
 	require.False(t, a.editor.ReadOnly.Peek())
@@ -92,7 +115,7 @@ func TestExitDrainsDraftSubmitAndDelivery(t *testing.T) {
 	var copied string
 	a.copyFeedback = func(text string) error { copied = text; return nil }
 	id, current := a.review.ID, a.review.Current
-	a.async = true
+	testEventLoop(a)
 	release := pauseLane(t, &a.writes)
 	a.saveAndSubmitComment()
 	a.saveAndSubmitComment()
@@ -122,15 +145,17 @@ func TestLateDeliveryCannotChangeAnotherReview(t *testing.T) {
 	a.host = host
 	a.selfEndpoint = HostEndpoint{Host: "hc", Endpoint: "self"}
 	a.copyFeedback = func(string) error { return nil }
-	a.async = true
+	dispatch := testEventLoop(a)
 	release := pauseLane(t, &a.helpers)
 	a.exportFeedback()
 	a.writes.wait()
+	dispatch()
 	a.openReviewInPlace(other)
 	a.host = &fakeTerminalHost{siblings: []string{"different", "self"}}
 	a.status.Set("Another review")
 	release()
 	a.helpers.wait()
+	dispatch()
 	require.Equal(t, "Another review", a.status.Peek())
 	require.Nil(t, a.submit)
 	require.Len(t, host.sent, 1)
@@ -141,7 +166,7 @@ func TestLateDeliveryCannotChangeAnotherReview(t *testing.T) {
 
 func TestQueuedStateSnapshotsAndOrdering(t *testing.T) {
 	a := appFixture(t)
-	a.async = true
+	testEventLoop(a)
 	release := pauseLane(t, &a.preferences)
 	a.seen["sample"] = "before"
 	a.saveSeenFiles()

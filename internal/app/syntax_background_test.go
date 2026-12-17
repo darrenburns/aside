@@ -47,7 +47,7 @@ func backgroundFixture(tt *testing.T, mode DiffLayoutMode) *Aside {
 	require.NoError(tt, err)
 	initial := DefaultAsideInitialState()
 	initial.LayoutMode = mode
-	a := newAside(store, r, initial, true)
+	a := newAside(store, store.preparePane(r), initial, true)
 	a.selectFile("source.go")
 	require.NotNil(tt, a.pendingSyntax)
 	return a

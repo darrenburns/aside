@@ -368,13 +368,9 @@ func refreshPRReview(store ReviewStore, existingRepo, pr string) (*Review, error
 }
 
 func capturePRReview(store ReviewStore, repo, pr string) (*Review, error) {
-	return retryCapture(func() (*Review, error) {
-		snapshot, title, meta, err := capturePR(repo, pr)
-		if err != nil {
-			return nil, err
-		}
-		return store.OpenPR(repo, title, meta, snapshot)
-	})
+	job := setCapture{repo: repo, ref: pr}
+	job.read()
+	return job.open(store)
 }
 
 func capturePR(repo, pr string) (ReviewSnapshot, string, PRMeta, error) {

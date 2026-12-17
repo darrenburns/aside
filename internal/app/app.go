@@ -131,18 +131,21 @@ type Aside struct {
 	loading             string          // Review ID being captured for a switch.
 	refreshingPR        string          // PR review ID currently refreshing in the background.
 	refreshingLocal     string          // Local review ID currently refreshing asynchronously.
-	watchedID           atomic.Pointer[string]
+	watched             atomic.Pointer[Review] // Publish the ID, snapshot and revision together.
 	scanRequests        chan struct{} // Coalesced switcher refresh requests.
-	watchedRev   atomic.Int64
-	async        bool // Run Git refresh/comparison off the UI loop when t.Run is active.
-	onReady      func()
-	closed       atomic.Bool
-	writes       serialIO
-	preferences  serialIO
-	helpers      serialIO
-	refreshID    uint64
-	compareID    uint64
-	comparingFrom string
+
+	postToUI         func(func()) // nil for synchronous headless rendering.
+	onReady          func()
+	lifetime         context.Context
+	closed           atomic.Bool
+	writes           serialIO
+	preferences      serialIO
+	registry         serialIO
+	helpers          serialIO
+	refreshID        uint64
+	compareID        uint64
+	comparingFrom    string
+	compareSelection selectionState
 
 	// Host-neutral terminal integration and incoming PR queue (see control.go / host.go).
 	control          *controlServer
@@ -192,6 +195,9 @@ type roundUpdateBanner struct {
 type workspace struct {
 	review        *Review
 	writing       *pendingWrite
+	lastSubmit    uint64
+	delivery      *deliveryOutcome
+	lastReviewed  string
 	meta          worktreeEntry // Zero for PR, range, and saved reviews.
 	roundBanner   *roundUpdateBanner
 	countingRound bool
@@ -237,7 +243,7 @@ type workspace struct {
 	openGaps      map[string]map[int]bool
 	compareFrom   string
 	comparisons   map[string]*DiffDocument
-	binaryMeta    map[string]*binaryFileInfo
+	binaryMeta    map[binaryKey]*binaryFileInfo
 	activeBinary  *binaryFileInfo
 	readingBinary bool
 	sections      []reviewSection
@@ -312,13 +318,13 @@ func (a *Aside) standby() bool {
 }
 
 func NewAside(store ReviewStore, r *Review, initial AsideInitialState) *Aside {
-	return newAside(store, r, initial, false)
-}
-
-func newAside(store ReviewStore, r *Review, initial AsideInitialState, backgroundSyntax bool) *Aside {
 	if r == nil {
 		r = standbyReview()
 	}
+	return newAside(store, store.preparePane(r), initial, false)
+}
+
+func newAside(store ReviewStore, pane paneReview, initial AsideInitialState, backgroundSyntax bool) *Aside {
 	prefs := store.LoadUIPrefs()
 	sidebarRatio := .25
 	if prefs.SidebarRatio > .05 && prefs.SidebarRatio < .95 {
@@ -358,8 +364,8 @@ func newAside(store ReviewStore, r *Review, initial AsideInitialState, backgroun
 	a.paletteNested = t.NewSignal(false)
 	a.switcher = t.NewCommandPaletteState("Reviews", nil)
 	a.jump = t.NewJumpState()
-	a.activate(a.newWorkspace(store.preparePane(r)))
-	a.addMember(r)
+	a.activate(a.newWorkspace(pane))
+	a.addMember(pane.review)
 	a.rebuildFiles()
 	a.syncOverviewLists()
 	return a
@@ -376,6 +382,7 @@ func (a *Aside) newWorkspace(pane paneReview) *workspace {
 	w.dispatches.SetReducedMotion(a.reducedMotion)
 	w.arrivals = map[string]*threadArrival{}
 	st := pane.state
+	w.lastReviewed = st.LastReviewedSnapshot
 	if pane.doc != nil {
 		snap := r.Snapshots[r.Current]
 		w.parsedSnapshotID = snap.ID + "\x00" + snap.DiffBlob
@@ -393,7 +400,7 @@ func (a *Aside) newWorkspace(pane paneReview) *workspace {
 	w.shownOutdated = map[string]bool{}
 	w.texts, w.wholeFile, w.openGaps, w.comparisons = map[string]textResult{}, map[string]bool{}, map[string]map[int]bool{}, map[string]*DiffDocument{}
 	w.lineMaps, w.shownLarge = map[string]lineMap{}, map[string]bool{}
-	w.binaryMeta = map[string]*binaryFileInfo{}
+	w.binaryMeta = map[binaryKey]*binaryFileInfo{}
 	w.scroll.OnScrollUp = func(int) bool {
 		if w.scroll.GetOffset() > 0 {
 			a.clearOverscroll()
@@ -438,10 +445,8 @@ func (a *Aside) activate(w *workspace) {
 		a.navTabUnderline.Stop()
 	}
 	a.workspace = w
-	id := w.review.ID
-	a.watchedRev.Store(int64(w.review.Revision))
-	a.watchedID.Store(&id)
-	a.removeIncoming(id)
+	a.watched.Store(w.review)
+	a.removeIncoming(w.review.ID)
 	a.syncControlInfo()
 }
 
@@ -517,14 +522,17 @@ func (a *Aside) syncControlInfo() {
 	reviewID := a.review.ID
 	ownerHost := a.owner.Host
 	ownerEndpoint := a.owner.Endpoint
-	a.control.Update(func(info *instanceInfo) {
-		info.ActiveReviewID = reviewID
-		if info.Repo != repo || commonDir != "" {
-			info.GitCommonDir = commonDir
-		}
-		info.Repo = repo
-		info.OwnerHost = ownerHost
-		info.OwnerEndpoint = ownerEndpoint
+	server := a.control
+	a.enqueue(&a.registry, func() {
+		server.Update(func(info *instanceInfo) {
+			info.ActiveReviewID = reviewID
+			if info.Repo != repo || commonDir != "" {
+				info.GitCommonDir = commonDir
+			}
+			info.Repo = repo
+			info.OwnerHost = ownerHost
+			info.OwnerEndpoint = ownerEndpoint
+		})
 	})
 }
 
@@ -540,7 +548,7 @@ func (a *Aside) WatchControl(ctx context.Context) {
 	if a.review != nil {
 		repo = a.review.Repo
 		reviewID = a.review.ID
-		if repo != "" && !a.async {
+		if repo != "" && !a.async() {
 			commonDir, _ = gitCommonDir(repo)
 		}
 	}
@@ -554,12 +562,12 @@ func (a *Aside) WatchControl(ctx context.Context) {
 		Repo:           repo,
 		GitCommonDir:   commonDir,
 	}
-	srv, err := startControlServer(ctx, a.store, info, func(req controlRequest) controlResponse {
-		if !a.async {
+	handle := func(req controlRequest) controlResponse {
+		if !a.async() {
 			return a.handleControlRequest(req)
 		}
 		deadline := time.Now().Add(2 * time.Second)
-		pane, set, err := a.store.prepareControl(req)
+		pane, set, err := a.store.prepareControl(req, a.watched.Load())
 		if err != nil {
 			return controlResponse{Error: err.Error()}
 		}
@@ -578,14 +586,21 @@ func (a *Aside) WatchControl(ctx context.Context) {
 		case <-time.After(time.Until(deadline)):
 			return controlResponse{OK: false, Error: "aside UI busy"}
 		}
+	}
+	a.enqueue(&a.registry, func() {
+		srv, err := startControlServer(ctx, a.store, info, handle)
+		if err != nil {
+			return
+		}
+		a.dispatch(func() {
+			a.control = srv
+			if a.instanceID == "" {
+				a.instanceID = srv.info.InstanceID
+			}
+			// The pane may have switched while registration was in flight.
+			a.syncControlInfo()
+		})
 	})
-	if err != nil {
-		return
-	}
-	a.control = srv
-	if a.instanceID == "" {
-		a.instanceID = srv.info.InstanceID
-	}
 }
 
 // promptFocused reports whether a text prompt (the file filter, find in file,
@@ -645,7 +660,7 @@ func (a *Aside) setOwner(owner HostEndpoint) {
 }
 
 func (a *Aside) handleControlRequest(req controlRequest) controlResponse {
-	pane, set, err := a.store.prepareControl(req)
+	pane, set, err := a.store.prepareControl(req, a.review)
 	if err != nil {
 		return controlResponse{Error: err.Error()}
 	}
@@ -719,6 +734,7 @@ func (a *Aside) openPane(pane paneReview, entry worktreeEntry) {
 	w := a.workspaces[r.ID]
 	if w == nil {
 		w = a.newWorkspace(pane)
+		w.captured = pane.fingerprint
 		if r.IsPR() {
 			w.captured = r.Snapshots[r.Current].Head
 		}
@@ -778,7 +794,7 @@ func (a *Aside) openQueuedIncoming() {
 		return
 	}
 	next := a.incoming[0]
-	a.switchSaved(worktreeEntry{ReviewID: next.ReviewID})
+	a.loadWorkspace(worktreeEntry{ReviewID: next.ReviewID}, false)
 }
 
 var singleLineReplacer = strings.NewReplacer("\n", "↵", "\r", "", "\t", "⇥")
@@ -812,7 +828,7 @@ func (a *Aside) apply(r *Review) {
 	if pendingSubmitCount(r) > 0 {
 		a.clearSubmitFeedback()
 	}
-	a.watchedRev.Store(int64(r.Revision))
+	a.watched.Store(r)
 	a.pruneWorkspaceUnreadThreads(a.workspace)
 	a.syncWalkthroughOnApply(prevSnapshot)
 	a.markRead()
@@ -869,7 +885,7 @@ func (a *Aside) keptLinesSignature(path string) string {
 
 func (a *Aside) snapshotDoc(snapshot ReviewSnapshot) (*DiffDocument, error) {
 	key := snapshot.ID + "\x00" + snapshot.DiffBlob
-	if a.parsedDoc != nil && a.parsedSnapshotID == key && a.parsedDiffLen == len(snapshot.Diff) {
+	if a.parsedDoc != nil && a.parsedSnapshotID == key && (snapshot.DiffBlob != "" || a.parsedDiffLen == len(snapshot.Diff)) {
 		return a.parsedDoc, nil
 	}
 	doc, err := a.store.snapshotDocument(snapshot)
@@ -889,7 +905,7 @@ func (a *Aside) rebuildFiles() {
 		a.notifyError(err.Error())
 		return
 	}
-	if a.async && a.compareFrom != "" && a.comparisons[a.compareFrom+">"+a.review.Current] == nil {
+	if a.async() && a.compareFrom != "" && a.comparisons[a.compareFrom+">"+a.review.Current] == nil {
 		// A new round invalidated the active comparison. Keep browsing the
 		// current snapshot while Git computes the replacement.
 		from := a.compareFrom
@@ -958,7 +974,7 @@ func (a *Aside) loadSnapshotFiles(snapshot ReviewSnapshot) ([]string, error) {
 		}
 		return listSnapshotFiles(repo, snapshot)
 	}
-	if a.async {
+	if a.async() {
 		w := a.workspace
 		w.listingFiles = true
 		go func() {
@@ -1131,6 +1147,12 @@ func (a *Aside) resectionActive(preserve bool) {
 	if a.fileUnified == nil || a.fileSplit == nil {
 		a.renderActive(preserve)
 		return
+	}
+	if file := a.files[a.active]; a.async() && !a.waitingForText && file != nil && !file.IsBinary && file.Note == "" && !a.largeDiffHidden(file) {
+		// Incoming comments on an unchanged snapshot can require new mappings.
+		if job := a.planRead(file); len(job.mappings) > 0 {
+			a.startFileRead(job)
+		}
 	}
 	y := a.scroll.Offset.Peek()
 	a.setSections(a.fileUnified, a.fileSplit)
@@ -1680,6 +1702,9 @@ func (a *Aside) beginComment() {
 }
 
 func (a *Aside) beginFileComment() {
+	if a.writing != nil || a.editing.Peek() {
+		return
+	}
 	if a.standby() {
 		a.openSwitcher()
 		return
@@ -1694,9 +1719,38 @@ func (a *Aside) beginFileComment() {
 		a.notifyError(err.Error())
 		return
 	}
-	anchor, err := anchorForFileDoc(snapshot.ID, doc, a.active, func() (bool, error) {
-		return a.store.FileExists(a.review, snapshot.ID, a.active)
+	w, r, path, store := a.workspace, a.review, a.active, a.store
+	// An all-files entry or a loaded side is already evidence for opening
+	// the editor. Publish independently validates it against the snapshot.
+	var check bool
+	anchor, err := anchorForFileDoc(snapshot.ID, doc, path, func() (bool, error) {
+		if !a.async() {
+			return store.FileExists(r, snapshot.ID, path)
+		}
+		if a.texts[textKey(snapshot.ID, path, "new")].exists || slices.Contains(snapshot.Files, path) ||
+			(a.allFilesSnapshotID == snapshot.ID && slices.Contains(a.allFilesCache, path)) {
+			return true, nil
+		}
+		check = true
+		return false, nil
 	})
+	if check {
+		selection := a.currentSelection()
+		go func() {
+			anchor, err := anchorForFileDoc(snapshot.ID, doc, path, func() (bool, error) { return store.FileExists(r, snapshot.ID, path) })
+			a.dispatch(func() {
+				if w == a.workspace && w.review.Current == snapshot.ID && !a.editing.Peek() && a.writing == nil &&
+					!a.selectionDragging() && !a.switcher.Visible.Peek() && !a.palette.Visible.Peek() && a.currentSelection() == selection {
+					a.finishFileComment(anchor, err)
+				}
+			})
+		}()
+		return
+	}
+	a.finishFileComment(anchor, err)
+}
+
+func (a *Aside) finishFileComment(anchor ReviewAnchor, err error) {
 	if err != nil {
 		a.notifyInfo(err.Error())
 		return
@@ -1792,7 +1846,7 @@ func (a *Aside) saveComposer(submitNow bool, saved func()) bool {
 		}
 	}
 	a.writeFeedback(save, submitNow, saved)
-	return !a.async && !a.editing.Peek()
+	return !a.async() && !a.editing.Peek()
 }
 
 // Keep text private before navigating. In the interactive UI, resume the
@@ -1853,19 +1907,23 @@ type wakeTarget struct {
 	instanceID          string
 }
 
-func (a wakeTarget) resolveWakeTarget(ctx context.Context, reviewID string) (TerminalHost, HostEndpoint, bool) {
-	// 1. Explicit review owner (handles peeking at another tab's PR via Ctrl+T).
-	if ep, ok := a.store.OwnerForReview(reviewID); ok && !ep.Empty() {
-		return hostByName(ep.Host, a.hostCfg), ep, true
+// Bind the recipient on the writer before a slow helper or a later pairing
+// can change who owns the submitted review.
+func (a wakeTarget) forReview(id string) wakeTarget {
+	bindings := a.store.LoadBindings()
+	if ep, ok := bindings.ownerForReview(id); ok {
+		a.owner = ep
+	} else if a.owner.Empty() {
+		a.owner, _ = bindings.ownerForAside(a.instanceID, a.selfEndpoint.Host, a.selfEndpoint.Endpoint)
 	}
-	// 2. Paired owner for this Aside pane.
+	return a
+}
+
+func (a wakeTarget) resolveWakeTarget(ctx context.Context) (TerminalHost, HostEndpoint, bool) {
 	if !a.owner.Empty() {
 		return hostByName(a.owner.Host, a.hostCfg), a.owner, true
 	}
-	if ep, ok := a.store.OwnerForAside(a.instanceID, a.selfEndpoint.Host, a.selfEndpoint.Endpoint); ok && !ep.Empty() {
-		return hostByName(ep.Host, a.hostCfg), ep, true
-	}
-	// 3. Left sibling in the same tab (fallback for manually split panes).
+	// Left sibling in the same tab (fallback for manually split panes).
 	if a.host != nil && a.selfEndpoint.Endpoint != "" {
 		if siblings, err := a.host.Siblings(ctx, a.selfEndpoint.Endpoint); err == nil {
 			target := ""
@@ -2098,12 +2156,12 @@ func (a *Aside) discardDraft() {
 	}
 	store, id, base := a.store, a.review.ID, slices.Clone(a.draftBase)
 	a.discarding = ""
-	a.writeReview(func() writeResult {
+	a.writeReview(false, func(_ *Review) writeResult {
 		r, err := store.updateDraft(id, thread.ID, base, nil)
 		if err != nil {
 			return writeResult{err: err}
 		}
-		return writeResult{apply: func() {
+		return writeResult{review: r, apply: func() {
 			if a.activeThread == thread.ID {
 				a.cursor = nil
 				a.clearSelection()
@@ -2143,7 +2201,7 @@ func (a *Aside) toggleResolved() {
 			a.clearSelection()
 			a.markThreadRead(thread.ID)
 			store, id := a.store, a.review.ID
-			a.writeReview(func() writeResult {
+			a.writeReview(false, func(_ *Review) writeResult {
 				var r *Review
 				var err error
 				var msg string
@@ -2161,7 +2219,7 @@ func (a *Aside) toggleResolved() {
 				if err != nil {
 					return writeResult{err: err}
 				}
-				return writeResult{apply: func() {
+				return writeResult{review: r, apply: func() {
 					if thread.Status != "resolved" && !thread.PendingReopen {
 						delete(a.expandedResolved, thread.ID)
 						a.playCue(resolveCue, thread.ID)
@@ -2196,17 +2254,21 @@ func (a *Aside) refresh() {
 	repo := a.review.Repo
 	previous := a.review.Current
 	live := isLiveSource(source)
+	displayed := a.review
 
 	doWork := func() (string, *Review, error) {
 		if !live {
 			r, err := a.store.Read(reviewID)
+			if err == nil {
+				err = a.store.loadCurrentDiff(r, displayed)
+			}
 			return "", r, err
 		}
 		r, fingerprint, err := openLiveReviewWithFingerprint(a.store, repo, source)
 		return fingerprint, r, err
 	}
 
-	if !a.async {
+	if !a.async() {
 		fingerprint, r, err := doWork()
 		a.finishRefresh(a.refreshID, reviewID, previous, live, fingerprint, r, err)
 		return
@@ -2232,7 +2294,7 @@ func (a *Aside) finishRefresh(seq uint64, reviewID, previous string, live bool, 
 		a.syncRefreshShimmer()
 		return
 	}
-	if a.writing != nil || a.editing.Peek() || (r != nil && r.Revision < a.review.Revision) {
+	if a.writing != nil || a.editing.Peek() || (r != nil && (r.Revision < a.review.Revision || !a.canApplyReview(r))) {
 		a.bump()
 		return
 	}
@@ -2290,7 +2352,7 @@ func (a *Aside) finishRefreshPR(reviewID, previous string, background bool, r *R
 		a.syncRefreshShimmer()
 		return
 	}
-	if a.writing != nil || a.editing.Peek() || a.hasCharSelection() || a.selectionDragging() || r.Revision < a.review.Revision {
+	if a.writing != nil || a.editing.Peek() || r.Revision < a.review.Revision || !a.canApplyReview(r) {
 		a.bump()
 		return
 	}
@@ -2407,9 +2469,9 @@ func (a *Aside) recordIncomingUpdate(r *Review, prevSnapshot string, prevRev int
 		return
 	}
 	from := prevSnapshot
-	if st := a.store.LoadReviewUIState(r.ID); st.LastReviewedSnapshot != "" && st.LastReviewedSnapshot != r.Current {
-		if _, ok := r.Snapshots[st.LastReviewedSnapshot]; ok {
-			from = st.LastReviewedSnapshot
+	if pinned := a.reviewedSnapshot(r.ID); pinned != "" && pinned != r.Current {
+		if _, ok := r.Snapshots[pinned]; ok {
+			from = pinned
 		}
 	}
 	a.roundBanner = &roundUpdateBanner{
@@ -2419,7 +2481,7 @@ func (a *Aside) recordIncomingUpdate(r *Review, prevSnapshot string, prevRev int
 		Replies:      replies,
 	}
 	a.playCue(roundBannerCue, r.Current)
-	if !a.async {
+	if !a.async() {
 		a.roundBanner.Files = roundFileCount(a.store, r, from)
 	} else if !a.countingRound {
 		a.countRoundFiles(a.workspace, r)
@@ -2465,6 +2527,7 @@ func (a *Aside) dismissRoundBanner() {
 	}
 	if a.review != nil {
 		current := a.review.Current
+		a.lastReviewed = current
 		a.updateUIState(a.review.ID, func(st *reviewUIState) {
 			st.LastReviewedSnapshot = current
 			st.LastSeenSnapshot = current
@@ -2491,8 +2554,9 @@ func (a *Aside) Watch(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if current := *a.watchedID.Load(); current != id {
-					id, seen, latest = current, nil, nil
+				displayed := a.watched.Load()
+				if displayed.ID != id {
+					id, seen, latest = displayed.ID, nil, nil
 				}
 				path, err := a.store.path(id)
 				if err != nil {
@@ -2507,9 +2571,12 @@ func (a *Aside) Watch(ctx context.Context) {
 					if err != nil {
 						continue
 					}
+					if r.Revision > displayed.Revision && a.store.loadCurrentDiff(r, displayed) != nil {
+						continue
+					}
 					seen, latest = info, r
 				}
-				if latest == nil || int64(latest.Revision) <= a.watchedRev.Load() {
+				if latest == nil || latest.Revision <= displayed.Revision {
 					continue
 				}
 				r := latest
@@ -2521,24 +2588,31 @@ func (a *Aside) Watch(ctx context.Context) {
 	}()
 }
 
+// A whole-line selection can be restored from the cursor, provided both
+// endpoints still identify source lines in the same snapshot.
+func (a *Aside) canApplyReview(r *Review) bool {
+	if a.hasCharSelection() || a.selectionDragging() {
+		return false
+	}
+	if anchor, head, ok := a.cursorRows(); ok {
+		c := a.newCursor(anchor, head)
+		if r.Current != c.Snapshot || c.anchorLine == (cursorLine{}) || c.headLine == (cursorLine{}) {
+			return false
+		}
+		a.cursor = c
+	}
+	return true
+}
+
 // Defer incoming updates until the user finishes a selection or composition.
 // Polling offers the same revision again, so no update is lost.
 func (a *Aside) receiveReview(r *Review) {
+	a.finishWrites()
 	if r.ID != a.review.ID || r.Revision <= a.review.Revision || a.writing != nil || a.editing.Peek() {
 		return
 	}
-	// A whole-line selection is restored from the cursor after the update; a
-	// character selection or active mouse drag still defers it.
-	if a.hasCharSelection() || a.selectionDragging() {
+	if !a.canApplyReview(r) {
 		return
-	}
-	if anchor, head, ok := a.cursorRows(); ok {
-		// A new snapshot or a header cannot identify the same source selection.
-		c := a.newCursor(anchor, head)
-		if r.Current != c.Snapshot || c.anchorLine == (cursorLine{}) || c.headLine == (cursorLine{}) {
-			return
-		}
-		a.cursor = c
 	}
 	prevSnapshot := a.review.Current
 	prevRev := a.review.Revision

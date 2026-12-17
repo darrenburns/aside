@@ -219,13 +219,13 @@ func TestWakeCascadeAndWaiterDeduplication(t *testing.T) {
 	}
 
 	// 2. No active waiter -> resolves review owner (hc:t3) over pane owner (hc:t1).
-	_, ep, ok := a.wakeTarget().resolveWakeTarget(context.Background(), pr77.ID)
+	_, ep, ok := a.wakeTarget().forReview(pr77.ID).resolveWakeTarget(context.Background())
 	if !ok || ep.Host != "hc" || ep.Endpoint != "t3" {
 		t.Fatalf("expected review owner hc:t3 for PR #77, got %+v (%v)", ep, ok)
 	}
 
 	// 3. Review with no explicit owner -> falls back to paired pane owner (hc:t1).
-	_, ep, ok = a.wakeTarget().resolveWakeTarget(context.Background(), pr42.ID)
+	_, ep, ok = a.wakeTarget().forReview(pr42.ID).resolveWakeTarget(context.Background())
 	if !ok || ep.Host != "hc" || ep.Endpoint != "t1" {
 		t.Fatalf("expected pane owner hc:t1 for PR #42, got %+v (%v)", ep, ok)
 	}
@@ -234,7 +234,7 @@ func TestWakeCascadeAndWaiterDeduplication(t *testing.T) {
 	a.owner = HostEndpoint{}
 	a.selfEndpoint = HostEndpoint{Host: "hc", Endpoint: "t2"}
 	a.host = &fakeTerminalHost{name: "hc", self: "t2", siblings: []string{"t1", "t2", "t9"}}
-	h, ep, ok := a.wakeTarget().resolveWakeTarget(context.Background(), pr42.ID)
+	h, ep, ok := a.wakeTarget().forReview(pr42.ID).resolveWakeTarget(context.Background())
 	if !ok || h == nil || ep.Endpoint != "t1" {
 		t.Fatalf("expected left sibling t1, got %+v (%v)", ep, ok)
 	}

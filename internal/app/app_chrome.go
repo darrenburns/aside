@@ -18,6 +18,21 @@ type asideRoot struct {
 func (r asideRoot) Build(t.BuildContext) t.Widget { return r }
 func (r asideRoot) ChildWidgets() []t.Widget      { return r.Children }
 func (r asideRoot) OnLayout(_ t.BuildContext, metrics t.LayoutMetrics) {
+	if w := r.app.workspace; w.waitingForText && !w.readingText && !r.app.hasCharSelection() && !r.app.selectionDragging() {
+		t.Dispatch(func() {
+			if w == r.app.workspace && w.waitingForText && !w.readingText && !r.app.hasCharSelection() && !r.app.selectionDragging() {
+				r.app.renderActive(true)
+				r.app.bump()
+			}
+		})
+	}
+	if p := r.app.writing; p != nil && p.finish != nil && !r.app.hasAnySelection() && !r.app.selectionDragging() {
+		t.Dispatch(func() {
+			if r.app.writing == p {
+				r.app.finishWrites()
+			}
+		})
+	}
 	if ready := r.app.onReady; ready != nil {
 		r.app.onReady = nil
 		t.Dispatch(ready)

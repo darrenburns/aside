@@ -121,19 +121,21 @@ func (b *binaryFileInfo) hasBothImagePreviews() bool {
 	return b != nil && b.Old.ImagePreview != nil && b.New.ImagePreview != nil
 }
 
+type binaryKey struct{ snapshot, from, path, note string }
+
 func (a *Aside) inspectBinaryFile(file *DiffFile, compareNote string) *binaryFileInfo {
 	if file == nil {
 		return nil
 	}
-	key := a.review.Current + "\x00" + a.compareFrom + "\x00" + file.DisplayPath + "\x00" + compareNote
+	key := binaryKey{a.review.Current, a.compareFrom, file.DisplayPath, compareNote}
 	if a.binaryMeta != nil {
 		if cached, ok := a.binaryMeta[key]; ok {
 			return cached
 		}
 	}
-	if a.async && a.review.Repo != "" {
+	if a.async() && a.review.Repo != "" {
 		if !a.readingBinary {
-			a.loadBinary(a.workspace, file, compareNote, key)
+			a.loadBinary(a.workspace, file, key)
 		}
 		// The diff already tells us the path, modes and file type. Show
 		// those while the repository supplies bytes for the preview.
@@ -141,22 +143,22 @@ func (a *Aside) inspectBinaryFile(file *DiffFile, compareNote string) *binaryFil
 	}
 	info := buildBinaryFileInfo(a.review, a.compareFrom, file, compareNote)
 	if a.binaryMeta == nil {
-		a.binaryMeta = map[string]*binaryFileInfo{}
+		a.binaryMeta = map[binaryKey]*binaryFileInfo{}
 	}
 	a.binaryMeta[key] = info
 	return info
 }
 
-func (a *Aside) loadBinary(w *workspace, file *DiffFile, note, key string) {
+func (a *Aside) loadBinary(w *workspace, file *DiffFile, key binaryKey) {
 	w.readingBinary = true
 	r, from := w.review, w.compareFrom
 	go func() {
-		info := buildBinaryFileInfo(r, from, file, note)
+		info := buildBinaryFileInfo(r, from, file, key.note)
 		a.dispatch(func() {
 			w.readingBinary = false
 			if w.review.Current == r.Current && w.review.LastCapture.Equal(r.LastCapture) {
 				if w.binaryMeta == nil {
-					w.binaryMeta = map[string]*binaryFileInfo{}
+					w.binaryMeta = map[binaryKey]*binaryFileInfo{}
 				}
 				w.binaryMeta[key] = info
 			}
@@ -165,14 +167,14 @@ func (a *Aside) loadBinary(w *workspace, file *DiffFile, note, key string) {
 			if w.activeBinary == nil || w.files[w.active] == nil {
 				return
 			}
-			next := w.review.Current + "\x00" + w.compareFrom + "\x00" + w.active + "\x00" + w.activeBinary.CompareNote
+			next := binaryKey{w.review.Current, w.compareFrom, w.active, w.activeBinary.CompareNote}
 			if latest := w.binaryMeta[next]; latest != nil {
 				w.activeBinary = latest
 				if a.workspace == w {
 					a.bump()
 				}
 			} else {
-				a.loadBinary(w, w.files[w.active], w.activeBinary.CompareNote, next)
+				a.loadBinary(w, w.files[w.active], next)
 			}
 		})
 	}()

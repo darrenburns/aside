@@ -56,19 +56,28 @@ func mapLines(from, to []string) (lineMap, error) {
 // failure is remembered (without a map) until the files are rebuilt, so
 // rendering never retries it.
 func (a *Aside) lineMapping(fromSnapshot, toSnapshot, path, side string) (lineMap, bool) {
-	key := fromSnapshot + "\x00" + toSnapshot + "\x00" + path + "\x00" + side
+	key := mappingKey(fromSnapshot, toSnapshot, path, side)
 	if m, ok := a.lineMaps[key]; ok {
 		return m, m.to != nil
 	}
-	from, to := a.sideText(fromSnapshot, path, side), a.sideText(toSnapshot, path, side)
+	if a.async() {
+		// A pending read is not a failed mapping. The file worker will populate
+		// the cache once both sides are available.
+		return lineMap{}, false
+	}
+	m := mapTextResults(a.sideText(fromSnapshot, path, side), a.sideText(toSnapshot, path, side))
+	a.lineMaps[key] = m
+	return m, m.to != nil
+}
+
+func mapTextResults(from, to textResult) lineMap {
 	m := lineMap{}
 	if from.err == nil && to.err == nil && from.exists && to.exists {
 		if mapped, err := mapLines(from.lines, to.lines); err == nil {
 			m = mapped
 		}
 	}
-	a.lineMaps[key] = m
-	return m, m.to != nil
+	return m
 }
 
 // forgetFailedMappings lets a refresh retry text that was unavailable.

@@ -73,18 +73,19 @@ func captureSet(store ReviewStore, repo string, refs []string) ([]*Review, error
 	captured := map[string]bool{}
 	var reviews []*Review
 	for len(targets) > 0 {
+		byNumber := targets[0].project == ""
 		var batch []*setCapture
 		var wg sync.WaitGroup
 		for len(targets) > 0 && len(batch) < parallel {
 			next := targets[0]
-			if len(batch) > 0 && (next.project == "") != (batch[0].rootByNumber) {
+			if (next.project == "") != byNumber {
 				break
 			}
 			targets = targets[1:]
 			if captured[prReviewID(next.ref)] {
 				continue
 			}
-			job := &setCapture{ref: next.ref, rootByNumber: next.project == ""}
+			job := &setCapture{ref: next.ref}
 			batch = append(batch, job)
 			var ok bool
 			job.repo, ok = roots[next.project]
@@ -105,14 +106,7 @@ func captureSet(store ReviewStore, repo string, refs []string) ([]*Review, error
 			if captured[prReviewID(job.meta.URL)] {
 				continue
 			}
-			r, err := store.OpenPR(job.repo, job.title, job.meta, job.snapshot)
-			if errors.Is(err, errCaptureSuperseded) {
-				job.read()
-				if job.err != nil {
-					return nil, fmt.Errorf("open PR %s: %w", job.ref, job.err)
-				}
-				r, err = store.OpenPR(job.repo, job.title, job.meta, job.snapshot)
-			}
+			r, err := job.open(store)
 			if err != nil {
 				return nil, fmt.Errorf("open PR %s: %w", job.ref, err)
 			}
@@ -125,7 +119,6 @@ func captureSet(store ReviewStore, repo string, refs []string) ([]*Review, error
 
 type setCapture struct {
 	repo, ref, title string
-	rootByNumber     bool
 	snapshot         ReviewSnapshot
 	meta             PRMeta
 	err              error
@@ -133,6 +126,20 @@ type setCapture struct {
 
 func (c *setCapture) read() {
 	c.snapshot, c.title, c.meta, c.err = capturePR(c.repo, c.ref)
+}
+
+func (c *setCapture) open(store ReviewStore) (*Review, error) {
+	first := true
+	return retryCapture(func() (*Review, error) {
+		if !first {
+			c.read()
+		}
+		first = false
+		if c.err != nil {
+			return nil, c.err
+		}
+		return store.OpenPR(c.repo, c.title, c.meta, c.snapshot)
+	})
 }
 
 func reviewIDs(reviews []*Review) []string {

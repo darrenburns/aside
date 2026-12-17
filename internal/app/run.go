@@ -202,8 +202,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	}
 	t.SetTheme(initial.ThemeName)
 	t.SetNerdFontsEnabled(resolveNerdFontsEnabled(initial.NerdFontsMode, os.Getenv))
-	app := newAside(store, review, initial, true)
-	app.async = true
+	pane := store.preparePane(review)
+	app := newAside(store, pane, initial, true)
+	app.postToUI = t.Dispatch
 	if len(set) > 0 {
 		app.replaceSet(set)
 		app.syncOverviewLists()
@@ -248,14 +249,14 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		scanner.seeds = append(scanner.seeds, review.Repo)
 	}
 	// Start dispatching workers only after Terma owns the event loop.
-	app.onReady = func() {
+	app.startWithTerma(ctx, func(ctx context.Context) {
 		if !standbyStart {
 			if *all {
 				app.allFiles.Set(true)
 				app.rebuildFiles()
 				app.bump()
 			}
-			app.revealUnread(store.SeenRevisions()[review.ID])
+			app.revealUnread(pane.seen)
 			app.markRead()
 			if jumped != "" {
 				app.notifyInfo(jumped)
@@ -268,8 +269,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		if refreshCachedPR {
 			app.refreshPR(true)
 		}
-		go func() { <-ctx.Done(); t.Quit() }()
-	}
+	})
 	err = t.Run(app)
 	app.closed.Store(true)
 	cancel()

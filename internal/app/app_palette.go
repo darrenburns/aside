@@ -380,7 +380,7 @@ func (a *Aside) openPairPicker() {
 	load := func() {
 		options, err := pairOptions(host, self)
 		a.dispatch(func() {
-			if a.workspace != w || a.palette.CurrentLevel() != level || (a.async && !a.palette.Visible.Peek()) {
+			if a.workspace != w || a.palette.CurrentLevel() != level || (a.async() && !a.palette.Visible.Peek()) {
 				return
 			}
 			if err != nil {
@@ -391,7 +391,7 @@ func (a *Aside) openPairPicker() {
 			a.installPairOptions(hostName, self, options)
 		})
 	}
-	if a.async {
+	if a.async() {
 		go load()
 	} else {
 		load()

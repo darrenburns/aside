@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -54,23 +55,51 @@ func (q *serialIO) wait() {
 	}
 }
 
+func (a *Aside) async() bool { return a.postToUI != nil }
+
 func (a *Aside) enqueue(q *serialIO, job func()) {
-	if !a.async {
+	if !a.async() {
 		job()
 		return
 	}
 	q.push(job)
 }
 
+// A Terma task inherits the lifetime of the event loop. That lifetime ends
+// before Run restores the terminal, including on EOF and Ctrl+C. Keep all
+// workers bound to it so a late Dispatch cannot run inline during teardown.
+func (a *Aside) startWithTerma(signals context.Context, start func(context.Context)) {
+	a.onReady = func() {
+		t.NewTask[struct{}]().Start(func(ctx context.Context) (struct{}, error) {
+			t.Dispatch(func() {
+				if ctx.Err() == nil {
+					a.lifetime = ctx
+					start(ctx)
+				}
+			})
+			select {
+			case <-ctx.Done():
+			case <-signals.Done():
+				t.Dispatch(func() {
+					if ctx.Err() == nil {
+						t.Quit()
+					}
+				})
+			}
+			return struct{}{}, nil
+		})
+	}
+}
+
 // Terma dispatches inline outside Run. Do not touch a retired workspace from
 // a worker completing during shutdown.
 func (a *Aside) dispatch(fn func()) {
-	if !a.async {
+	if !a.async() {
 		fn()
 		return
 	}
-	t.Dispatch(func() {
-		if !a.closed.Load() {
+	a.postToUI(func() {
+		if !a.closed.Load() && (a.lifetime == nil || a.lifetime.Err() == nil) {
 			fn()
 		}
 	})
@@ -97,11 +126,14 @@ func (a *Aside) flushIO() error {
 	a.closed.Store(true)
 	a.writes.wait() // May enqueue metadata or helper jobs.
 	a.preferences.wait()
+	a.registry.wait()
 	a.helpers.wait()
 	var errs []error
 	for id, w := range a.workspaces {
-		if p := w.writing; p != nil && p.err != nil {
-			errs = append(errs, fmt.Errorf("save review %s: %w", id, p.err))
+		for p := w.writing; p != nil; p = p.next {
+			if p.err != nil {
+				errs = append(errs, fmt.Errorf("save review %s: %w", id, p.err))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -118,36 +150,58 @@ func (a *Aside) saveSeenFiles() {
 }
 
 type pendingWrite struct {
-	err      error  // Read at shutdown after the writer drains.
-	finish   func() // UI only. Deferred while another workspace is active.
-	navigate func() // Most recent navigation requested while saving a draft.
+	// The serial writer sets these fields before dispatching the completion.
+	// A dependent submit uses the exact revision produced by this operation.
+	err    error
+	review *Review
+
+	// UI only. At most one dependent submit can follow a pending edit.
+	submitting bool
+	next       *pendingWrite
+	finish     func()
+	navigate   func()
 }
 
 type writeResult struct {
+	review  *Review
 	err     error
-	apply   func() // UI only, even on a partial success.
+	apply   func() // UI only, even on partial success.
 	deliver func() // Optional external helper, independent of the current pane.
 }
 
-// Only a single local mutation may be pending per workspace. The store still
-// owns validation, locking, conflict detection and atomic publication.
-func (a *Aside) writeReview(work func() writeResult) {
-	w := a.workspace
-	if w.writing != nil {
-		return
+// A second submit is a no-op, but f after a pending reopen or draft edit
+// must be queued behind it. Never submit if that edit fails.
+func (a *Aside) writeReview(submit bool, work func(*Review) writeResult) {
+	w, displayed := a.workspace, a.review
+	prev := w.writing
+	pending := &pendingWrite{submitting: submit}
+	if prev != nil {
+		if !submit || prev.submitting || prev.next != nil {
+			return
+		}
+		prev.next = pending
+		a.status.Set("Submitting after save…")
+	} else {
+		w.writing = pending
 	}
-	pending := &pendingWrite{}
-	w.writing = pending
 	if w.editing.Peek() {
 		w.editor.ReadOnly.Set(true)
 	}
 	a.bump()
 	a.enqueue(&a.writes, func() {
-		result := work()
-		pending.err = result.err
+		var result writeResult
+		if prev == nil {
+			result = work(nil)
+		} else if prev.err == nil {
+			result = work(prev.review)
+		}
+		// Another pane may have captured a new snapshot before this write.
+		// A missing blob must never turn a successful save into a retry.
+		_ = a.store.loadCurrentDiff(result.review, displayed)
+		pending.review, pending.err = result.review, result.err
 		a.dispatch(func() {
 			pending.finish = func() {
-				w.writing = nil
+				w.writing = pending.next
 				w.editor.ReadOnly.Set(false)
 				if result.apply != nil {
 					result.apply()
@@ -162,12 +216,23 @@ func (a *Aside) writeReview(work func() writeResult) {
 				}
 				a.bump()
 			}
-			if a.workspace == w {
-				pending.finish()
+			if w == a.workspace {
+				a.finishWrites()
 			}
 		})
 		if result.deliver != nil {
 			a.enqueue(&a.helpers, result.deliver)
 		}
 	})
+}
+
+// A background completion may include another client's newer round. Keep
+// the old sections intact until it is safe to restore the user's selection.
+func (a *Aside) finishWrites() {
+	for p := a.writing; p != nil && p.finish != nil; p = a.writing {
+		if p.review != nil && !a.editing.Peek() && !a.canApplyReview(p.review) {
+			return
+		}
+		p.finish()
+	}
 }

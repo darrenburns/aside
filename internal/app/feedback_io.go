@@ -13,8 +13,11 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 	mode := a.compose
 	store, copyText := a.store, a.copyFeedback
 	target := a.wakeTarget()
-	a.writeReview(func() writeResult {
+	a.writeReview(submit, func(previous *Review) writeResult {
 		source := displayed
+		if previous != nil {
+			source = previous
+		}
 		writes := 0
 		if save != nil {
 			draft, err := save()
@@ -36,6 +39,7 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 			}
 			// A waiter may exit immediately after publication, before a slow
 			// clipboard helper finishes. Check both sides of the write.
+			target = target.forReview(source.ID)
 			waiting = store.HasActiveWaiter(source.ID)
 			submitted, submitErr = store.Submit(source.ID)
 			if submitErr == nil {
@@ -46,7 +50,11 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 		}
 		var seq uint64
 		var outcome *deliveryOutcome // Accessed only on the event loop.
-		result := writeResult{err: submitErr, apply: func() {
+		changed := submitted
+		if changed == nil && save != nil {
+			changed = source
+		}
+		result := writeResult{review: changed, err: submitErr, apply: func() {
 			if save != nil {
 				a.editing.Set(false)
 				a.cursor = nil
@@ -58,6 +66,7 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 				a.markThreadRead(a.activeThread)
 			}
 			if submitted != nil {
+				w.lastReviewed = displayed.Current
 				if a.roundBanner != nil && a.roundBanner.ToSnapshot == displayed.Current {
 					a.roundBanner = nil
 				}
@@ -82,13 +91,13 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 				sent := target.deliver(submitted, source.Revision, waiting, copyText)
 				a.dispatch(func() {
 					outcome = &sent
-					if w.submit == nil || w.submit.seq != seq {
+					if seq == 0 || w.lastSubmit != seq {
 						return
 					}
+					w.delivery = &sent
 					if a.workspace == w {
-						a.status.Set(sent.status)
+						a.showDelivery()
 					}
-					a.updateSubmitFeedback(w, seq, sent.message, sent.short, sent.warning)
 				})
 			}
 		}
@@ -98,6 +107,21 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 
 func (a *Aside) wakeTarget() wakeTarget {
 	return wakeTarget{store: a.store, hostCfg: a.hostCfg, host: a.host, owner: a.owner, selfEndpoint: a.selfEndpoint, instanceID: a.instanceID}
+}
+
+func (a *Aside) showDelivery() {
+	sent := a.delivery
+	if sent == nil {
+		return
+	}
+	a.delivery = nil
+	a.status.Set(sent.status)
+	if a.submit == nil {
+		// A slow helper may outlast the original confirmation.
+		a.startSubmitFeedback(sent.message, sent.short, sent.warning)
+	} else {
+		a.updateSubmitFeedback(a.workspace, a.lastSubmit, sent.message, sent.short, sent.warning)
+	}
 }
 
 type deliveryOutcome struct {
@@ -117,7 +141,7 @@ func (target wakeTarget) deliver(r *Review, prevRev int, waiting bool, copyText 
 	prompt := fmt.Sprintf("Review feedback submitted on %s (review %s, revision %d). Run `aside review feedback --id %s --since %d` and address it.", label, r.ID, r.Revision, r.ID, prevRev)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	h, ep, ok := target.resolveWakeTarget(ctx, r.ID)
+	h, ep, ok := target.resolveWakeTarget(ctx)
 	if ok && h != nil && h.SendPrompt(ctx, ep.Endpoint, prompt) == nil {
 		return deliveryOutcome{"Feedback submitted · sent to " + ep.Host + ":" + ep.Endpoint, "Sent to agent", "Sent", false}
 	}

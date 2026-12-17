@@ -287,7 +287,7 @@ func TestMovedBlocksSurviveBackgroundSyntax(tt *testing.T) {
 			require.NoError(tt, err)
 			initial := DefaultAsideInitialState()
 			initial.LayoutMode = DiffLayoutSideBySide
-			a := newAside(store, r, initial, true)
+			a := newAside(store, store.preparePane(r), initial, true)
 			a.selectFile(path)
 			require.NotNil(tt, a.pendingSyntax)
 			before := a.fileSplit

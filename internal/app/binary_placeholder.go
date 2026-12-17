@@ -94,7 +94,7 @@ func (p binaryPlaceholder) Build(ctx t.BuildContext) t.Widget {
 	info := p.info
 	if info == nil {
 		if file := a.files[a.active]; file != nil {
-			info = buildBinaryFileInfo(a.review, a.compareFrom, file, "")
+			info = buildBinaryFileInfo(nil, a.compareFrom, file, "")
 		} else {
 			return t.Spacer{Height: t.Cells(0)}
 		}

@@ -32,6 +32,13 @@ func (a *Aside) toggleWholeFile() {
 		return
 	}
 	if !a.wholeFile[a.active] {
+		if a.async() && a.largeDiffHidden(file) && !file.IsBinary && file.Note == "" {
+			a.showLargeDiff(a.active)
+			a.wholeFile[a.active] = true
+			a.renderActive(true)
+			a.bump()
+			return
+		}
 		if _, _, err := a.displayTexts(file); err != nil || file.IsBinary || file.Note != "" {
 			reason := "binary file"
 			if err != nil {
@@ -121,6 +128,15 @@ func snapshotRound(r *Review, id string) int {
 	return 1
 }
 
+// A queued preference write may not have reached disk yet. Use the pin
+// selected by this pane immediately, including in a racing incoming round.
+func (a *Aside) reviewedSnapshot(id string) string {
+	if !a.async() {
+		return a.store.LoadReviewUIState(id).LastReviewedSnapshot
+	}
+	return a.lastReviewed
+}
+
 // turnBaselineSnapshot prefers the snapshot Darren last submitted feedback on
 // (so multi-push agent turns diff as one round), falling back to the previous
 // snapshot in history.
@@ -133,12 +149,26 @@ func (a *Aside) turnBaselineSnapshot() string {
 			return a.roundBanner.FromSnapshot
 		}
 	}
-	if st := a.store.LoadReviewUIState(a.review.ID); st.LastReviewedSnapshot != "" && st.LastReviewedSnapshot != a.review.Current {
-		if _, ok := a.review.Snapshots[st.LastReviewedSnapshot]; ok {
-			return st.LastReviewedSnapshot
+	if pinned := a.reviewedSnapshot(a.review.ID); pinned != "" && pinned != a.review.Current {
+		if _, ok := a.review.Snapshots[pinned]; ok {
+			return pinned
 		}
 	}
 	return previousSnapshot(a.review)
+}
+
+type selectionState struct {
+	path         string
+	track        DiffSelectionTrack
+	start, end   DiffSelectionPoint
+	anchor, head int
+	selected     bool
+}
+
+func (a *Aside) currentSelection() selectionState {
+	track, start, end, ok := a.normalizedFileSelection()
+	anchor, head, cursor := a.cursorRows()
+	return selectionState{a.active, track, start, end, anchor, head, ok || cursor}
 }
 
 func (a *Aside) cancelComparison() {
@@ -152,7 +182,7 @@ func (a *Aside) compareWith(id string) {
 		return
 	}
 	key := id + ">" + a.review.Current
-	if !a.async {
+	if !a.async() {
 		a.applyCompare(id)
 		return
 	}
@@ -161,6 +191,7 @@ func (a *Aside) compareWith(id string) {
 		return
 	}
 	a.comparingFrom = id
+	a.compareSelection = a.currentSelection()
 	seq := a.compareID
 	review := a.review
 	current := review.Current
@@ -189,7 +220,7 @@ func (a *Aside) finishCompare(seq uint64, reviewID, id, current string, doc *Dif
 		return
 	}
 	a.comparisons[id+">"+current] = doc
-	if a.isComposingOrSelecting() {
+	if a.editing.Peek() || a.writing != nil || a.selectionDragging() || a.currentSelection() != a.compareSelection {
 		return
 	}
 	a.applyCompare(id)

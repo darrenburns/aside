@@ -429,7 +429,7 @@ func (a *Aside) syncWalkthroughOnApply(prevSnapshot string) {
 		a.navTab = navTabWalkthrough
 		changed = true
 	} else if prevSnapshot != "" && prevSnapshot != a.review.Current {
-		st := a.store.LoadReviewUIState(a.review.ID)
+		st := reviewUIState{LastReviewedSnapshot: a.reviewedSnapshot(a.review.ID), DismissedWalkthroughs: a.dismissedWalkthroughs}
 		if wt := a.activeWalkthrough(); wt != nil && !a.walkthroughHidden && shouldAutoFoldWalkthrough(a.review, *wt, st, a.walkthroughDone) {
 			a.walkthroughHidden = true
 			a.navTab = navTabComments

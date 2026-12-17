@@ -210,7 +210,10 @@ func (s ReviewStore) OwnerForReview(reviewID string) (HostEndpoint, bool) {
 	if reviewID == "" {
 		return HostEndpoint{}, false
 	}
-	b := s.LoadBindings()
+	return s.LoadBindings().ownerForReview(reviewID)
+}
+
+func (b bindingsFile) ownerForReview(reviewID string) (HostEndpoint, bool) {
 	if owner, ok := b.Reviews[reviewID]; ok && owner.Host != "" && owner.AgentEndpoint != "" {
 		return HostEndpoint{Host: owner.Host, Endpoint: owner.AgentEndpoint}, true
 	}
@@ -218,7 +221,10 @@ func (s ReviewStore) OwnerForReview(reviewID string) (HostEndpoint, bool) {
 }
 
 func (s ReviewStore) OwnerForAside(asideInstanceID, host, asideEndpoint string) (HostEndpoint, bool) {
-	b := s.LoadBindings()
+	return s.LoadBindings().ownerForAside(asideInstanceID, host, asideEndpoint)
+}
+
+func (b bindingsFile) ownerForAside(asideInstanceID, host, asideEndpoint string) (HostEndpoint, bool) {
 	var best paneBinding
 	found := false
 	for _, pb := range b.Panes {
@@ -256,6 +262,7 @@ type controlServer struct {
 	mu       sync.Mutex
 	info     instanceInfo
 	once     sync.Once
+	closed   bool
 }
 
 func startControlServer(ctx context.Context, store ReviewStore, info instanceInfo, handle func(controlRequest) controlResponse) (*controlServer, error) {
@@ -307,6 +314,9 @@ func (c *controlServer) Update(fn func(*instanceInfo)) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
 	prev := c.info
 	fn(&c.info)
 	if prev != c.info {
@@ -327,6 +337,9 @@ func (c *controlServer) Close() {
 		return
 	}
 	c.once.Do(func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.closed = true
 		_ = c.listener.Close()
 		_ = os.Remove(c.sockPath)
 		_ = os.Remove(c.infoPath)

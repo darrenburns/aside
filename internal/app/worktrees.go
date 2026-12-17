@@ -580,7 +580,7 @@ func (a *Aside) WatchWorktrees(ctx context.Context, scanner *worktreeScanner, st
 		scanner.indexReviews()
 		var saved []worktreeEntry
 		states := scanner.states.get(a.store.reviewStatePath(), a.store.LoadAllReviewUIStates)
-		current := *a.watchedID.Load()
+		current := a.watched.Load().ID
 		for id, idx := range scanner.reviews {
 			if idx.review.IsPR() && (!states[id].Archived || id == current) {
 				saved = append(saved, idx.review.prEntry())
@@ -594,7 +594,7 @@ func (a *Aside) WatchWorktrees(ctx context.Context, scanner *worktreeScanner, st
 		var lastCurrent string
 		dispatched := false
 		for {
-			current := *a.watchedID.Load()
+			current := a.watched.Load().ID
 			entries := scanner.scan(current)
 			if !dispatched || current != lastCurrent || !reflect.DeepEqual(entries, lastEntries) {
 				dispatched = true
@@ -777,7 +777,6 @@ func (a *Aside) archiveCurrentReview() {
 // switchWorktree shows the entry's workspace, keeping any other workspace's
 // cursor, scroll, filter, and half-written comment for when you return.
 func (a *Aside) switchWorktree(e worktreeEntry) {
-	a.switchSeq++
 	a.loading = ""
 	if e.ReviewID == a.review.ID {
 		return
@@ -786,40 +785,14 @@ func (a *Aside) switchWorktree(e worktreeEntry) {
 		// A cached workspace was marked read on departure. Avoid decoding its
 		// history again when discovery reports no activity. Watch still checks
 		// for newer revisions, including writes racing this switch.
-		if w.editing.Peek() || w.writing != nil || (a.async && e.Unread == 0 && !e.Activity.After(w.review.Updated)) {
+		if w.editing.Peek() || w.writing != nil || (a.async() && e.Unread == 0 && !e.Activity.After(w.review.Updated)) {
 			a.show(w, w.review, w.review.Revision)
 			return
 		}
-		a.switchSaved(e)
+		a.loadWorkspace(e, false)
 		return
 	}
-	if e.IsPR() || e.Removed {
-		a.switchSaved(e)
-		return
-	}
-	a.loading = e.ReviewID
-	store, seq := a.store, a.switchSeq
-	go func() {
-		r, fingerprint, err := openLiveReviewWithFingerprint(store, e.Path, e.Source)
-		pane := store.preparePane(r)
-		if err == nil {
-			pane.doc, err = store.snapshotDocument(r.Snapshots[r.Current])
-		}
-		a.dispatch(func() {
-			if a.switchSeq != seq || a.loading != e.ReviewID {
-				return
-			}
-			a.loading = ""
-			if err != nil {
-				a.notifyError(err.Error())
-				return
-			}
-			w := a.newWorkspace(pane)
-			w.meta, w.captured = e, fingerprint
-			a.status.Set("")
-			a.show(w, r, pane.seen)
-		})
-	}()
+	a.loadWorkspace(e, !e.IsPR() && !e.Removed)
 }
 
 // show activates w and, unless you left a draft or filter there, opens the
@@ -830,12 +803,11 @@ func (a *Aside) show(w *workspace, latest *Review, seen int) {
 	a.rememberPosition()
 	a.loading = ""
 	a.activate(w)
-	if p := w.writing; p != nil && p.finish != nil {
-		p.finish()
-	}
+	a.finishWrites()
 	if wasStandby {
 		a.status.Set("")
 	}
+	a.showDelivery()
 	if w.files == nil {
 		a.rebuildFiles()
 	} else if w.waitingForText && !w.readingText {
@@ -845,7 +817,7 @@ func (a *Aside) show(w *workspace, latest *Review, seen int) {
 		// layout in which it was built. Reuse both rendered files on return.
 		a.resectionActive(true)
 	}
-	if latest.Revision > w.review.Revision && w.writing == nil && !w.editing.Peek() && !a.hasCharSelection() && !a.selectionDragging() {
+	if latest.Revision > w.review.Revision && w.writing == nil && !w.editing.Peek() && a.canApplyReview(latest) {
 		if latest.IsPR() {
 			w.captured = latest.Snapshots[latest.Current].Head
 		}

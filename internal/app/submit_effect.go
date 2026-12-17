@@ -57,7 +57,12 @@ func (a *Aside) activeSubmitFeedback() *submitFeedback {
 }
 
 func (a *Aside) clearSubmitFeedback() {
-	if a.workspace == nil || a.submit == nil {
+	if a.workspace == nil {
+		return
+	}
+	a.lastSubmit = 0
+	a.delivery = nil
+	if a.submit == nil {
 		return
 	}
 	if a.submit.anim != nil && a.submit.anim.IsRunning() {
@@ -73,6 +78,7 @@ func (a *Aside) startSubmitFeedback(msg, shortMsg string, warning bool) uint64 {
 	a.clearSubmitFeedback()
 	a.submitSeq++
 	seq := a.submitSeq
+	a.lastSubmit = seq
 	w := a.workspace
 	dur := submitFeedbackDuration
 	if a.reducedMotion {
