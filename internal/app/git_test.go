@@ -218,13 +218,14 @@ func TestCaptureWorkingTreeUsesPerStepTimeout(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	require.NoError(t, err)
 	shimDir := t.TempDir()
-	// Both status and diff sleep 200ms (total 400ms > 300ms per-step timeout),
-	// proving each expensive step gets its own budget instead of starving later steps.
+	// Two 600 ms delays exceed a shared 1 s budget. Each step still has
+	// 400 ms for process startup and Git on a busy machine.
+	trace := filepath.Join(shimDir, "delayed")
+	t.Setenv("ASIDE_TEST_DELAYED_GIT", trace)
 	script := fmt.Sprintf(`#!/bin/sh
 case "$*" in
-  *status*--porcelain=v1*|*diff*--find-renames*)
-    sleep 0.2
-    ;;
+  *status*--porcelain=v1*) echo status >> "$ASIDE_TEST_DELAYED_GIT"; sleep 0.6 ;;
+  *diff*--find-renames*) echo diff >> "$ASIDE_TEST_DELAYED_GIT"; sleep 0.6 ;;
 esac
 exec %q "$@"
 `, realGit)
@@ -232,11 +233,14 @@ exec %q "$@"
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	prev := gitCaptureTimeout
-	gitCaptureTimeout = 350 * time.Millisecond
+	gitCaptureTimeout = time.Second
 	t.Cleanup(func() { gitCaptureTimeout = prev })
 
 	snap, fp, err := captureWorkingTreeWithFingerprint(repo)
 	require.NoError(t, err)
+	delayed, err := os.ReadFile(trace)
+	require.NoError(t, err)
+	require.Equal(t, "status\ndiff\n", string(delayed))
 	require.Contains(t, snap.Diff, "Hello, 世界")
 	require.NotEmpty(t, fp)
 }
