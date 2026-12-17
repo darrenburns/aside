@@ -833,12 +833,5 @@ func (a *Aside) show(w *workspace, latest *Review, seen int) {
 		}
 	}
 	a.bump()
-	switch {
-	case w.editing.Peek():
-		t.RequestFocus(editorID)
-	case w.filtering.Peek():
-		t.RequestFocus(filterID)
-	default:
-		t.RequestFocus(viewerScrollID)
-	}
+	t.RequestFocus(a.focusForReview(w.review.ID))
 }

@@ -144,6 +144,9 @@ type ReviewThread struct {
 	// UpdatedBy names who made the latest change, so waiting agents can tell
 	// the user's feedback from their own replies and status updates.
 	UpdatedBy string `json:"updated_by,omitempty"`
+	// FeedbackSession identifies the intended session for the last submitted
+	// user turn. Only its digest is stored, and only locally.
+	FeedbackSession string `json:"feedback_session,omitempty"`
 	// Updated is when the thread last changed. Threads written by earlier
 	// builds lack it; the review's own time stands in for them.
 	Updated time.Time `json:"updated,omitzero"`
@@ -1143,6 +1146,7 @@ func (s ReviewStore) UndoDraftReopen(id, threadID string) (*Review, error) {
 // replies are omitted and unsubmitted reopens remain resolved.
 func submittedThread(thread ReviewThread) ReviewThread {
 	out := thread
+	out.FeedbackSession = ""
 	if len(thread.Messages) > 0 {
 		msgs := make([]ReviewMessage, 0, len(thread.Messages))
 		for _, m := range thread.Messages {
@@ -1184,6 +1188,10 @@ func pendingSubmitCount(r *Review) int {
 }
 
 func (s ReviewStore) Submit(id string) (*Review, error) {
+	return s.submitToSession(id, "")
+}
+
+func (s ReviewStore) submitToSession(id, session string) (*Review, error) {
 	return s.Update(id, nil, func(r *Review) error {
 		nextRev := r.Revision + 1
 		for i := range r.Threads {
@@ -1207,6 +1215,7 @@ func (s ReviewStore) Submit(id string) (*Review, error) {
 			}
 			thread.Submitted = true
 			thread.PendingReopen = false
+			thread.FeedbackSession = sessionRecipient(session)
 			thread.Revision = nextRev
 			thread.UpdatedBy = localUser
 		}
@@ -1267,9 +1276,14 @@ func (s ReviewStore) updateDraft(id, threadID string, original []ReviewMessage, 
 }
 
 func feedbackThreads(r *Review, after int) []ReviewThread {
+	return sessionFeedback(r, after, "")
+}
+
+func sessionFeedback(r *Review, after int, session string) []ReviewThread {
+	recipient := sessionRecipient(session)
 	threads := []ReviewThread{}
 	for _, thread := range r.Threads {
-		if !thread.Submitted {
+		if !thread.Submitted || !thread.forRecipient(recipient) {
 			continue
 		}
 		visible := submittedThread(thread)

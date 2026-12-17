@@ -150,7 +150,16 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		add("Previous PR in review set", "P", func() { a.stepPR(-1) })
 		add("Next PR in review set", "N", func() { a.stepPR(1) })
 	}
-	if a.host != nil {
+	if a.host != nil && a.host.Name() == "none" {
+		items = append(items, t.CommandPaletteItem{Label: "Agent sessions…", FilterText: "Agent sessions pair with agent switch", Action: a.openAgentSessions})
+		if a.session != "" {
+			add("Disconnect agent session "+shortSessionID(a.session), "", func() {
+				a.setAgentSession("")
+				a.bump()
+				a.notifyInfo("Ready for another agent")
+			})
+		}
+	} else if a.host != nil {
 		items = append(items, t.CommandPaletteItem{Label: "Pair with agent…", Action: a.openPairPicker})
 	}
 	if a.review.IsPR() {

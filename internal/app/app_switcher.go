@@ -29,14 +29,33 @@ func (a *Aside) openSwitcher() {
 	case a.scanRequests <- struct{}{}:
 	default:
 	}
-	if a.worktreesLoaded && len(a.worktrees) == 0 && len(a.reviewSet) == 0 {
+	plain := a.host != nil && a.host.Name() == "none"
+	if !plain && a.worktreesLoaded && len(a.worktrees) == 0 && len(a.reviewSet) == 0 {
 		a.notifyInfo("No saved reviews or known repos yet — run aside in a repo or with --pr <url>")
 		return
 	}
 	a.switcher.SetItems(a.switcherItems())
 	a.switcher.CurrentLevel().FilterState.Mode.Set(t.FilterFuzzy)
 	a.switcher.Open()
+	if plain {
+		a.loadRecentSessions()
+	}
 }
+
+// A closing palette restores focus after the action. Give it the same
+// destination as show, including an editor or filter in a cached workspace.
+func (a *Aside) focusForReview(id string) string {
+	if w := a.workspaces[id]; w != nil {
+		if w.editing.Peek() {
+			return editorID
+		}
+		if w.filtering.Peek() {
+			return filterID
+		}
+	}
+	return viewerScrollID
+}
+
 func (a *Aside) switcherItems() []t.CommandPaletteItem {
 	items := make([]t.CommandPaletteItem, 0, len(a.worktrees))
 	add := func(e worktreeEntry) {
@@ -52,26 +71,43 @@ func (a *Aside) switcherItems() []t.CommandPaletteItem {
 			Current: len(a.reviewSet) > 1 && e.ReviewID == a.review.ID,
 			Label:   singleLine(label), FilterText: singleLine(filter), Data: e,
 			Action: func() {
-				focus := viewerScrollID
-				if w := a.workspaces[e.ReviewID]; w != nil {
-					if w.editing.Peek() {
-						focus = editorID
-					} else if w.filtering.Peek() {
-						focus = filterID
-					}
-				}
-				a.switcher.SetNextFocusIDOnClose(focus)
+				a.switcher.SetNextFocusIDOnClose(a.focusForReview(e.ReviewID))
 				a.switcher.Close()
 				a.switchWorktree(e)
 			},
 		})
 	}
-	grouped := len(a.reviewSet) > 1
+	grouped := len(a.reviewSet) > 1 || (a.session != "" && len(a.reviewSet) > 0)
+	addSessions := func() {
+		count := 0
+		for _, entry := range a.recentSessions {
+			if entry.ID == a.session {
+				continue
+			}
+			if count == 0 {
+				items = append(items, t.CommandPaletteItem{Divider: sessionsTitle})
+			}
+			items = append(items, sessionItem(entry, func() {
+				a.switcher.SetNextFocusIDOnClose(a.focusForReview(entry.focus(a.sessionPositions[entry.ID])))
+				a.switcher.Close()
+				a.attachSession(entry.ID)
+			}))
+			count++
+			if count == 3 {
+				break
+			}
+		}
+	}
 	if grouped {
-		items = append(items, t.CommandPaletteItem{Divider: "Review set"})
+		label := "Review set"
+		if a.session != "" {
+			label += " · " + shortSessionID(a.session)
+		}
+		items = append(items, t.CommandPaletteItem{Divider: label})
 		for _, e := range a.setEntries() {
 			add(e)
 		}
+		addSessions()
 		for _, pr := range []bool{true, false} {
 			started := false
 			for _, e := range a.worktrees {
@@ -100,6 +136,7 @@ func (a *Aside) switcherItems() []t.CommandPaletteItem {
 		if !found && len(a.reviewSet) == 1 {
 			add(a.reviewSet[0])
 		}
+		addSessions()
 	}
 	if len(items) == 0 {
 		label := "Discovering reviews…"
@@ -135,6 +172,9 @@ func (a *Aside) renderSwitcherItem(theme t.ThemeData) func(t.CommandPaletteItem,
 		}
 		if item.Disabled {
 			return t.Text{Content: " " + item.Label, Style: t.Style{ForegroundColor: theme.TextMuted}}
+		}
+		if session, ok := item.Data.(agentSession); ok {
+			return a.sessionRow(theme, session, item, active, match)
 		}
 		e, _ := item.Data.(worktreeEntry)
 		e.PR = a.prStatus(e.ReviewID, e.PR)

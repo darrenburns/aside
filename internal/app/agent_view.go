@@ -200,12 +200,16 @@ func resolveReviewID(store ReviewStore, repo, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return newestReviewID(reviews, "")
+}
+
+func newestReviewID(reviews []*Review, session string) (string, error) {
 	var best *Review
 	var bestAt time.Time
 	bestPending := false
 	for _, r := range reviews {
 		at, pending := r.Updated, false
-		for _, thread := range userFeedback(r, 0) {
+		for _, thread := range userFeedbackFor(r, 0, session) {
 			updated := thread.Updated
 			if updated.IsZero() {
 				updated = r.Updated

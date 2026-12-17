@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,9 +41,25 @@ func (thread ReviewThread) lastActor() string {
 // agents since a revision: new threads, replies, and reopened threads. Changes
 // made by agents themselves are never feedback, so an agent cannot wake itself.
 func userFeedback(r *Review, since int) []ReviewThread {
+	return userFeedbackFor(r, since, "")
+}
+
+func sessionRecipient(session string) string {
+	if session == "" {
+		return ""
+	}
+	return digest("session:" + session)
+}
+
+func (thread ReviewThread) forRecipient(recipient string) bool {
+	return recipient == "" || thread.FeedbackSession == "" || thread.FeedbackSession == recipient
+}
+
+func userFeedbackFor(r *Review, since int, session string) []ReviewThread {
+	recipient := sessionRecipient(session)
 	threads := []ReviewThread{}
 	for _, thread := range r.Threads {
-		if !thread.Submitted {
+		if !thread.Submitted || !thread.forRecipient(recipient) {
 			continue
 		}
 		visible := submittedThread(thread)
@@ -55,6 +72,13 @@ func userFeedback(r *Review, since int) []ReviewThread {
 
 func (s ReviewStore) waitersDir() string { return filepath.Join(s.Dir, "ui", "waiters") }
 
+func waiterID(id, session string) string {
+	if session == "" {
+		return id
+	}
+	return digest("wait:" + id + ":" + session)
+}
+
 func (s ReviewStore) registerWaiter(id string) func() {
 	if s.Dir == "" || !reviewIDPattern.MatchString(id) {
 		return func() {}
@@ -63,9 +87,18 @@ func (s ReviewStore) registerWaiter(id string) func() {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return func() {}
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%s-%d.pid", id, os.Getpid()))
-	_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0600)
-	return func() { _ = os.Remove(path) }
+	// Concurrent MCP waits can share both a process and a review.
+	f, err := os.CreateTemp(dir, id+"-*")
+	if err != nil {
+		return func() {}
+	}
+	name := f.Name() + ".pid"
+	_, err = f.WriteString(strconv.Itoa(os.Getpid()))
+	if closeErr := f.Close(); err != nil || closeErr != nil || os.Rename(f.Name(), name) != nil {
+		_ = os.Remove(f.Name())
+		return func() {}
+	}
+	return func() { _ = os.Remove(name) }
 }
 
 // HasActiveWaiter reports whether a live `aside review wait` or MCP `aside_wait`
@@ -104,56 +137,143 @@ func (s ReviewStore) HasActiveWaiter(reviewID string) bool {
 	return active
 }
 
-func readUserFeedback(store ReviewStore, repo, id string, since int) (FeedbackResult, error) {
+// A session watch follows changes to the saved set. Check file identities
+// between writes. Neither polling nor an unchanged session runs Git.
+type feedbackWatch struct {
+	seen       os.FileInfo
+	unregister func()
+}
+
+func (w *feedbackWatch) close() {
+	if w.unregister != nil {
+		w.unregister()
+		w.unregister = nil
+	}
+}
+
+// Revalidate the checkout on every replacement. A mixed-repository set
+// can have members this particular CLI or MCP request cannot access.
+func (w *feedbackWatch) check(store ReviewStore, repo, id string, req ReviewRequest) (FeedbackResult, error) {
+	path, err := store.path(id)
+	if err != nil {
+		return FeedbackResult{}, err
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return FeedbackResult{}, fmt.Errorf("review not found: %s", id)
+	}
+	if err != nil || !reviewFileChanged(w.seen, info) {
+		return FeedbackResult{}, err
+	}
+	w.seen = info
 	r, err := store.Read(id)
 	if errors.Is(err, os.ErrNotExist) {
+		// The review can disappear after Stat but before Read.
 		return FeedbackResult{}, fmt.Errorf("review not found: %s", id)
 	}
 	if err != nil {
 		return FeedbackResult{}, err
 	}
 	if !reviewAccessibleFrom(r, repo) {
-		return FeedbackResult{}, errors.New("review belongs to a different repository")
+		w.close()
+		if req.ID != "" {
+			return FeedbackResult{}, errors.New("review belongs to a different repository")
+		}
+		return FeedbackResult{}, nil
 	}
-	result := FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: userFeedback(r, since)}
+	if w.unregister == nil {
+		w.unregister = store.registerWaiter(waiterID(id, req.Session))
+	}
+	result := FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: userFeedbackFor(r, req.Since, req.Session)}
 	if len(result.Threads) > 0 {
 		result.Markdown = feedbackMarkdownFor(r, result.Threads)
 	}
 	return result, nil
 }
 
-// waitForFeedback blocks until userFeedback is non-empty or ctx ends. Writers
-// replace the review file atomically, so polling its identity is enough to
-// notice every committed change without reading partial data.
 func waitForFeedback(ctx context.Context, store ReviewStore, repo, id string, since int, poll time.Duration) (FeedbackResult, error) {
-	if since < 0 {
+	return waitForRequest(ctx, store, repo, ReviewRequest{ID: id, Since: since}, poll)
+}
+
+func waitForRequest(ctx context.Context, store ReviewStore, repo string, req ReviewRequest, poll time.Duration) (FeedbackResult, error) {
+	if req.Since < 0 {
 		return FeedbackResult{}, errors.New("since must be nonnegative")
 	}
-	path, err := store.path(id)
-	if err != nil {
+	if err := req.useSession(store); err != nil {
 		return FeedbackResult{}, err
 	}
-	unregister := store.registerWaiter(id)
-	defer unregister()
-	var seen os.FileInfo
-	for {
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return FeedbackResult{}, fmt.Errorf("review not found: %s", id)
-		}
+	if req.ID == "" && req.Session == "" {
+		id, err := resolveReviewID(store, repo, "")
 		if err != nil {
 			return FeedbackResult{}, err
 		}
-		if reviewFileChanged(seen, info) {
-			seen = info
-			result, err := readUserFeedback(store, repo, id, since)
+		req.ID = id
+	}
+	if req.ID == "" && req.Since != 0 {
+		return FeedbackResult{}, errors.New("pass id with since: each review has its own revision cursor")
+	}
+	ids := []string{req.ID}
+	watches := map[string]*feedbackWatch{}
+	defer func() {
+		for _, w := range watches {
+			w.close()
+		}
+	}()
+	var last FeedbackResult
+	var sessionInfo os.FileInfo
+	var stopped error
+	for {
+		if req.ID == "" {
+			info, err := os.Stat(store.sessionPath(req.Session))
+			if errors.Is(err, os.ErrNotExist) {
+				return FeedbackResult{}, errors.New("unknown agent session: show a review first")
+			}
+			if err != nil {
+				return FeedbackResult{}, err
+			}
+			if reviewFileChanged(sessionInfo, info) {
+				entry, err := store.loadSession(req.Session)
+				if err != nil {
+					return FeedbackResult{}, err
+				}
+				sessionInfo, ids = info, entry.reviewIDs()
+				for id, w := range watches {
+					if !slices.Contains(ids, id) {
+						w.close()
+						delete(watches, id)
+					}
+				}
+			}
+		}
+		accessible := false
+		for _, id := range ids {
+			w := watches[id]
+			if w == nil {
+				w = &feedbackWatch{}
+				watches[id] = w
+			}
+			result, err := w.check(store, repo, id, req)
 			if err != nil || len(result.Threads) > 0 {
 				return result, err
 			}
+			if req.ID != "" && result.ID != "" {
+				last = result
+			}
+			accessible = accessible || w.unregister != nil
+		}
+		if !accessible {
+			return FeedbackResult{}, errors.New("this session has no reviews in this repository")
+		}
+		if stopped != nil {
+			if req.ID == "" {
+				last = FeedbackResult{Threads: []ReviewThread{}}
+			}
+			return last, stopped
 		}
 		select {
 		case <-ctx.Done():
-			return FeedbackResult{}, ctx.Err()
+			// Check once more for a submission between the last poll and the deadline.
+			stopped = ctx.Err()
 		case <-time.After(poll):
 		}
 	}
@@ -182,7 +302,7 @@ func runWaitCLI(store ReviewStore, repo string, req ReviewRequest, timeout time.
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	result, err := waitForFeedback(ctx, store, repo, req.ID, req.Since, 250*time.Millisecond)
+	result, err := waitForRequest(ctx, store, repo, req, 250*time.Millisecond)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return exitError{2, fmt.Errorf("no new feedback within %s; run the command again to keep waiting", timeout)}

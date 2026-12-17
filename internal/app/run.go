@@ -94,12 +94,13 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	all := flags.Bool("all-files", false, "show all tracked and unignored files")
 	openUnread := flags.Bool("open-unread", true, "without --repo, start in the review with the newest unread agent comment")
 	statusInterval := flags.String(flagNameGitStatusInterval, defaultGitStatusInterval.String(), "minimum time between background git status checks of the active checkout (0 disables polling)")
+	session := flags.String("session", os.Getenv("ASIDE_SESSION"), "open an agent session by ID or reserve this pane for it")
 	instanceID := flags.String("instance", "", "name this Aside UI instance for control socket targeting (defaults to $ASIDE_INSTANCE or pid)")
 	ownerEndpoint := flags.String("owner", "", "terminal endpoint of the agent that owns this Aside instance")
 	ownerHost := flags.String("owner-host", "", "terminal host name for --owner")
 	showVersion := flags.Bool("version", false, "print version")
 	flags.Usage = func() {
-		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n       aside setup  (install or update the Claude Code skill)\n\nKeys: ctrl+p commands, ctrl+t switch, P/N previous/next PR in set, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
+		fmt.Fprintln(errOut, "Aside — a read-only diff browser with inline review feedback.\n\nUsage: aside [--session ID] [options]\n       aside show [--id review | --pr num/url | --repo path] [options]\n       aside review <open|list|read|publish|feedback|wait|reply|status> [options]\n       aside mcp [--repo path]\n       aside setup  (install or update the Claude Code skill)\n\nKeys: ctrl+p commands, ctrl+t switch, P/N previous/next PR in set, ctrl+r refresh, ctrl+o jump, t themes, j/k hunks, enter line cursor, c/C comment (lines/file),\n      f submit/copy feedback, [/] comments, e reply or edit a draft,\n      x resolve or discard a draft, v layout, w wrap, b sidebar, i intraline,\n      y copy code/path, m seen, M clear seen, / filter, a all/changed files,\n      z whole file, s compare with the previous snapshot, q quit.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -114,6 +115,15 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if *showVersion {
 		fmt.Fprintf(out, "Aside %s\n", version)
 		return nil
+	}
+	if *session != "" && !sessionPattern.MatchString(*session) {
+		return errors.New("invalid agent session ID")
+	}
+	if *instanceID == "" {
+		*instanceID = os.Getenv("ASIDE_INSTANCE")
+	}
+	if *instanceID != "" && !instanceIDPattern.MatchString(*instanceID) {
+		return errors.New("invalid Aside instance name")
 	}
 	cfg, err := loadStartupConfig(xdg.ConfigHome, *config, *noConfig)
 	if err != nil {
@@ -158,10 +168,41 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	refreshCachedPR := false
 	standbyStart := false
 	scanner := newWorktreeScanner(store, nil)
-	if *reviewID != "" {
+	host := resolveTerminalHost(cfg.hostConfig())
+	var pending []agentSession
+	if *reviewID == "" && pr == "" && *base == "" && (*session != "" || !explicit["repo"]) && !explicit["head"] {
+		if *session == "" && host.Name() == "none" && *instanceID == "" {
+			pending = store.pendingSessions(*repo)
+			if len(pending) == 1 {
+				*session = pending[0].ID
+			}
+		}
+		if *session != "" {
+			saved, loadErr := store.loadSession(*session)
+			if loadErr == nil {
+				*reviewID = saved.ReviewID
+				*savedSet = strings.Join(saved.ReviewSet, ",")
+			} else if !errors.Is(loadErr, os.ErrNotExist) {
+				return loadErr
+			}
+		}
+	}
+	if *session != "" && host.Name() == "none" {
+		if pane := sessionPane(context.Background(), *session, "", listControlInstances(store)); pane != "" {
+			return fmt.Errorf("session is already open in Aside instance %q", pane)
+		}
+	}
+	if len(pending) > 1 {
+		review = standbyReview()
+		standbyStart = true
+	} else if *reviewID != "" {
 		review, err = store.Read(*reviewID)
 		if err == nil && *savedSet != "" {
-			set, err = readSet(store, review, strings.Split(*savedSet, ","))
+			if *session != "" {
+				set, err = store.sessionSet(review, strings.Split(*savedSet, ","))
+			} else {
+				set, err = readSet(store, review, strings.Split(*savedSet, ","))
+			}
 		}
 	} else if len(refs) > 1 {
 		set, err = captureSet(store, *repo, refs)
@@ -174,7 +215,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 			scanner.seeds = append(scanner.seeds, root)
 		}
 		// Inside a repo with nothing named, start where an agent is waiting on you.
-		if rootErr == nil && values.OpenUnread && !explicit["repo"] && *base == "" && pr == "" {
+		if rootErr == nil && *session == "" && values.OpenUnread && !explicit["repo"] && *base == "" && pr == "" {
 			review, fingerprint, jumped = scanner.openNewestUnread()
 		}
 		if review == nil && pr != "" && *base == "" {
@@ -212,19 +253,17 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if resolvedCfg := resolveStartupConfigPath(xdg.ConfigHome, *config, false); resolvedCfg.Path != "" {
 		app.configPath = resolvedCfg.Path
 	}
-	if standbyStart {
+	if standbyStart && len(pending) < 2 {
 		app.openSwitcherOnReady = true
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	app.hostCfg = cfg.hostConfig()
-	app.host = resolveTerminalHost(app.hostCfg)
+	app.host = host
+	app.session = *session
+	app.sessionReviewID = review.ID
 	app.autoApplyUpdates = cfg.autoApplyUpdatesEnabled()
-	instID := *instanceID
-	if instID == "" {
-		instID = os.Getenv("ASIDE_INSTANCE")
-	}
-	app.instanceID = sanitizeInstanceID(instID)
+	app.instanceID = sanitizeInstanceID(*instanceID)
 	if ep, ok := app.host.Self(); ok {
 		app.selfEndpoint = HostEndpoint{Host: app.host.Name(), Endpoint: ep}
 	}
@@ -263,6 +302,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 			}
 		}
 		app.WatchControl(ctx)
+		if len(pending) > 1 {
+			app.openPalette()
+			app.showSessionChoices(pending)
+		}
 		app.Watch(ctx)
 		app.watchPRStatus(ctx)
 		app.WatchWorktrees(ctx, scanner, pollInterval)
@@ -298,7 +341,8 @@ type ReviewRequest struct {
 	Show     bool   `json:"show,omitempty" jsonschema:"open: pull this review up in Aside's UI (reuses a paired pane or spawns one to the right)"`
 	Focus    bool   `json:"focus,omitempty" jsonschema:"open with show: focus the Aside pane after showing"`
 	NewPane  bool   `json:"new_pane,omitempty" jsonschema:"open with show: spawn a new Aside pane instead of reusing an existing one"`
-	Instance string `json:"instance,omitempty" jsonschema:"open with show: target a specific named Aside instance"`
+	Instance string `json:"instance,omitempty" jsonschema:"open with show: require this running Aside instance"`
+	Session  string `json:"session,omitempty" jsonschema:"stable agent conversation ID for show, read, feedback or wait. Without id, wait follows the session's review set in this repository."`
 	Takeover bool   `json:"takeover,omitempty" jsonschema:"open with show: claim pane ownership and switch immediately"`
 }
 
@@ -318,7 +362,7 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 	}
 	switch operation {
 	case "open":
-		opts := ShowOptions{Instance: input.Instance, Focus: input.Focus, NewPane: input.NewPane, Takeover: input.Takeover, HostConfig: loadHostConfig(xdg.ConfigHome)}
+		opts := ShowOptions{checkout: repo, Session: input.Session, Instance: input.Instance, Focus: input.Focus, NewPane: input.NewPane, Takeover: input.Takeover, HostConfig: loadHostConfig(xdg.ConfigHome)}
 		if input.PRs != nil {
 			if input.PR != "" || input.Base != "" || (input.Head != "" && input.Head != "HEAD") {
 				return nil, errors.New("pass prs without pr, base or head")
@@ -363,11 +407,9 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		}
 		return summarizeReviews(reviews), nil
 	case "read", "feedback":
-		id, err := resolveReviewID(store, repo, input.ID)
-		if err != nil {
+		if err := input.selectReview(store, repo); err != nil {
 			return nil, err
 		}
-		input.ID = id
 	case "publish", "reply", "status":
 		if operation == "status" && input.Status == "resolved" {
 			return nil, errors.New("only users can resolve threads in Aside. Mark the thread addressed for verification")
@@ -410,7 +452,7 @@ func reviewOperation(store ReviewStore, repo, operation string, input ReviewRequ
 		if input.Since < 0 {
 			return nil, fmt.Errorf("since must be nonnegative")
 		}
-		threads := feedbackThreads(r, input.Since)
+		threads := sessionFeedback(r, input.Since, input.Session)
 		return FeedbackResult{ID: r.ID, Revision: r.Revision, Threads: threads, Markdown: feedbackMarkdownFor(r, threads)}, nil
 	case "publish":
 		r, err = store.PublishWalkthrough(input.ID, input.Author, input.Walkthrough, input.Annotations, true)
@@ -463,7 +505,8 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	flags.BoolVar(&req.Show, "show", false, "open: pull this review up in Aside's UI")
 	flags.BoolVar(&req.Focus, "focus", false, "open --show: focus the Aside pane after showing")
 	flags.BoolVar(&req.NewPane, "new-pane", false, "open --show: spawn a new Aside pane instead of reusing one")
-	flags.StringVar(&req.Instance, "instance", "", "open --show: target a specific named Aside instance")
+	flags.StringVar(&req.Instance, "instance", "", "open --show: require this running Aside instance")
+	flags.StringVar(&req.Session, "session", "", "agent session ID for open --show, read, feedback or wait")
 	flags.BoolVar(&req.Takeover, "takeover", false, "open --show: claim pane ownership and switch immediately")
 	timeout := flags.Duration("timeout", 30*time.Minute, "wait: give up after this long (0 waits indefinitely)")
 	repo := flags.String("repo", ".", "repository")
@@ -532,6 +575,8 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 		if !repoExplicit {
 			if op == "open" && (isPRURL(req.PR) || allPRURLs(req.PRs)) {
 				allowNoRepo = true
+			} else if req.Session != "" && req.ID == "" && (op == "read" || op == "feedback" || op == "wait") {
+				allowNoRepo = true
 			} else if req.ID != "" && op != "open" && op != "list" {
 				if existing, readErr := store.Read(req.ID); readErr == nil && existing.IsPR() && existing.Repo == "" {
 					allowNoRepo = true
@@ -547,26 +592,17 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 		return fmt.Errorf("since must be nonnegative")
 	}
 	if op == "wait" {
-		if req.ID, err = resolveReviewID(store, root, req.ID); err != nil {
-			return err
-		}
 		return runWaitCLI(store, root, req, *timeout, *format, out)
 	}
 	if *format == "markdown" {
 		if op != "feedback" {
 			return fmt.Errorf("markdown is only available for feedback and wait")
 		}
-		if req.ID, err = resolveReviewID(store, root, req.ID); err != nil {
-			return err
-		}
-		r, err := store.Read(req.ID)
+		result, err := reviewOperation(store, root, op, req)
 		if err != nil {
 			return err
 		}
-		if !reviewAccessibleFrom(r, root) {
-			return fmt.Errorf("review belongs to a different repository")
-		}
-		_, err = fmt.Fprint(out, feedbackMarkdown(r, req.Since))
+		_, err = fmt.Fprint(out, result.(FeedbackResult).Markdown)
 		return err
 	}
 	if *format != "json" {
@@ -590,7 +626,8 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 	base := flags.String("base", "", "base ref")
 	head := flags.String("head", "HEAD", "head ref")
 	repo := flags.String("repo", ".", "repository")
-	instance := flags.String("instance", "", "target a specific named Aside instance")
+	session := flags.String("session", "", "agent session ID (defaults to ASIDE_SESSION, CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID)")
+	instance := flags.String("instance", "", "require this running Aside instance")
 	focus := flags.Bool("focus", false, "focus the Aside pane after showing")
 	newPane := flags.Bool("new-pane", false, "spawn a new Aside pane instead of reusing an existing one")
 	force := flags.Bool("force", false, "switch immediately even if another open PR is on screen")
@@ -612,6 +649,7 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 	}
 	var r *Review
 	var set []string
+	var checkout string
 	if len(refs) > 0 && (*reviewID != "" || *base != "" || *head != "HEAD") {
 		return errors.New("pass --pr without --id, --base or --head")
 	}
@@ -632,6 +670,7 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 			}
 			root = ""
 		}
+		checkout = root
 		if len(refs) == 1 {
 			r, err = openReview(store, root, "", "", refs[0])
 		} else {
@@ -653,7 +692,9 @@ func runShowCLI(store ReviewStore, args []string, out, errOut io.Writer) error {
 		return err
 	}
 	res := showReviewInUI(context.Background(), store, r, ShowOptions{
+		checkout:   checkout,
 		ReviewSet:  set,
+		Session:    *session,
 		Instance:   *instance,
 		Focus:      *focus,
 		NewPane:    *newPane,

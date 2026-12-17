@@ -152,6 +152,10 @@ type Aside struct {
 	hostCfg          hostConfig
 	host             TerminalHost
 	instanceID       string
+	session          string
+	sessionReviewID  string
+	sessionPositions map[string]string
+	recentSessions   []agentSession
 	selfEndpoint     HostEndpoint
 	owner            HostEndpoint
 	incoming         []incomingReview
@@ -520,11 +524,13 @@ func (a *Aside) syncControlInfo() {
 		}
 	}
 	reviewID := a.review.ID
+	session := a.session
 	ownerHost := a.owner.Host
 	ownerEndpoint := a.owner.Endpoint
 	server := a.control
 	a.enqueue(&a.registry, func() {
 		server.Update(func(info *instanceInfo) {
+			info.Session = session
 			info.ActiveReviewID = reviewID
 			if info.Repo != repo || commonDir != "" {
 				info.GitCommonDir = commonDir
@@ -554,6 +560,7 @@ func (a *Aside) WatchControl(ctx context.Context) {
 	}
 	info := instanceInfo{
 		InstanceID:     a.instanceID,
+		Session:        a.session,
 		Host:           a.selfEndpoint.Host,
 		Endpoint:       a.selfEndpoint.Endpoint,
 		OwnerHost:      a.owner.Host,
@@ -563,33 +570,14 @@ func (a *Aside) WatchControl(ctx context.Context) {
 		GitCommonDir:   commonDir,
 	}
 	handle := func(req controlRequest) controlResponse {
-		if !a.async() {
-			return a.handleControlRequest(req)
-		}
-		deadline := time.Now().Add(2 * time.Second)
-		pane, set, err := a.store.prepareControl(req, a.watched.Load())
-		if err != nil {
-			return controlResponse{Error: err.Error()}
-		}
-		done := make(chan controlResponse, 1)
-		a.dispatch(func() {
-			if ctx.Err() != nil || time.Now().After(deadline) {
-				return
-			}
-			done <- a.applyControlRequest(req, pane, set)
-		})
-		select {
-		case resp := <-done:
-			return resp
-		case <-ctx.Done():
-			return controlResponse{OK: false, Error: "aside is closing"}
-		case <-time.After(time.Until(deadline)):
-			return controlResponse{OK: false, Error: "aside UI busy"}
-		}
+		return a.dispatchControl(ctx, req)
 	}
 	a.enqueue(&a.registry, func() {
-		srv, err := startControlServer(ctx, a.store, info, handle)
+		srv, err := a.store.registerUI(ctx, info, handle)
 		if err != nil {
+			a.dispatch(func() {
+				a.notifyError("Cannot receive reviews: " + err.Error())
+			})
 			return
 		}
 		a.dispatch(func() {
@@ -601,6 +589,41 @@ func (a *Aside) WatchControl(ctx context.Context) {
 			a.syncControlInfo()
 		})
 	})
+}
+
+// Both a socket request and an explicit session switch load their data on
+// the caller's worker. Only pane state and ownership need the UI thread.
+func (a *Aside) dispatchControl(ctx context.Context, req controlRequest) controlResponse {
+	if !a.async() {
+		return a.handleControlRequest(req)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	pane, set, err := a.store.prepareControl(req, a.watched.Load())
+	if err != nil {
+		return controlResponse{Error: err.Error()}
+	}
+	done := make(chan controlResponse, 1)
+	a.dispatch(func() {
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return
+		}
+		previous := a.session
+		resp := a.applyControlRequest(req, pane, set)
+		if previous != a.session {
+			// Publish a claim before acknowledging it to a second caller.
+			a.enqueue(&a.registry, func() { done <- resp })
+		} else {
+			done <- resp
+		}
+	})
+	select {
+	case resp := <-done:
+		return resp
+	case <-ctx.Done():
+		return controlResponse{OK: false, Error: "aside is closing"}
+	case <-time.After(time.Until(deadline)):
+		return controlResponse{OK: false, Error: "aside UI busy"}
+	}
 }
 
 // promptFocused reports whether a text prompt (the file filter, find in file,
@@ -652,10 +675,29 @@ func (a *Aside) setOwner(owner HostEndpoint) {
 		return
 	}
 	if !a.owner.Empty() && owner != a.owner {
+		a.session = ""
+		a.sessionReviewID = ""
 		a.reviewSet = nil
 		a.incoming = nil
 	}
 	a.owner = owner
+	a.syncControlInfo()
+}
+
+func (a *Aside) setAgentSession(id string) {
+	if a.session == id {
+		return
+	}
+	if a.session != "" && a.memberIndex(a.review.ID) >= 0 {
+		if a.sessionPositions == nil {
+			a.sessionPositions = make(map[string]string)
+		}
+		a.sessionPositions[a.session] = a.review.ID
+	}
+	a.session = id
+	a.sessionReviewID = ""
+	a.reviewSet = nil
+	a.incoming = nil
 	a.syncControlInfo()
 }
 
@@ -679,11 +721,18 @@ func (a *Aside) applyControlRequest(req controlRequest, pane paneReview, set []*
 	case "show":
 		r := pane.review
 		caller := HostEndpoint{Host: req.CallerHost, Endpoint: req.CallerEndpoint}
+		// Registry records are hints. Two agents can have discovered the
+		// very same free pane, so decide ownership here on the UI thread.
+		if a.session != "" && a.session != req.Session && !req.Takeover {
+			return controlResponse{SessionConflict: true, Error: "pane belongs to another agent session"}
+		}
 		if req.Takeover && caller.Endpoint != "" {
 			a.setOwner(caller)
 		} else if r.IsPR() && !caller.Empty() && !a.owner.Empty() && caller != a.owner {
 			return controlResponse{Error: "pane is paired with another agent"}
 		}
+		a.setAgentSession(req.Session)
+		a.sessionReviewID = r.ID
 		if len(set) > 0 {
 			a.replaceSet(set)
 			a.incoming = nil
@@ -707,7 +756,7 @@ func (a *Aside) applyControlRequest(req controlRequest, pane paneReview, set []*
 			a.bump()
 			return controlResponse{OK: true, Action: "already_open", ReviewID: r.ID}
 		}
-		if !req.Force && (a.isComposingOrSelecting() || a.isReadingOpenPR()) {
+		if !req.fromPicker && (a.isComposingOrSelecting() || (!req.Force && a.isReadingOpenPR())) {
 			a.queueIncoming(r)
 			a.bump()
 			return controlResponse{OK: true, Action: "queued", ReviewID: r.ID}
@@ -1905,11 +1954,17 @@ type wakeTarget struct {
 	host                TerminalHost
 	owner, selfEndpoint HostEndpoint
 	instanceID          string
+	session             string
 }
 
 // Bind the recipient on the writer before a slow helper or a later pairing
 // can change who owns the submitted review.
 func (a wakeTarget) forReview(id string) wakeTarget {
+	// A review can be open in several agent sessions. A per-review host
+	// binding from another pane must not redirect a session's submit.
+	if a.session != "" {
+		return a
+	}
 	bindings := a.store.LoadBindings()
 	if ep, ok := bindings.ownerForReview(id); ok {
 		a.owner = ep

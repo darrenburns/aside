@@ -220,6 +220,12 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 	if !a.palette.Visible.Get() && !a.switcher.Visible.Get() {
 		jumpState = a.jump
 	}
+	menu := t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette}
+	if level := a.palette.CurrentLevel(); a.paletteNested.Get() && level != nil && level.Title == sessionsTitle {
+		menu.RenderItem = a.renderSwitcherItem(theme)
+		menu.Style.Width = t.Cells(switcherWidth)
+		menu.Placeholder = "Find a session…  Enter or double-click to open"
+	}
 	footer := []t.Widget{asideStatusBar{app: a}}
 	return t.Jumper{
 		State:      jumpState,
@@ -229,7 +235,7 @@ func (a *Aside) Build(ctx t.BuildContext) t.Widget {
 		Child: asideRoot{Stack: t.Stack{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1), BackgroundColor: theme.Background}, Children: []t.Widget{
 			t.Dock{Style: t.Style{Width: t.Flex(1), Height: t.Flex(1)}, Top: []t.Widget{a.buildHeader(theme)}, Bottom: footer, Body: body},
 			t.Toasts{ID: "aside-toasts", State: a.toasts, Position: t.FloatPositionBottomRight, Width: toastWidth},
-			t.CommandPalette{ID: paletteID, State: a.palette, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), OnCursorChange: a.previewTheme, OnDismiss: a.dismissPalette},
+			menu,
 			t.CommandPalette{ID: switcherID, State: a.switcher, Position: t.FloatPositionTopCenter, Offset: t.Offset{Y: 1}, BackdropColor: t.Black.WithAlpha(.05), Placeholder: "Switch PR, branch, or worktree…", RenderItem: a.renderSwitcherItem(theme), Style: t.Style{Width: t.Cells(switcherWidth)}},
 		}}, app: a, pulseTarget: pulseTarget},
 	}
@@ -312,6 +318,21 @@ func (a *Aside) buildHeader(theme t.ThemeData) t.Widget {
 	tw := a.termWidth.Get()
 	narrow := tw > 0 && tw < 76
 	alerts := a.prHeader(theme, tw)
+	if a.host != nil && a.host.Name() == "none" && a.session != "" && tw >= 88 && len(a.incoming) == 0 && a.compareFrom == "" {
+		session := t.Text{
+			ID: "aside-session", Content: "Session " + shortSessionID(a.session) + " ▾",
+			Style: t.Style{ForegroundColor: theme.TextMuted, Pointer: t.PointerPointer, Padding: t.EdgeInsetsXY(1, 0)},
+			Click: func(t.MouseEvent) {
+				if a.editing.Peek() {
+					a.openSwitcher()
+					return
+				}
+				a.openPalette()
+				a.openAgentSessions()
+			},
+		}
+		alerts = append([]t.Widget{session}, alerts...)
+	}
 	// Compare scope lives in the sidebar while visible, and hands off to the
 	// header only when the sidebar is collapsed.
 	if a.compareFrom != "" && !a.sidebarVisible.Get() && !a.standby() {

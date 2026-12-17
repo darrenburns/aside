@@ -40,10 +40,10 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 			// A waiter may exit immediately after publication, before a slow
 			// clipboard helper finishes. Check both sides of the write.
 			target = target.forReview(source.ID)
-			waiting = store.HasActiveWaiter(source.ID)
-			submitted, submitErr = store.Submit(source.ID)
+			waiting = target.hasWaiter(source.ID)
+			submitted, submitErr = store.submitToSession(source.ID, target.session)
 			if submitErr == nil {
-				waiting = waiting || store.HasActiveWaiter(source.ID)
+				waiting = waiting || target.hasWaiter(source.ID)
 				writes++
 				a.updateUIState(source.ID, func(st *reviewUIState) { st.LastReviewedSnapshot = displayed.Current })
 			}
@@ -106,7 +106,15 @@ func (a *Aside) writeFeedback(save func() (*Review, error), submit bool, saved f
 }
 
 func (a *Aside) wakeTarget() wakeTarget {
-	return wakeTarget{store: a.store, hostCfg: a.hostCfg, host: a.host, owner: a.owner, selfEndpoint: a.selfEndpoint, instanceID: a.instanceID}
+	target := wakeTarget{store: a.store, hostCfg: a.hostCfg, host: a.host, owner: a.owner, selfEndpoint: a.selfEndpoint, instanceID: a.instanceID}
+	if a.session != "" && (a.review.ID == a.sessionReviewID || a.memberIndex(a.review.ID) >= 0) {
+		target.session = a.session
+	}
+	return target
+}
+
+func (target wakeTarget) hasWaiter(id string) bool {
+	return target.store.HasActiveWaiter(id) || (target.session != "" && target.store.HasActiveWaiter(waiterID(id, target.session)))
 }
 
 func (a *Aside) showDelivery() {
@@ -131,7 +139,7 @@ type deliveryOutcome struct {
 
 func (target wakeTarget) deliver(r *Review, prevRev int, waiting bool, copyText func(string) error) deliveryOutcome {
 	copyErr := copyText(feedbackMarkdown(r, 0))
-	if waiting || target.store.HasActiveWaiter(r.ID) {
+	if waiting || target.hasWaiter(r.ID) {
 		return deliveryOutcome{"Feedback submitted · woke waiting agent", "Sent to agent", "Sent", false}
 	}
 	label := r.Title

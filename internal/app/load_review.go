@@ -1,5 +1,7 @@
 package app
 
+import "errors"
+
 // Load saved data on the requesting worker before handing control to Terma.
 // Only UI construction and deciding whether to switch require the event loop.
 type paneReview struct {
@@ -46,6 +48,9 @@ func (s ReviewStore) prepareControl(req controlRequest, displayed *Review) (pane
 	if req.Op != "show" {
 		return paneReview{}, nil, nil
 	}
+	if req.Session != "" && !sessionPattern.MatchString(req.Session) {
+		return paneReview{}, nil, errors.New("invalid agent session")
+	}
 	r, err := s.Read(req.ReviewID)
 	if err != nil {
 		return paneReview{}, nil, err
@@ -53,9 +58,11 @@ func (s ReviewStore) prepareControl(req controlRequest, displayed *Review) (pane
 	var set []*Review
 	if req.ReviewSet != nil {
 		set, err = readSet(s, r, req.ReviewSet)
-		if err != nil {
-			return paneReview{}, nil, err
-		}
+	} else if req.Session != "" && len(req.SessionSet) > 0 {
+		set, err = s.sessionSet(r, req.SessionSet)
+	}
+	if err != nil {
+		return paneReview{}, nil, err
 	}
 	if err := s.loadCurrentDiff(r, displayed); err != nil {
 		return paneReview{}, nil, err

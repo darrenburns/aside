@@ -20,12 +20,12 @@ claude mcp add --scope user --transport stdio aside -- "$(command -v aside)" mcp
 cd /path/to/project && aside
 ```
 
-Then:
+Start a review in that pane.
 
 1. Select lines (or click/drag the gutter) and press `c` to comment — or press `C` to comment on the whole file. `Ctrl+S` saves a pending draft; `Ctrl+Enter` adds and submits.
-2. Press `f` to submit your pending comments (or copy them as Markdown when no agent is paired).
-3. Tell the agent: “Address my Aside feedback.” It reads your comments, updates the code, and replies inline.
-4. Press `r` to recapture, then `s` to compare against the previous snapshot.
+2. Press `f` to submit your pending comments. Aside wakes a waiting agent or prompts the paired terminal.
+3. If nobody is listening, the feedback is still saved. Tell the agent “Address my Aside feedback.” It can read the comments and reply inline.
+4. Press `Ctrl+R` to recapture, then `s` to compare against the previous snapshot.
 
 You can also ask the agent to start: “Use `aside-review` to review PR 123 and publish findings inline.”
 
@@ -40,7 +40,8 @@ Restart Claude Code so it launches the new Aside MCP server. Check `/skills` for
 ## What to open
 
 ```sh
-aside                               # newest unread review, or current directory
+aside                               # waiting session, newest unread review, or current directory
+aside --session catalog             # resume a stack or reserve a pane for this agent
 aside --repo /path/to/project       # a specific checkout
 aside --base main --head feature    # branch diff from merge base
 aside --pr 123                      # GitHub PR via authenticated gh (no checkout)
@@ -58,7 +59,7 @@ Ask your agent to load a stack in one pane. For example, to review #123 first, f
 aside review open --pr 123 --pr 124 --pr 125 --show
 ```
 
-The same order works with `aside show` or MCP `aside_open` using `{"repo":"/abs/path","prs":["123","124","125"],"show":true}`. Full PR URLs also work. An explicit set replaces the pane’s list. Individual PRs sent to that pane join the end, and refreshing a member keeps its position. Other saved reviews stay in the switcher. A set lasts for the pane session. Snapshots, saved drafts and conversations remain in the local store after it closes.
+The same order works with `aside show` or MCP `aside_open` using `{"repo":"/abs/path","prs":["123","124","125"],"show":true}`. Full PR URLs also work. An explicit set replaces the pane’s list. Individual PRs sent to that pane join the end, and refreshing a member keeps its position. Other saved reviews stay in the switcher. Named agent sessions remember their stack across restarts. A manually assembled set lives for the lifetime of its pane. Snapshots, saved drafts and conversations remain in the local store.
 
 Use **P / N** or **‹ / ›** to cycle through the set, including merged PRs. Click the counter or press `Ctrl+T` to pick a PR directly. Each keeps its own position and editor. If you’re already reading an open PR or composing, a new request can queue without moving you.
 
@@ -94,11 +95,35 @@ Comments stay private until submitted, render Markdown with highlighted code blo
 
 If you leave a file while writing a reply, Aside saves the text as a pending reply. Return to the thread and press `e` to resume it, or press `x` twice to discard just that reply. Submitting a reply to a resolved thread reopens it. Save or cancel an open editor before submitting from another card.
 
-## Agents & pane pairing
+## Agent sessions
 
-- **MCP & CLI**: `aside mcp` exposes `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_wait`, `aside_reply`, and `aside_status` (mirrored by `aside review <op>`). One server handles every repo; append `--repo /path/to/project` to restrict it. See [skills/aside-review/SKILL.md](skills/aside-review/SKILL.md) for the schema and workflow.
-- **Waiting for feedback**: `aside review wait --id REVIEW_ID --since REVISION` blocks until you submit, reply, or reopen (exits `0` on feedback, `2` after `--timeout`, default `30m`).
-- **Paired panes**: `aside show --pr 123` (or `aside_open` with `show: true`) opens or updates an Aside pane beside the agent, and `f` prompts the paired agent to read your feedback. Herder is detected automatically; for another multiplexer set `launcher: custom` with `open-command`, `send-command`, `siblings-command`, and `focus-command` and export `ASIDE_ENDPOINT`, or use **Pair with agent…** in `Ctrl+P`.
+### Ghostty and other plain terminals
+
+Ask Claude Code to “Load PRs 123, 124 and 125 into Aside.” The [bundled skill](skills/aside-review/SKILL.md) uses a stable ID for the conversation. Once the agent has a pane, its later updates go there even when you browse another checkout. Agents working in the same repo can keep separate stacks.
+
+- **Already running Aside?** The first request can claim a single matching free pane. A new PR queues while you read an open PR, select code or write a comment.
+- **No matching pane?** Open a split and run `aside` in the checkout. It loads the waiting stack, or offers a choice by PR title if several are waiting. The agent can also give you a direct command such as `aside --session catalog`. Aside leaves splitting and focus to the terminal.
+- **Sharing one pane?** Click the session name on a wide screen or press `Ctrl+T` for the current stack and recent sessions. Press `Enter` or double-click a session to switch. Returning to a session in that pane restores your place. `Ctrl+P` → **Agent sessions…** searches all saved sessions. **Disconnect agent session** frees the pane for another agent.
+
+Press `f` to submit feedback. In Claude Code the skill runs one background wait for the session in each checkout. The wait follows changes to the stack and returns the first review with unanswered user feedback. Two sessions can include the same PR. A submission made in a session wakes its own session wait, and explicit reads of the underlying review still share submitted conversations. Drafts stay private. If the wait has ended, feedback is saved locally and Aside tries to copy it as Markdown.
+
+### Herdr and custom hosts
+
+Herdr keeps its tab-aware pairing, right splits and focus controls. `f` prompts the paired agent directly when no wait is active. Use `Ctrl+P` → **Pair with agent…** to choose another terminal. For another multiplexer set `launcher: custom` with `open-command`, `send-command`, `siblings-command` and `focus-command`, and export `ASIDE_ENDPOINT`.
+
+### CLI and MCP
+
+```sh
+aside show --session catalog --pr 123 --pr 124
+aside review wait --session catalog
+aside review wait --id REVIEW_ID --since REVISION
+```
+
+For a show request, the CLI and MCP first use `--session` or MCP `session`, then `ASIDE_SESSION`, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID` in that order. Use one ID per conversation. Session IDs allow 1–128 letters, digits, dots, underscores or hyphens and start with a letter or digit. `--instance NAME` and `ASIDE_INSTANCE` require that exact running UI. A missing target returns `unavailable` without falling back to another pane.
+
+Inspect the result of `aside show` or the `show` field from `aside review open --show` and MCP `aside_open`. A `pending` result includes an `open_command` to resume the saved reviews. When `feedback_mode` is `wait`, start `wait_command` in the background. With `host` the terminal handles notification. A wait exits `0` on feedback or `2` on timeout (default `30m`). Use `--since` only with the corresponding review ID, since revisions belong to individual reviews.
+
+`aside mcp` exposes `aside_open`, `aside_list`, `aside_read`, `aside_publish`, `aside_feedback`, `aside_wait`, `aside_reply` and `aside_status`. One server handles every repo. Append `--repo /path/to/project` to restrict it. Read, feedback and wait without a review ID use the session's reviews in the selected checkout when available.
 
 ## Configuration
 

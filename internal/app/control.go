@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -20,17 +21,24 @@ import (
 
 // ShowResult reports how a review was pulled up in the Aside UI.
 type ShowResult struct {
-	ReviewID   string `json:"review_id"`
-	Action     string `json:"action"` // switched, already_open, queued, spawned, unavailable
-	InstanceID string `json:"instance_id,omitempty"`
-	Host       string `json:"host,omitempty"`
-	Endpoint   string `json:"endpoint,omitempty"`
-	Focused    bool   `json:"focused,omitempty"`
-	Error      string `json:"error,omitempty"`
+	ReviewID     string `json:"review_id"`
+	Action       string `json:"action"` // switched, already_open, queued, spawned, pending, unavailable
+	Session      string `json:"session,omitempty"`
+	FeedbackMode string `json:"feedback_mode,omitempty"` // host or wait
+	OpenCommand  string `json:"open_command,omitempty"`
+	WaitCommand  string `json:"wait_command,omitempty"`
+	InstanceID   string `json:"instance_id,omitempty"`
+	Host         string `json:"host,omitempty"`
+	Endpoint     string `json:"endpoint,omitempty"`
+	Focused      bool   `json:"focused,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 // ShowOptions controls how showReviewInUI routes a review to the UI.
 type ShowOptions struct {
+	Session    string
+	sessionSet []string // Existing order when attaching a different pane.
+	checkout   string   // PR storage is shared across linked worktrees. Prefer the initiating checkout.
 	ReviewSet  []string
 	Instance   string // Explicit --instance / ASIDE_INSTANCE override.
 	Focus      bool
@@ -44,17 +52,19 @@ type ShowOptions struct {
 
 // instanceInfo is the host-neutral registry record for one running Aside UI.
 type instanceInfo struct {
-	InstanceID     string    `json:"instance_id"`
-	PID            int       `json:"pid"`
-	Socket         string    `json:"socket"`
-	Host           string    `json:"host,omitempty"`
-	Endpoint       string    `json:"endpoint,omitempty"`
-	OwnerHost      string    `json:"owner_host,omitempty"`
-	OwnerEndpoint  string    `json:"owner_endpoint,omitempty"`
-	ActiveReviewID string    `json:"active_review_id,omitempty"`
-	Repo           string    `json:"repo,omitempty"`
-	GitCommonDir   string    `json:"git_common_dir,omitempty"`
-	StartedAt      time.Time `json:"started_at"`
+	Session          string    `json:"session,omitempty"`
+	SupportsSessions bool      `json:"supports_sessions,omitempty"`
+	InstanceID       string    `json:"instance_id"`
+	PID              int       `json:"pid"`
+	Socket           string    `json:"socket"`
+	Host             string    `json:"host,omitempty"`
+	Endpoint         string    `json:"endpoint,omitempty"`
+	OwnerHost        string    `json:"owner_host,omitempty"`
+	OwnerEndpoint    string    `json:"owner_endpoint,omitempty"`
+	ActiveReviewID   string    `json:"active_review_id,omitempty"`
+	Repo             string    `json:"repo,omitempty"`
+	GitCommonDir     string    `json:"git_common_dir,omitempty"`
+	StartedAt        time.Time `json:"started_at"`
 }
 
 type paneBinding struct {
@@ -77,6 +87,9 @@ type bindingsFile struct {
 }
 
 type controlRequest struct {
+	fromPicker     bool     // Local navigation only. A socket cannot interrupt the editor.
+	Session        string   `json:"session,omitempty"`
+	SessionSet     []string `json:"session_set,omitempty"`
 	ReviewSet      []string `json:"review_set,omitempty"`
 	Op             string   `json:"op"` // show, ping, pair
 	ReviewID       string   `json:"review_id,omitempty"`
@@ -87,13 +100,14 @@ type controlRequest struct {
 }
 
 type controlResponse struct {
-	OK         bool   `json:"ok"`
-	Action     string `json:"action,omitempty"`
-	Error      string `json:"error,omitempty"`
-	InstanceID string `json:"instance_id,omitempty"`
-	Host       string `json:"host,omitempty"`
-	Endpoint   string `json:"endpoint,omitempty"`
-	ReviewID   string `json:"review_id,omitempty"`
+	SessionConflict bool   `json:"session_conflict,omitempty"`
+	OK              bool   `json:"ok"`
+	Action          string `json:"action,omitempty"`
+	Error           string `json:"error,omitempty"`
+	InstanceID      string `json:"instance_id,omitempty"`
+	Host            string `json:"host,omitempty"`
+	Endpoint        string `json:"endpoint,omitempty"`
+	ReviewID        string `json:"review_id,omitempty"`
 }
 
 var instanceIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -258,7 +272,6 @@ func instanceSocketPath(store ReviewStore, instanceID string) string {
 type controlServer struct {
 	listener net.Listener
 	infoPath string
-	sockPath string
 	mu       sync.Mutex
 	info     instanceInfo
 	once     sync.Once
@@ -271,22 +284,42 @@ func startControlServer(ctx context.Context, store ReviewStore, info instanceInf
 		return nil, err
 	}
 	info.InstanceID = sanitizeInstanceID(info.InstanceID)
+	info.SupportsSessions = true
 	info.PID = os.Getpid()
 	info.StartedAt = time.Now().UTC()
 	sockPath := instanceSocketPath(store, info.InstanceID)
 	info.Socket = sockPath
-	_ = os.Remove(sockPath)
+	// Never unlink a live UI's socket when another process reuses its name.
+	guard := flock.New(filepath.Join(dir, ".registry.lock"))
+	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if ok, err := guard.TryLockContext(lockCtx, 10*time.Millisecond); err != nil || !ok {
+		return nil, errors.New("Aside registry is busy, retry")
+	}
+	defer guard.Unlock()
 	ln, err := net.Listen("unix", sockPath)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		conn, dialErr := net.DialTimeout("unix", sockPath, 500*time.Millisecond)
+		if dialErr == nil {
+			conn.Close()
+			return nil, fmt.Errorf("Aside instance %q is already running", info.InstanceID)
+		}
+		if errors.Is(dialErr, syscall.ECONNREFUSED) {
+			if fi, statErr := os.Lstat(sockPath); statErr == nil && fi.Mode()&os.ModeSocket != 0 {
+				_ = os.Remove(sockPath)
+				ln, err = net.Listen("unix", sockPath)
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	_ = os.Chmod(sockPath, 0600)
 
 	infoPath := filepath.Join(dir, info.InstanceID+".json")
-	srv := &controlServer{listener: ln, infoPath: infoPath, sockPath: sockPath, info: info}
+	srv := &controlServer{listener: ln, infoPath: infoPath, info: info}
 	if err := srv.writeInfoLocked(); err != nil {
 		ln.Close()
-		_ = os.Remove(sockPath)
 		return nil, err
 	}
 	go func() {
@@ -340,9 +373,8 @@ func (c *controlServer) Close() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.closed = true
-		_ = c.listener.Close()
-		_ = os.Remove(c.sockPath)
 		_ = os.Remove(c.infoPath)
+		_ = c.listener.Close() // UnixListener removes its own socket.
 	})
 }
 
@@ -443,10 +475,24 @@ func listControlInstances(store ReviewStore) []discoveredInstance {
 	return instances
 }
 
-func removeStaleInstance(inst discoveredInstance) {
-	_ = os.Remove(inst.infoPath)
-	if inst.info.Socket != "" {
-		_ = os.Remove(inst.info.Socket)
+func isStaleSocket(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+func removeStaleInstance(inst discoveredInstance, err error) {
+	// A timeout or a canceled caller says nothing about the UI's liveness.
+	// Only the server that owns the socket can remove it.
+	if !isStaleSocket(err) {
+		return
+	}
+	guard := flock.New(filepath.Join(filepath.Dir(inst.infoPath), ".registry.lock"))
+	if ok, _ := guard.TryLock(); !ok {
+		return
+	}
+	defer guard.Unlock()
+	var current instanceInfo
+	if b, readErr := os.ReadFile(inst.infoPath); readErr == nil && json.Unmarshal(b, &current) == nil && current.StartedAt.Equal(inst.info.StartedAt) {
+		_ = os.Remove(inst.infoPath)
 	}
 }
 
@@ -460,75 +506,163 @@ func asideExecutable(override string) string {
 	return "aside"
 }
 
-// showReviewInUI resolves the paired or sibling Aside instance through
-// TerminalHost and ui/bindings.json, sends a show request over its Unix socket,
-// or spawns a sibling Aside pane to the right when the tab has none.
+// Resolve the agent once, before choosing a pane. Sessionless callers keep
+// the original terminal and repository based routing.
 func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts ShowOptions) ShowResult {
 	if r == nil {
 		return ShowResult{Action: "unavailable", Error: "review is nil"}
 	}
-	result := ShowResult{ReviewID: r.ID}
-	host := opts.Host
-	if host == nil {
-		host = resolveTerminalHost(opts.HostConfig)
+	failed := func(err error) ShowResult {
+		return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: err.Error()}
 	}
-	self, hasSelf := host.Self()
+	if opts.Instance == "" {
+		opts.Instance = os.Getenv("ASIDE_INSTANCE")
+	}
+	if opts.Instance != "" {
+		if !instanceIDPattern.MatchString(opts.Instance) {
+			return failed(errors.New("invalid Aside instance name"))
+		}
+		if opts.NewPane {
+			return failed(errors.New("choose an existing instance or a new pane, not both"))
+		}
+	}
+	session, err := agentSessionID(opts.Session)
+	if err != nil {
+		return failed(err)
+	}
+	opts.Session = session
+	if opts.Host == nil {
+		opts.Host = resolveTerminalHost(opts.HostConfig)
+	}
+	var out ShowResult
+	if session == "" {
+		out = routeShow(ctx, store, r, opts)
+	} else {
+		err = store.updateSession(ctx, session, func(entry *agentSession) error {
+			entry.show(r, opts.ReviewSet)
+			if opts.checkout != "" && opts.checkout != r.Repo && sameRepoFamily(r.Repo, opts.checkout) {
+				entry.Checkout = opts.checkout
+			}
+			opts.checkout = entry.Checkout
+			opts.sessionSet = entry.ReviewSet
+			out = routeShow(ctx, store, r, opts)
+			if out.Action == "unavailable" {
+				return errors.New(out.Error)
+			}
+			entry.Pending = out.Action == "pending"
+			return nil
+		})
+		if err != nil {
+			if out.Action == "" || out.Action == "pending" {
+				out = failed(err)
+			} else {
+				out.Error = err.Error()
+			}
+		}
+		out.Session = session
+	}
+	if out.Action == "unavailable" {
+		return out
+	}
+	if out.Action == "pending" {
+		out.OpenCommand = "aside --session " + session
+	}
+	if out.Host == "hc" || (out.Host == "custom" && opts.HostConfig.SendCommand != "") {
+		out.FeedbackMode = "host"
+	} else {
+		out.FeedbackMode = "wait"
+		out.WaitCommand = "aside review wait --id " + r.ID
+		if session != "" {
+			out.WaitCommand = "aside review wait --session " + session
+		}
+	}
+	return out
+}
+
+func showToInstance(ctx context.Context, store ReviewStore, r *Review, opts ShowOptions, inst discoveredInstance, host TerminalHost, self string, takeover bool) (ShowResult, bool) {
+	hasSelf := self != ""
+	targetInstance := opts.Instance
+	if opts.Session != "" && !inst.info.SupportsSessions {
+		return ShowResult{}, false
+	}
+	req := controlRequest{
+		Op:             "show",
+		Session:        opts.Session,
+		ReviewSet:      opts.ReviewSet,
+		ReviewID:       r.ID,
+		CallerHost:     host.Name(),
+		CallerEndpoint: self,
+		Force:          opts.Force || opts.Takeover,
+		Takeover:       takeover,
+	}
+	if opts.Session != inst.info.Session && len(req.ReviewSet) == 0 {
+		req.SessionSet = opts.sessionSet
+	}
+	resp, err := sendControlRequest(ctx, inst.info.Socket, req)
+	if err != nil {
+		if !isStaleSocket(err) {
+			// A request may already have been applied if the reply timed out.
+			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: fmt.Sprintf("contact Aside instance %q: %v", inst.info.InstanceID, err)}, true
+		}
+		removeStaleInstance(inst, err)
+		return ShowResult{}, false
+	}
+	if resp.SessionConflict && targetInstance == "" {
+		return ShowResult{}, false
+	}
+	if !resp.OK {
+		return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: resp.Error}, true
+	}
 	if hasSelf {
 		opts.recordOwners(store, r.ID, host.Name(), self)
 	}
+	if hasSelf && takeover {
+		_ = store.SavePaneBinding(host.Name(), self, resp.InstanceID, resp.Endpoint)
+	}
+	out := ShowResult{
+		ReviewID:   r.ID,
+		Action:     resp.Action,
+		InstanceID: resp.InstanceID,
+		Host:       resp.Host,
+		Endpoint:   resp.Endpoint,
+	}
+	if opts.Focus && out.Endpoint != "" {
+		if err := host.Focus(ctx, out.Endpoint); err == nil {
+			out.Focused = true
+		}
+	}
+	return out, true
+}
 
+func routeShow(ctx context.Context, store ReviewStore, r *Review, opts ShowOptions) ShowResult {
+	result := ShowResult{ReviewID: r.ID}
+	host := opts.Host
+	self, hasSelf := host.Self()
+	targetInstance := opts.Instance
 	tryInstance := func(inst discoveredInstance, takeover bool) (ShowResult, bool) {
-		req := controlRequest{
-			Op:             "show",
-			ReviewSet:      opts.ReviewSet,
-			ReviewID:       r.ID,
-			CallerHost:     host.Name(),
-			CallerEndpoint: self,
-			Force:          opts.Force || opts.Takeover,
-			Takeover:       takeover,
-		}
-		resp, err := sendControlRequest(ctx, inst.info.Socket, req)
-		if err != nil {
-			removeStaleInstance(inst)
-			return ShowResult{}, false
-		}
-		if !resp.OK {
-			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: resp.Error}, true
-		}
-		if hasSelf && takeover {
-			_ = store.SavePaneBinding(host.Name(), self, resp.InstanceID, resp.Endpoint)
-		}
-		out := ShowResult{
-			ReviewID:   r.ID,
-			Action:     resp.Action,
-			InstanceID: resp.InstanceID,
-			Host:       resp.Host,
-			Endpoint:   resp.Endpoint,
-		}
-		if opts.Focus && out.Endpoint != "" {
-			if err := host.Focus(ctx, out.Endpoint); err == nil {
-				out.Focused = true
-			}
-		}
-		return out, true
+		return showToInstance(ctx, store, r, opts, inst, host, self, takeover)
 	}
 
 	instances := listControlInstances(store)
-	targetInstance := strings.TrimSpace(opts.Instance)
-	if targetInstance == "" {
-		targetInstance = strings.TrimSpace(os.Getenv("ASIDE_INSTANCE"))
+	if host.Name() == "none" && opts.Session != "" && (targetInstance != "" || opts.NewPane) {
+		if existing := sessionPane(ctx, opts.Session, targetInstance, instances); existing != "" {
+			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: fmt.Sprintf("session is already open in Aside instance %q", existing)}
+		}
 	}
-
 	if !opts.NewPane {
 		// 1. Explicit --instance / ASIDE_INSTANCE target.
 		if targetInstance != "" {
 			for _, inst := range instances {
 				if inst.info.InstanceID == targetInstance {
+					if opts.Session != "" && !inst.info.SupportsSessions {
+						return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: "restart the named Aside instance to enable agent sessions"}
+					}
 					if out, ok := tryInstance(inst, opts.Takeover || hasSelf); ok {
 						return out
 					}
 				}
 			}
+			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: fmt.Sprintf("Aside instance %q is not running", targetInstance)}
 		}
 
 		// 2 & 3. Same-tab reuse when the caller has a terminal host identity.
@@ -605,7 +739,7 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 		// instances exist while herdr-app is active): scope to the currently
 		// visible Herdr tab rather than hijacking an Aside in a hidden tab.
 		globalReuse := normalizeCLIValue(opts.HostConfig.ReuseScope) == "global"
-		if !hasSelf && !globalReuse {
+		if !hasSelf && !globalReuse && (host.Name() != "none" || opts.Session == "") {
 			if out, ok := tryActiveHCTab(ctx, store, r, host, instances, targetInstance, opts); ok {
 				return out
 			}
@@ -613,6 +747,9 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 
 		// 4. Plain-terminal fallback (no host endpoint) or explicit global reuse-scope.
 		if !hasSelf || globalReuse {
+			if !hasSelf && host.Name() == "none" && opts.Session != "" {
+				return routePlainSession(ctx, r, opts, instances, tryInstance)
+			}
 			reviewFamily := ""
 			if r.Repo != "" {
 				reviewFamily, _ = gitCommonDir(r.Repo)
@@ -647,6 +784,10 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 		}
 	}
 
+	if host.Name() == "none" && opts.Session != "" {
+		return ShowResult{ReviewID: r.ID, Action: "pending"}
+	}
+
 	// 5. Spawn a sibling Aside to the right via TerminalHost.
 	argv := opts.launchArgs(r.ID, targetInstance)
 	if hasSelf {
@@ -658,6 +799,9 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 		result.Error = fmt.Sprintf("%v; run: aside --review %s", err, r.ID)
 		return result
 	}
+	if hasSelf {
+		opts.recordOwners(store, r.ID, host.Name(), self)
+	}
 	if hasSelf && endpoint != "" {
 		_ = store.SavePaneBinding(host.Name(), self, targetInstance, endpoint)
 	}
@@ -667,6 +811,63 @@ func showReviewInUI(ctx context.Context, store ReviewStore, r *Review, opts Show
 	result.InstanceID = targetInstance
 	result.Focused = opts.Focus
 	return result
+}
+
+// In a plain terminal there is no trustworthy "next pane". A session
+// follows its UI even when the reviewer browses elsewhere. On first use,
+// only claim an unambiguous matching checkout, PR, or standby UI.
+func routePlainSession(ctx context.Context, r *Review, opts ShowOptions, instances []discoveredInstance, try func(discoveredInstance, bool) (ShowResult, bool)) ShowResult {
+	eligible := func(info instanceInfo) bool {
+		return info.SupportsSessions && (info.Host == "" || info.Host == "none") && info.OwnerEndpoint == ""
+	}
+	// An established session needs no repository probes or sibling discovery.
+	for _, inst := range instances {
+		if inst.info.Session == opts.Session && eligible(inst.info) {
+			if out, handled := try(inst, false); handled {
+				return out
+			}
+		}
+	}
+	var candidates []discoveredInstance
+	best := 0
+	family := sync.OnceValue(func() string { dir, _ := gitCommonDir(r.Repo); return dir })
+	for _, inst := range instances {
+		info := inst.info
+		if info.Session != "" || !eligible(info) {
+			continue
+		}
+		rank := 0
+		switch {
+		case opts.checkout != "" && info.Repo == opts.checkout:
+			rank = 5
+		case info.ActiveReviewID == r.ID:
+			rank = 4
+		case r.Repo != "" && info.Repo == r.Repo:
+			rank = 3
+		case info.ActiveReviewID == "":
+			rank = 1
+		case r.Repo != "" && info.GitCommonDir != "" && info.GitCommonDir == family():
+			rank = 2
+		}
+		if rank == 0 || rank < best {
+			continue
+		}
+		if _, err := sendControlRequest(ctx, info.Socket, controlRequest{Op: "ping"}); err != nil {
+			removeStaleInstance(inst, err)
+			continue
+		}
+		if rank > best {
+			best = rank
+			candidates = nil
+		}
+		candidates = append(candidates, inst)
+	}
+	if len(candidates) == 1 {
+		if out, handled := try(candidates[0], false); handled {
+			return out
+		}
+	}
+	return ShowResult{ReviewID: r.ID, Action: "pending"}
 }
 
 // activeTabHost is optionally implemented by hosts that can identify the
@@ -689,7 +890,7 @@ func tryActiveHCTab(
 	var focusHost TerminalHost = host
 	if h, ok := host.(activeTabHost); ok {
 		tabHost = h
-	} else if host.Name() == "none" && opts.Host == nil {
+	} else if host.Name() == "none" {
 		// If an agent inside Herdr called Aside without HC_TERMINAL_ID (for
 		// example via an MCP server or daemon that stripped env vars), only
 		// probe herdr-app when the live registry only contains hc instances.
@@ -727,49 +928,15 @@ func tryActiveHCTab(
 		if !claim && anchorEndpoint != "" && r.IsPR() {
 			continue
 		}
-		req := controlRequest{
-			Op:             "show",
-			ReviewSet:      opts.ReviewSet,
-			ReviewID:       r.ID,
-			CallerHost:     "hc",
-			CallerEndpoint: anchorEndpoint,
-			Force:          opts.Force || opts.Takeover,
-			Takeover:       claim,
+		if out, handled := showToInstance(ctx, store, r, opts, inst, focusHost, anchorEndpoint, claim); handled {
+			return out, true
 		}
-		resp, err := sendControlRequest(ctx, inst.info.Socket, req)
-		if err != nil {
-			removeStaleInstance(inst)
-			continue
-		}
-		if !resp.OK {
-			return ShowResult{ReviewID: r.ID, Action: "unavailable", Error: resp.Error}, true
-		}
-		if anchorEndpoint != "" {
-			opts.recordOwners(store, r.ID, "hc", anchorEndpoint)
-			if claim {
-				_ = store.SavePaneBinding("hc", anchorEndpoint, resp.InstanceID, resp.Endpoint)
-			}
-		}
-		out := ShowResult{
-			ReviewID:   r.ID,
-			Action:     resp.Action,
-			InstanceID: resp.InstanceID,
-			Host:       resp.Host,
-			Endpoint:   resp.Endpoint,
-		}
-		if opts.Focus && out.Endpoint != "" && focusHost != nil {
-			if err := focusHost.Focus(ctx, out.Endpoint); err == nil {
-				out.Focused = true
-			}
-		}
-		return out, true
 	}
 	if paneID == "" {
 		return ShowResult{}, false
 	}
 	argv := opts.launchArgs(r.ID, targetInstance)
 	if anchorEndpoint != "" {
-		opts.recordOwners(store, r.ID, "hc", anchorEndpoint)
 		argv = append(argv, "--owner", anchorEndpoint, "--owner-host", "hc")
 	}
 	endpoint, err := tabHost.SpawnRightPane(ctx, paneID, argv, opts.Focus)
@@ -779,6 +946,9 @@ func tryActiveHCTab(
 			Action:   "unavailable",
 			Error:    fmt.Sprintf("%v; run: aside --review %s", err, r.ID),
 		}, true
+	}
+	if anchorEndpoint != "" {
+		opts.recordOwners(store, r.ID, "hc", anchorEndpoint)
 	}
 	if anchorEndpoint != "" && endpoint != "" {
 		_ = store.SavePaneBinding("hc", anchorEndpoint, targetInstance, endpoint)
@@ -795,8 +965,15 @@ func tryActiveHCTab(
 
 func (o ShowOptions) launchArgs(id, instance string) []string {
 	argv := []string{asideExecutable(o.AsideBin), "--review", id}
-	if len(o.ReviewSet) > 0 {
-		argv = append(argv, "--review-set", strings.Join(o.ReviewSet, ","))
+	set := o.ReviewSet
+	if len(set) == 0 && len(o.sessionSet) > 1 {
+		set = o.sessionSet
+	}
+	if len(set) > 0 {
+		argv = append(argv, "--review-set", strings.Join(set, ","))
+	}
+	if o.Session != "" {
+		argv = append(argv, "--session", o.Session)
 	}
 	if instance != "" {
 		argv = append(argv, "--instance", instance)

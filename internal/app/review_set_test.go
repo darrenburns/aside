@@ -151,15 +151,24 @@ esac
 		require.NoError(tt, err)
 		return res
 	}
-	res := call(map[string]any{"prs": refs, "show": true, "instance": a.instanceID})
+	// A long-running MCP server can retain the previous conversation's
+	// environment after /clear. The explicit call must win.
+	tt.Setenv("CLAUDE_CODE_SESSION_ID", "previous")
+	res := call(map[string]any{"prs": refs, "show": true, "instance": a.instanceID, "session": "current"})
 	require.False(tt, res.IsError, res.Content)
 	require.NoError(tt, json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &result))
 	require.Equal(tt, "switched", result.Show.Action)
+	require.Equal(tt, "current", a.session)
+	require.Equal(tt, "current", result.Show.Session)
+	require.Equal(tt, "aside review wait --session current", result.Show.WaitCommand)
 	require.Len(tt, a.reviewSet, 2)
 	require.Equal(tt, first.ID, a.review.ID)
 	require.True(tt, call(map[string]any{"prs": refs, "pr": refs[1]}).IsError)
-	require.True(tt, call(map[string]any{"prs": []string{refs[1], "https://github.com/acme/widget/pull/99"}, "show": true, "instance": a.instanceID}).IsError)
+	require.True(tt, call(map[string]any{"prs": []string{refs[1], "https://github.com/acme/widget/pull/99"}, "show": true, "instance": a.instanceID, "session": "current"}).IsError)
 	require.Equal(tt, first.ID, a.reviewSet[0].ReviewID)
+	saved, err := store.loadSession("current")
+	require.NoError(tt, err)
+	require.Equal(tt, []string{first.ID, result.Reviews[1].ID}, saved.ReviewSet)
 }
 
 func TestReviewSetKeyboardAndDraftFocus(tt *testing.T) {
