@@ -212,10 +212,16 @@
   var selectedIdx = 0;
   var currentMatches = [];
 
+  function rootBase() {
+    if (rootPrefix === '.') return '';
+    return rootPrefix.replace(/\/+$/, '') + '/';
+  }
+
   function pageHref(slug, anchor) {
+    var prefix = rootBase();
     var base = slug === 'index'
-      ? (rootPrefix === '.' ? './' : rootPrefix + '/')
-      : (rootPrefix === '.' ? slug + '/' : rootPrefix + '/' + slug + '/');
+      ? (prefix || './')
+      : prefix + slug + '/';
     return anchor ? base + '#' + anchor : base;
   }
 
@@ -239,7 +245,7 @@
 
   function loadSearchIndex() {
     if (searchIndex) return Promise.resolve(searchIndex);
-    var url = (rootPrefix === '.' ? '' : rootPrefix + '/') + 'search-index.json';
+    var url = rootBase() + 'search-index.json';
     return fetch(url)
       .then(function (r) { return r.json(); })
       .then(function (data) {

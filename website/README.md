@@ -16,12 +16,19 @@ go run ./website/gen --serve 127.0.0.1:8080
 # Validate Markdown, frontmatter, assets, and all internal links/anchors
 go run ./website/gen --check
 
+# Build with canonical and Open Graph URLs for production (e.g. GitHub Pages)
+go run ./website/gen --base-url https://darrenburns.github.io/aside
+
 # Re-record the real Aside + Claude Code hero terminal video (requires vhs, tmux, ffmpeg)
 bash website/demo/record.sh
 
 # Re-capture the full-window Aside screenshot used with interactive hotspots (requires vhs)
 bash website/demo/capture-screenshot.sh
 ```
+
+## Deployment
+
+Pushes to `main` touching `website/**` or `internal/app/aside_themes.go` automatically validate, build, and deploy to GitHub Pages via `.github/workflows/docs.yaml`. In GitHub, set **Settings → Pages → Source** to **GitHub Actions** once to enable it.
 
 ## Authoring docs
 

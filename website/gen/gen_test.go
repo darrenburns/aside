@@ -182,3 +182,53 @@ Plain paragraph.
 	require.Len(t, res.TOC, 1)
 	assert.Equal(t, "First Section", res.TOC[0].Text)
 }
+
+func TestBuildWithBaseURL(t *testing.T) {
+	inDir := filepath.Join("..", "docs")
+
+	t.Run("github pages subpath", func(t *testing.T) {
+		outDir := t.TempDir()
+		_, err := BuildSiteWithOptions(inDir, outDir, BuildOptions{
+			BaseURL: "https://darrenburns.github.io/aside/",
+		})
+		require.NoError(t, err)
+
+		homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+		require.NoError(t, err)
+		homeHTML := string(homeBytes)
+		assert.Contains(t, homeHTML, `<link rel="canonical" href="https://darrenburns.github.io/aside/" />`)
+		assert.Contains(t, homeHTML, `<meta property="og:image" content="https://darrenburns.github.io/aside/assets/hero-demo-poster.png" />`)
+		assert.Contains(t, homeHTML, `<meta name="twitter:card" content="summary_large_image" />`)
+
+		guideBytes, err := os.ReadFile(filepath.Join(outDir, "getting-started", "index.html"))
+		require.NoError(t, err)
+		assert.Contains(t, string(guideBytes), `<link rel="canonical" href="https://darrenburns.github.io/aside/getting-started/" />`)
+
+		nfBytes, err := os.ReadFile(filepath.Join(outDir, "404.html"))
+		require.NoError(t, err)
+		nfHTML := string(nfBytes)
+		assert.Contains(t, nfHTML, `href="/aside/assets/style.css"`)
+		assert.Contains(t, nfHTML, `href="/aside/getting-started/"`)
+		assert.Contains(t, nfHTML, `data-root-prefix="/aside"`)
+	})
+
+	t.Run("custom root domain", func(t *testing.T) {
+		outDir := t.TempDir()
+		_, err := BuildSiteWithOptions(inDir, outDir, BuildOptions{
+			BaseURL: "https://aside.dev",
+		})
+		require.NoError(t, err)
+
+		homeBytes, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+		require.NoError(t, err)
+		assert.Contains(t, string(homeBytes), `<link rel="canonical" href="https://aside.dev/" />`)
+		assert.Contains(t, string(homeBytes), `<meta property="og:image" content="https://aside.dev/assets/hero-demo-poster.png" />`)
+
+		nfBytes, err := os.ReadFile(filepath.Join(outDir, "404.html"))
+		require.NoError(t, err)
+		nfHTML := string(nfBytes)
+		assert.Contains(t, nfHTML, `href="/assets/style.css"`)
+		assert.Contains(t, nfHTML, `href="/getting-started/"`)
+		assert.Contains(t, nfHTML, `data-root-prefix="/"`)
+	})
+}

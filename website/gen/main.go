@@ -14,9 +14,12 @@ import (
 func main() {
 	inDir := flag.String("in", "website/docs", "Markdown documentation input directory")
 	outDir := flag.String("out", "website/dist", "Static site output directory")
+	baseURL := flag.String("base-url", "", "Public site base URL for canonical/Open Graph tags and 404 asset links (e.g. https://darrenburns.github.io/aside)")
 	serveAddr := flag.String("serve", "", "Build and serve locally on this address (e.g. 127.0.0.1:8080)")
 	checkOnly := flag.Bool("check", false, "Validate Markdown and links in a temporary directory without writing to --out")
 	flag.Parse()
+
+	opts := BuildOptions{BaseURL: *baseURL}
 
 	if *checkOnly {
 		tmp, err := os.MkdirTemp("", "aside-docs-check-*")
@@ -25,7 +28,7 @@ func main() {
 		}
 		defer os.RemoveAll(tmp)
 		start := time.Now()
-		rep, err := BuildSite(*inDir, tmp)
+		rep, err := BuildSiteWithOptions(*inDir, tmp, opts)
 		if err != nil {
 			log.Fatalf("docs check failed: %v", err)
 		}
@@ -35,7 +38,7 @@ func main() {
 	}
 
 	start := time.Now()
-	rep, err := BuildSite(*inDir, *outDir)
+	rep, err := BuildSiteWithOptions(*inDir, *outDir, opts)
 	if err != nil {
 		log.Fatalf("build failed: %v", err)
 	}
@@ -46,12 +49,12 @@ func main() {
 		return
 	}
 
-	if err := serveWithRebuild(*inDir, *outDir, *serveAddr); err != nil {
+	if err := serveWithRebuild(*inDir, *outDir, *serveAddr, opts); err != nil {
 		log.Fatalf("serve failed: %v", err)
 	}
 }
 
-func serveWithRebuild(inDir, outDir, addr string) error {
+func serveWithRebuild(inDir, outDir, addr string, opts BuildOptions) error {
 	var mu sync.Mutex
 	lastStamp := latestModTime(inDir)
 	fsHandler := http.FileServer(http.Dir(outDir))
@@ -60,7 +63,7 @@ func serveWithRebuild(inDir, outDir, addr string) error {
 		mu.Lock()
 		stamp := latestModTime(inDir)
 		if stamp.After(lastStamp) {
-			if _, err := BuildSite(inDir, outDir); err != nil {
+			if _, err := BuildSiteWithOptions(inDir, outDir, opts); err != nil {
 				log.Printf("rebuild error: %v", err)
 			} else {
 				lastStamp = stamp

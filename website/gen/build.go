@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,11 @@ type SearchDoc struct {
 	Sections    []SearchSection `json:"sections"`
 }
 
+// BuildOptions configures optional site-wide output metadata.
+type BuildOptions struct {
+	BaseURL string
+}
+
 // BuildReport summarizes a completed site build.
 type BuildReport struct {
 	Pages  int
@@ -83,6 +89,27 @@ type BuildReport struct {
 // BuildSite parses all Markdown documents from inDir and writes the complete
 // Lantern Studio static site into outDir.
 func BuildSite(inDir, outDir string) (*BuildReport, error) {
+	return BuildSiteWithOptions(inDir, outDir, BuildOptions{})
+}
+
+// BuildSiteWithOptions parses all Markdown documents from inDir and writes the
+// static site into outDir using optional base URL metadata.
+func BuildSiteWithOptions(inDir, outDir string, opts BuildOptions) (*BuildReport, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
+	notFoundRootPrefix := "."
+	if baseURL != "" {
+		parsed, err := url.Parse(baseURL)
+		if err != nil {
+			return nil, fmt.Errorf("parse --base-url %q: %w", opts.BaseURL, err)
+		}
+		basePath := strings.TrimRight(parsed.Path, "/")
+		if basePath == "" {
+			notFoundRootPrefix = "/"
+		} else {
+			notFoundRootPrefix = basePath
+		}
+	}
+
 	navPath := filepath.Join(inDir, "_nav.yaml")
 	navBytes, err := os.ReadFile(navPath)
 	if err != nil {
@@ -227,12 +254,31 @@ func BuildSite(inDir, outDir string) (*BuildReport, error) {
 		return nil, err
 	}
 
+	var ogImageURL string
+	if baseURL != "" {
+		if _, statErr := os.Stat(filepath.Join(inDir, "assets", "hero-demo-poster.png")); statErr == nil {
+			ogImageURL = baseURL + "/assets/hero-demo-poster.png"
+		} else if _, statErr := os.Stat(filepath.Join(inDir, "assets", "aside.png")); statErr == nil {
+			ogImageURL = baseURL + "/assets/aside.png"
+		}
+	}
+
 	renderedFiles := make(map[string][]byte, len(pages)+4)
 	for _, p := range pages {
+		var canonicalURL string
+		if baseURL != "" {
+			if p.IsHome {
+				canonicalURL = baseURL + "/"
+			} else {
+				canonicalURL = baseURL + "/" + p.Slug + "/"
+			}
+		}
 		data := pageTemplateData{
 			SiteTitle:      "Aside",
 			DefaultTheme:   app.DefaultThemeName(),
 			ThemeNamesJSON: template.JS(themeNamesJSON),
+			CanonicalURL:   canonicalURL,
+			OGImageURL:     ogImageURL,
 			Page:           p,
 			Nav:            nav,
 			TopNav:         topNav,
@@ -259,12 +305,13 @@ func BuildSite(inDir, outDir string) (*BuildReport, error) {
 			Title:       "Page Not Found",
 			Description: "The documentation page you requested does not exist.",
 			Section:     "Aside",
-			RootPrefix:  ".",
+			RootPrefix:  notFoundRootPrefix,
 		}
 		data := pageTemplateData{
 			SiteTitle:      "Aside",
 			DefaultTheme:   app.DefaultThemeName(),
 			ThemeNamesJSON: template.JS(themeNamesJSON),
+			OGImageURL:     ogImageURL,
 			Page:           notFoundPage,
 			Nav:            nav,
 			TopNav:         topNav,

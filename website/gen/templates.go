@@ -8,6 +8,8 @@ type pageTemplateData struct {
 	SiteTitle      string
 	DefaultTheme   string
 	ThemeNamesJSON template.JS
+	CanonicalURL   string
+	OGImageURL     string
 	Page           *Page
 	Nav            NavConfig
 	TopNav         []TopNavItem
@@ -40,6 +42,17 @@ var htmlTemplates = map[string]string{
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{if .Page.IsHome}}Aside — Shared Terminal Code Review for You and Your Agent{{else}}{{.Page.Title}} — Aside Docs{{end}}</title>
   <meta name="description" content="{{.Page.Description}}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Aside" />
+  <meta property="og:title" content="{{if .Page.IsHome}}Aside — Shared Terminal Code Review for You and Your Agent{{else}}{{.Page.Title}} — Aside Docs{{end}}" />
+  <meta property="og:description" content="{{.Page.Description}}" />{{if .CanonicalURL}}
+  <link rel="canonical" href="{{.CanonicalURL}}" />
+  <meta property="og:url" content="{{.CanonicalURL}}" />{{end}}{{if .OGImageURL}}
+  <meta property="og:image" content="{{.OGImageURL}}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{{if .Page.IsHome}}Aside — Shared Terminal Code Review for You and Your Agent{{else}}{{.Page.Title}} — Aside Docs{{end}}" />
+  <meta name="twitter:description" content="{{.Page.Description}}" />
+  <meta name="twitter:image" content="{{.OGImageURL}}" />{{end}}
   <link rel="icon" type="image/svg+xml" href="{{assetHref .Page.RootPrefix "favicon.svg"}}" />
   <script>
     (function () {
