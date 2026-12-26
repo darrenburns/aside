@@ -4,7 +4,9 @@ Actions: each fixture repository was opened through `terma-browser` with the bin
 
 Automated checks: `go vet ./...`, `go test ./...`, and `go test -race ./internal/app`. Regression tests are in `internal/app/audit_*_test.go`. Goldens changed on purpose: `DraftNarrow`, `BinaryNarrow`, `DirectoryOverviewNarrow`, `SplitAnchorReplyNarrow`, `ReviewNavigatorNarrow` (names kept over counts, inspected side by side) and `BinaryImageModified` (one-unit colour rounding).
 
-Remaining uncertainty: not run on macOS or arm64.
+The suite also passes on arm64 Linux. Snapshots must be generated with the Go version in `go.mod`; newer releases compress the PNG fixture differently.
+
+Remaining uncertainty: not run on macOS.
 
 ## Changes that were missing from the review
 
