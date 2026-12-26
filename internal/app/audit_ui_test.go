@@ -227,27 +227,3 @@ func TestAuditPaletteFilterThenBlur(tt *testing.T) {
 		})
 	}
 }
-
-func TestAuditClickFirstFileFromOverview(tt *testing.T) {
-	store := ReviewStore{Dir: tt.TempDir()}
-	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
-	require.NoError(tt, err)
-	a := NewAside(store, r, DefaultAsideInitialState())
-	a.showOverview()
-	p := t.NewPilot(tt, a, 120, 30)
-	x, y, ok := findScreenText(p, "alpha.go", 0, 30)
-	require.True(tt, ok, p.ScreenText())
-	p.ClickAt(x, y)
-	require.Equal(tt, "alpha.go", a.active)
-}
-
-func TestAuditClickFoldMarkerFromOverviewOnlyFolds(tt *testing.T) {
-	a := multiDirApp(tt)
-	a.showOverview()
-	p := t.NewPilot(tt, a, 120, 30)
-	require.Contains(tt, p.ScreenText(), "main.go")
-	require.Contains(tt, strings.Split(p.ScreenText(), "\n")[2], "▼ cmd/aside")
-	p.ClickAt(1, 2)
-	require.NotContains(tt, strings.Split(p.ScreenText(), "\n")[2], "▼")
-	require.Empty(tt, a.activeDir)
-}

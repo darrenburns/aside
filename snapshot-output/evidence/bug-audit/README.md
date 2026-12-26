@@ -80,20 +80,6 @@ After: The file opens straight away.
 
 ![After](freeze-after.png)
 
-### Clicking the first file did nothing
-
-From the overview, the first row in the sidebar lit up but the file stayed closed.
-
-The sidebar only reacted when the selection moved, and it already rested on the first row. A click on that row now opens it.
-
-Before: b.txt is highlighted, but the overview is still showing.
-
-![Before](firstclick-before.png)
-
-After: b.txt opens.
-
-![After](firstclick-after.png)
-
 ### Find did not reach matches in long lines
 
 When a long line wraps over many rows, Find counted the match but left you at the top of the line.
@@ -239,3 +225,4 @@ After: Return rows[0], not the list
 - The command palette has no Reply or Resolve.
 - A very long step title pushes out its line number.
 - Files that use Git clean or smudge filters always say they changed during capture.
+- Clicking the first file from the overview does not open it. Terma's Tree moves its cursor to the first row while drawing, without reporting it, so the fix belongs in Terma.

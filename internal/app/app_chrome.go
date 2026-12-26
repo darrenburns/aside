@@ -632,25 +632,6 @@ type fileTreeWidget struct {
 	app *Aside
 }
 
-// OnMouseDown also opens the row under the cursor. From the overview the tree
-// cursor already rests on the first row, so clicking it moves nothing and the
-// tree alone would not report it.
-func (w fileTreeWidget) OnMouseDown(event t.MouseEvent) {
-	before := slices.Clone(w.State.CursorPath.Peek())
-	collapsed := w.State.IsCollapsed(before)
-	w.Tree.OnMouseDown(event)
-	if w.app.active != "" || w.app.activeDir != "" || event.ClickCount > 1 {
-		return
-	}
-	// A click on the fold marker only folds.
-	if !slices.Equal(before, w.State.CursorPath.Peek()) || collapsed != w.State.IsCollapsed(before) {
-		return
-	}
-	if node, ok := w.State.CursorNode(); ok {
-		w.OnCursorChange(node)
-	}
-}
-
 func (w fileTreeWidget) Keybinds() []t.Keybind {
 	binds := w.Tree.Keybinds()
 	if _, discarding := w.app.activeDiscardThread(); discarding {
