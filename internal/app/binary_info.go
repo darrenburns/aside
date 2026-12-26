@@ -736,7 +736,7 @@ func resampleImageToGrid(img image.Image, maxW, maxH int) *pixelGrid {
 					if wx <= 0 {
 						wx = 1
 					}
-					w := wx * wy
+					w := float64(wx * wy)
 					r16, g16, b16, a16 := img.At(b.Min.X+sx, b.Min.Y+sy).RGBA()
 					// img.At().RGBA() already returns alpha-premultiplied 16-bit values.
 					// Explicit conversions stop the compiler fusing multiply-adds, which
@@ -826,7 +826,7 @@ func downsampleGrid(src *pixelGrid, maxW, maxH int) *pixelGrid {
 					if wx <= 0 {
 						wx = 1
 					}
-					w := wx * wy
+					w := float64(wx * wy)
 					p := src.Pixels[sy*src.Width+sx]
 					af := float64(p.A) / 255.0
 					sumR += float64(float64(p.R) * af * w)

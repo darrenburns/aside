@@ -142,6 +142,9 @@ func TestExtractImageHeaderMetadata(tt *testing.T) {
 // transparency so image previews look vivid in tests and snapshots.
 func makeTestBadgePNG(tt *testing.T, w, h int, warm bool) []byte {
 	tt.Helper()
+	// Explicit conversions stop fused multiply-adds, so every architecture
+	// generates the same bytes.
+	hypot := func(x, y float64) float64 { return math.Sqrt(float64(x*x) + float64(y*y)) }
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	cx, cy := float64(w-1)/2.0, float64(h-1)/2.0
 	rad := min(cx, cy) * 0.88
@@ -149,7 +152,7 @@ func makeTestBadgePNG(tt *testing.T, w, h int, warm bool) []byte {
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			dx, dy := float64(x)-cx, float64(y)-cy
-			dist := math.Hypot(dx, dy)
+			dist := hypot(dx, dy)
 			if dist > rad {
 				continue // transparent corner -> reveals checkerboard
 			}
@@ -163,18 +166,18 @@ func makeTestBadgePNG(tt *testing.T, w, h int, warm bool) []byte {
 			var r, g, b uint8
 			if warm {
 				// Sunset amber -> coral -> blossom pink with glowing diamond core.
-				r = uint8(math.Round(246 + (235-246)*tDiag))
-				g = uint8(math.Round(186 + (98-186)*tDiag))
-				b = uint8(math.Round(96 + (148-96)*tDiag))
+				r = uint8(math.Round(246 + float64((235-246)*tDiag)))
+				g = uint8(math.Round(186 + float64((98-186)*tDiag)))
+				b = uint8(math.Round(96 + float64((148-96)*tDiag)))
 				if math.Abs(dx)+math.Abs(dy) < inner {
 					r, g, b = 255, 244, 214
 				}
 			} else {
 				// Ocean cyan -> deep sapphire with bright crescent ring.
-				r = uint8(math.Round(86 + (74-86)*tDiag))
-				g = uint8(math.Round(210 + (116-210)*tDiag))
-				b = uint8(math.Round(226 + (238-226)*tDiag))
-				if dist < inner && math.Hypot(dx-inner*0.35, dy+inner*0.2) > inner*0.62 {
+				r = uint8(math.Round(86 + float64((74-86)*tDiag)))
+				g = uint8(math.Round(210 + float64((116-210)*tDiag)))
+				b = uint8(math.Round(226 + float64((238-226)*tDiag)))
+				if dist < inner && hypot(dx-float64(inner*0.35), dy+float64(inner*0.2)) > inner*0.62 {
 					r, g, b = 228, 246, 255
 				}
 			}
