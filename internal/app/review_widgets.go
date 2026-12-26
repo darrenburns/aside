@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	t "github.com/darrenburns/terma"
 	"github.com/darrenburns/terma/fx"
 )
@@ -1308,10 +1309,11 @@ func (a *Aside) composerHeight() int {
 			col = 0
 			continue
 		}
-		col++
+		w := ansi.StringWidth(g)
+		col += w
 		if col > innerWidth {
 			lines++
-			col = 1
+			col = w
 		}
 	}
 	contentRows := clampInt(lines, 3, 12)

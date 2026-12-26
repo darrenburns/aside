@@ -59,8 +59,8 @@ func newMCPServer(store ReviewStore, scope mcpScope) *mcp.Server {
 		mcp.AddTool(server, &mcp.Tool{Name: "aside_" + operation, Description: description}, func(ctx context.Context, request *mcp.CallToolRequest, input ReviewRequest) (*mcp.CallToolResult, any, error) {
 			repo, err := scope.resolve(input.Repo)
 			if err != nil {
-				// Allow repo-less PR URLs when the server is unbound and no repo was named.
-				if !scope.bound && input.Repo == "" && operation == "open" && (isPRURL(input.PR) || allPRURLs(input.PRs)) {
+				// Repo-less PRs work when the server is unbound and no repo was named.
+				if !scope.bound && input.Repo == "" && allowedWithoutRepo(store, operation, input) {
 					repo, err = "", nil
 				}
 			}

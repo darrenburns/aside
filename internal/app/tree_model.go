@@ -93,7 +93,12 @@ func insertDiffFileIntoTree(root *treeBuildNode, file *DiffFile) {
 		}
 
 		isDir := idx < len(parts)-1
-		child := current.Children[part]
+		// A path can be both a deleted file and a new directory, or the reverse.
+		key := part
+		if isDir {
+			key += "/"
+		}
+		child := current.Children[key]
 		if child == nil {
 			child = &treeBuildNode{
 				Name:     part,
@@ -104,15 +109,7 @@ func insertDiffFileIntoTree(root *treeBuildNode, file *DiffFile) {
 			if !isDir {
 				child.Children = nil
 			}
-			current.Children[part] = child
-		}
-
-		if isDir {
-			child.IsDir = true
-			child.File = nil
-			if child.Children == nil {
-				child.Children = map[string]*treeBuildNode{}
-			}
+			current.Children[key] = child
 		}
 
 		current = child
@@ -217,11 +214,28 @@ func diffFileStatus(file *DiffFile) (string, diffFileStatusKind) {
 		return "D", diffFileStatusDeleted
 	case file.OldPath != "" && file.NewPath != "" && file.OldPath != file.NewPath:
 		return "R", diffFileStatusRenamed
-	case len(file.Hunks) > 0 || file.IsBinary || file.Additions > 0 || file.Deletions > 0:
+	case len(file.Hunks) > 0 || file.IsBinary || file.Additions > 0 || file.Deletions > 0 || fileModeChanged(file):
 		return "M", diffFileStatusModified
 	default:
 		return "", diffFileStatusUnchanged
 	}
+}
+
+// fileModeChanged reports whether Git recorded a permission or type change.
+func fileModeChanged(file *DiffFile) bool {
+	oldMode, newMode := fileModes(file)
+	return oldMode != "" && newMode != "" && oldMode != newMode
+}
+
+func fileModes(file *DiffFile) (oldMode, newMode string) {
+	for _, line := range file.Headers {
+		if mode, ok := strings.CutPrefix(line, "old mode "); ok {
+			oldMode = strings.TrimSpace(mode)
+		} else if mode, ok := strings.CutPrefix(line, "new mode "); ok {
+			newMode = strings.TrimSpace(mode)
+		}
+	}
+	return oldMode, newMode
 }
 
 func buildSortedTreeNodes(children map[string]*treeBuildNode) []t.TreeNode[DiffTreeNodeData] {

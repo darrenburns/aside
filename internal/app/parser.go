@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 var hunkHeaderPattern = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
@@ -23,6 +21,7 @@ func parseUnifiedDiff(raw string) (*DiffDocument, error) {
 	}
 	doc := &DiffDocument{}
 
+	deleted := map[string]*DiffFile{}
 	var currentFile *DiffFile
 	var currentHunk *DiffHunk
 	var oldLineCursor int
@@ -42,6 +41,13 @@ func parseUnifiedDiff(raw string) (*DiffDocument, error) {
 		}
 		flushHunk()
 		currentFile.DisplayPath = chooseDisplayPath(currentFile)
+		if old := deleted[currentFile.DisplayPath]; old != nil && mergeReplacedFile(old, currentFile) {
+			currentFile = nil
+			return
+		}
+		if currentFile.NewPath == "" {
+			deleted[currentFile.DisplayPath] = currentFile
+		}
 		doc.Files = append(doc.Files, currentFile)
 		currentFile = nil
 	}
@@ -101,12 +107,42 @@ func parseUnifiedDiff(raw string) (*DiffDocument, error) {
 	return doc, nil
 }
 
+// A type change (file to symlink), or a file untracked with git rm --cached,
+// appears as a deletion and an addition of one path. Files are keyed by path, so show it as one change.
+func mergeReplacedFile(old, new *DiffFile) bool {
+	if old.NewPath != "" || new.OldPath != "" || old.OldPath != new.NewPath {
+		return false
+	}
+	old.NewPath = new.NewPath
+	old.Headers = append(old.Headers, new.Headers...)
+	old.IsBinary = old.IsBinary || new.IsBinary
+	old.Additions += new.Additions
+	if len(old.Hunks) == 1 && len(new.Hunks) == 1 {
+		a, b := &old.Hunks[0], new.Hunks[0]
+		a.NewStart, a.NewCount = b.NewStart, b.NewCount
+		a.Lines = append(a.Lines, b.Lines...)
+		a.Header = fmt.Sprintf("@@ -%d,%d +%d,%d @@", a.OldStart, a.OldCount, a.NewStart, a.NewCount)
+	} else {
+		old.Hunks = append(old.Hunks, new.Hunks...)
+	}
+	return true
+}
+
 func normalizeDiffInput(raw string) string {
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
-	if strings.IndexByte(normalized, 0x1b) == -1 {
-		return normalized
+	return stripEscapes(normalized)
+}
+
+var sgrPattern = regexp.MustCompile("\x1b\\[[0-9;:]*m")
+
+// stripEscapes drops colour codes and shows any other escape as a symbol. It
+// never consumes ordinary text: an unterminated OSC or DCS string in a source
+// file would otherwise swallow the rest of the diff.
+func stripEscapes(text string) string {
+	if strings.IndexByte(text, 0x1b) == -1 {
+		return text
 	}
-	return ansi.Strip(normalized)
+	return strings.ReplaceAll(sgrPattern.ReplaceAllString(text, ""), "\x1b", "\u241b")
 }
 
 func parseDiffGitPaths(line string) (oldPath string, newPath string) {

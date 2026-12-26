@@ -808,6 +808,9 @@ func (a *Aside) show(w *workspace, latest *Review, seen int) {
 		a.status.Set("")
 	}
 	a.showDelivery()
+	if w.files != nil {
+		a.syncReviewNavigator() // Hidden resolved comments is a shared setting.
+	}
 	if w.files == nil {
 		a.rebuildFiles()
 	} else if w.waitingForText && !w.readingText {

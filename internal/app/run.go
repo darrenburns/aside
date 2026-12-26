@@ -56,6 +56,9 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		flags.SetOutput(errOut)
 		repo := flags.String("repo", "", "bind the server to this repository and its worktrees (default: any repository the agent names)")
 		if err := flags.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		scope := mcpScope{bound: *repo != ""}
@@ -571,19 +574,7 @@ func runReviewCLI(store ReviewStore, args []string, in io.Reader, out, errOut io
 	root, err := repoRoot(*repo)
 	if err != nil {
 		// PR URLs and repo-less PR reviews can be used outside a local checkout.
-		allowNoRepo := false
-		if !repoExplicit {
-			if op == "open" && (isPRURL(req.PR) || allPRURLs(req.PRs)) {
-				allowNoRepo = true
-			} else if req.Session != "" && req.ID == "" && (op == "read" || op == "feedback" || op == "wait") {
-				allowNoRepo = true
-			} else if req.ID != "" && op != "open" && op != "list" {
-				if existing, readErr := store.Read(req.ID); readErr == nil && existing.IsPR() && existing.Repo == "" {
-					allowNoRepo = true
-				}
-			}
-		}
-		if !allowNoRepo {
+		if repoExplicit || !allowedWithoutRepo(store, op, req) {
 			return err
 		}
 		root = ""
@@ -738,4 +729,21 @@ func submittedReview(r *Review) *Review {
 		}
 	}
 	return &copy
+}
+
+// allowedWithoutRepo reports whether an operation makes sense outside a local
+// checkout: opening a PR by URL, following a session, or using a PR review
+// that was opened without a clone.
+func allowedWithoutRepo(store ReviewStore, op string, req ReviewRequest) bool {
+	switch {
+	case op == "open":
+		return isPRURL(req.PR) || allPRURLs(req.PRs)
+	case op == "list":
+		return false
+	case req.ID != "":
+		existing, err := store.Read(req.ID)
+		return err == nil && existing.IsPR() && existing.Repo == ""
+	default:
+		return req.Session != "" && (op == "read" || op == "feedback" || op == "wait")
+	}
 }

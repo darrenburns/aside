@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -104,6 +106,9 @@ type RenderedDiffLine struct {
 	ContentWidth int
 	// Gap is 1 + the index of the hidden unchanged run a hunk header expands.
 	Gap int
+	// Source is the original text, set when drawing changes it (tabs become
+	// spaces, control characters become symbols), so copying stays exact.
+	Source string
 }
 
 // RenderedFile is the display model for one file diff.
@@ -124,6 +129,7 @@ type RenderedSideCell struct {
 	Prefix       string
 	Segments     []RenderedSegment
 	ContentWidth int
+	Source       string
 }
 
 // SideBySideRenderedRow is a row in side-by-side mode.
@@ -222,6 +228,10 @@ func renderDiffPair(file *DiffFile, intralineEnabled bool, syntax *fileSyntax, m
 				old, added = old[n:], added[m:]
 			}
 			lines = append(lines, block.Removes...)
+			if block.RemovesNote != nil {
+				rows = append(rows, SideBySideRenderedRow{Shared: block.RemovesNote})
+				lines = append(lines, *block.RemovesNote)
+			}
 			lines = append(lines, block.Adds...)
 		}
 	}
@@ -358,7 +368,9 @@ type hunkRenderedBlock struct {
 	// when that differs from the new file's highlighting.
 	SharedOld *RenderedDiffLine
 	Removes   []RenderedDiffLine
-	Adds      []RenderedDiffLine
+	// RemovesNote is a "no newline" marker between the removed and added lines.
+	RemovesNote *RenderedDiffLine
+	Adds        []RenderedDiffLine
 }
 
 func plainLineSegments(contents []string) [][]RenderedSegment {
@@ -404,13 +416,13 @@ func lexHunkSide(lexer chroma.Lexer, contents []string, syntax *fileSyntax) [][]
 		return plainLineSegments(contents)
 	}
 	for i, c := range contents {
-		if len(out[i]) == 0 {
-			if c != "" {
-				out[i] = []RenderedSegment{{Text: c, Role: TokenRoleSyntaxPlain}}
-			} else {
-				out[i] = []RenderedSegment{}
-			}
+		// Some lexers rewrite their input: a lone carriage return becomes a line
+		// break, shifting every later line. Never draw text the file lacks.
+		segs, ok := syntaxLine(out, i+1, c)
+		if !ok {
+			segs = plainLineSegments(contents[i : i+1])[0]
 		}
+		out[i] = segs
 	}
 	if syntax != nil && syntax.hunkCache != nil {
 		syntax.hunkCache.store(key, out)
@@ -632,6 +644,14 @@ func lexHunkLinesAlone(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax) []
 }
 
 func renderedLineFromLexedDiffLine(line DiffLine, segs []RenderedSegment) RenderedDiffLine {
+	rendered := renderedLineFromSegments(line, segs)
+	if strings.IndexFunc(line.Content, unicode.IsControl) >= 0 {
+		rendered.Source = line.Content
+	}
+	return rendered
+}
+
+func renderedLineFromSegments(line DiffLine, segs []RenderedSegment) RenderedDiffLine {
 	switch line.Kind {
 	case DiffLineContext:
 		return newRenderedLine(RenderedLineContext, line.OldLine, line.NewLine, " ", segs)
@@ -671,6 +691,14 @@ func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax
 				idx++
 			}
 
+			// The old side's "no newline" marker does not end a replacement.
+			var note *RenderedDiffLine
+			if idx+1 < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineMeta && hunk.Lines[idx+1].Kind == DiffLineAdd {
+				rendered := renderedLineFromLexedDiffLine(hunk.Lines[idx], nil)
+				note = &rendered
+				idx++
+			}
+
 			adds := make([]RenderedDiffLine, 0, 4)
 			for idx < len(hunk.Lines) && hunk.Lines[idx].Kind == DiffLineAdd {
 				adds = append(adds, changedLine(idx))
@@ -678,8 +706,9 @@ func buildHunkRenderBlocks(hunk DiffHunk, lexer chroma.Lexer, syntax *fileSyntax
 			}
 
 			blocks = append(blocks, hunkRenderedBlock{
-				Removes: removes,
-				Adds:    adds,
+				Removes:     removes,
+				RemovesNote: note,
+				Adds:        adds,
 			})
 		case DiffLineAdd:
 			adds := make([]RenderedDiffLine, 0, 4)
@@ -925,6 +954,7 @@ func leftCellFromRenderedLine(line RenderedDiffLine) *RenderedSideCell {
 		Prefix:       line.Prefix,
 		Segments:     line.Segments,
 		ContentWidth: line.ContentWidth,
+		Source:       line.Source,
 	}
 }
 
@@ -936,6 +966,7 @@ func rightCellFromRenderedLine(line RenderedDiffLine) *RenderedSideCell {
 		Prefix:       line.Prefix,
 		Segments:     line.Segments,
 		ContentWidth: line.ContentWidth,
+		Source:       line.Source,
 	}
 }
 
@@ -1086,6 +1117,23 @@ func lexLineSegments(lexer chroma.Lexer, content string) []RenderedSegment {
 	return result
 }
 
+// controlSymbol is a visible stand-in for a control character, which a terminal
+// would otherwise act on, or "" for ordinary text.
+func controlSymbol(grapheme string) string {
+	r, size := utf8.DecodeRuneInString(grapheme)
+	switch {
+	case size != len(grapheme):
+		return ""
+	case r == 0x7f:
+		return "\u2421"
+	case r < 0x20:
+		return string(rune(0x2400) + r)
+	case r == utf8.RuneError && size == 1, unicode.IsControl(r):
+		return "\ufffd"
+	}
+	return ""
+}
+
 var tabSpaces = [...]string{"", " ", "  ", "   ", "    "}
 
 func expandTabsInSegments(segments []RenderedSegment, tabWidth int) ([]RenderedSegment, int) {
@@ -1176,6 +1224,12 @@ func expandTabsInSegments(segments []RenderedSegment, tabWidth int) ([]RenderedS
 				}
 				column += spaces
 			} else {
+				if symbol := controlSymbol(grapheme); symbol != "" {
+					buf.WriteString(symbol)
+					remaining = remaining[len(grapheme):]
+					column++
+					continue
+				}
 				buf.WriteString(grapheme)
 				if width <= 0 {
 					width = ansi.StringWidth(grapheme)

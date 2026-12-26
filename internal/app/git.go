@@ -57,7 +57,7 @@ func repoRoot(dir string) (string, error) {
 // unified diff parser uses to identify files and count source lines.
 func gitDiffArgs(args ...string) []string {
 	return append([]string{
-		"-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false",
+		"-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "-c", "diff.submodule=short",
 		"diff", "--src-prefix=a/", "--dst-prefix=b/",
 		"--no-ext-diff", "--no-textconv", "--no-color",
 	}, args...)
@@ -109,7 +109,10 @@ func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, 
 	}
 	if err != nil {
 		// Empty repositories have no HEAD; compare against Git's empty tree.
-		head = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+		// Its ID depends on the repository's object format.
+		if head, err = gitQuick(repo, "hash-object", "-t", "tree", "/dev/null"); err != nil {
+			head = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+		}
 	}
 	head = strings.TrimSpace(head)
 
@@ -143,16 +146,30 @@ func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, 
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
+			if errors.Is(err, os.ErrPermission) {
+				appendUnshownFileDiff(&diffBuf, path, "100644")
+				continue
+			}
 			return ReviewSnapshot{}, "", err
 		}
-		if info.IsDir() {
+		if info.Mode()&os.ModeSymlink != 0 {
+			// Like Git, record where the link points and never follow it.
+			target, err := os.Readlink(full)
+			if err != nil {
+				continue
+			}
+			appendUntrackedFileDiff(&diffBuf, path, "120000", []byte(target))
 			continue
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		if !info.Mode().IsRegular() {
 			continue
-		} // Never follow untracked symlinks.
-		if info.Size() > 2*1024*1024 {
-			fmt.Fprintf(&diffBuf, "diff --git %s %s\nBinary files /dev/null and %s differ\n", strconv.Quote("a/"+path), strconv.Quote("b/"+path), strconv.Quote("b/"+path))
+		}
+		mode := "100644"
+		if info.Mode()&0100 != 0 {
+			mode = "100755"
+		}
+		if info.Size() > maxContentBytes {
+			appendUnshownFileDiff(&diffBuf, path, mode)
 			continue
 		}
 		data, err := os.ReadFile(full)
@@ -160,9 +177,14 @@ func captureWorkingTreeSinceWithFingerprint(repo, base string) (ReviewSnapshot, 
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
+			// One unreadable file must not hide the rest of the review.
+			if errors.Is(err, os.ErrPermission) {
+				appendUnshownFileDiff(&diffBuf, path, mode)
+				continue
+			}
 			return ReviewSnapshot{}, "", err
 		}
-		appendUntrackedFileDiff(&diffBuf, path, data)
+		appendUntrackedFileDiff(&diffBuf, path, mode, data)
 	}
 	diff = diffBuf.String()
 
@@ -233,10 +255,16 @@ func listSnapshotFiles(repo string, snap ReviewSnapshot) ([]string, error) {
 
 // appendUntrackedFileDiff formats a new-file unified diff in-process without
 // spawning a git subprocess per untracked file.
-func appendUntrackedFileDiff(b *strings.Builder, path string, data []byte) {
+// appendUnshownFileDiff lists an untracked file whose contents are not shown.
+func appendUnshownFileDiff(b *strings.Builder, path, mode string) {
+	bPath := formatDiffHeaderPath("b/", path)
+	fmt.Fprintf(b, "diff --git %s %s\nnew file mode %s\nBinary files /dev/null and %s differ\n", formatDiffHeaderPath("a/", path), bPath, mode, bPath)
+}
+
+func appendUntrackedFileDiff(b *strings.Builder, path, mode string, data []byte) {
 	aPath := formatDiffHeaderPath("a/", path)
 	bPath := formatDiffHeaderPath("b/", path)
-	fmt.Fprintf(b, "diff --git %s %s\nnew file mode 100644\n", aPath, bPath)
+	fmt.Fprintf(b, "diff --git %s %s\nnew file mode %s\n", aPath, bPath, mode)
 	if len(data) == 0 {
 		return
 	}
@@ -480,7 +508,35 @@ func listWorktrees(repo string) ([]Worktree, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseWorktreeList(out), nil
+	worktrees := parseWorktreeList(out)
+	// For a submodule or a separate Git directory, Git names the Git directory
+	// as the main worktree. Use the checkout, which is where reviews live.
+	if len(worktrees) > 0 && worktrees[0].Main {
+		if _, err := os.Lstat(filepath.Join(worktrees[0].Path, ".git")); errors.Is(err, os.ErrNotExist) {
+			if root, ok := mainCheckout(repo); ok {
+				worktrees[0].Path = root
+			}
+		}
+	}
+	return worktrees, nil
+}
+
+// mainCheckout is repo's root when repo is its family's main checkout.
+func mainCheckout(repo string) (string, bool) {
+	gitDir, err := gitQuick(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", false
+	}
+	common, err := gitCommonDir(repo)
+	if err != nil {
+		return "", false
+	}
+	dir, err := filepath.EvalSymlinks(strings.TrimSpace(gitDir))
+	if err != nil || dir != common {
+		return "", false
+	}
+	root, err := repoRoot(repo)
+	return root, err == nil
 }
 func parseWorktreeList(out string) []Worktree {
 	var worktrees []Worktree
@@ -734,6 +790,12 @@ func readWorktreeStatus(ctx context.Context, repo string, expandTimeout time.Dur
 			continue
 		}
 		trackedPaths = append(trackedPaths, path)
+		// Git does not report a new directory that took a deleted file's place.
+		if y == 'D' {
+			if info, err := os.Lstat(filepath.Join(repo, path)); err == nil && info.IsDir() {
+				untrackedDirs = append(untrackedDirs, path+"/")
+			}
+		}
 	}
 	if len(untrackedDirs) > 0 {
 		expanded, err := expandUntrackedDirs(repo, untrackedDirs, expandTimeout)

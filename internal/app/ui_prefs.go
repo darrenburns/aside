@@ -239,6 +239,10 @@ func saveStartupConfig(path string, cfg startupConfig) error {
 	if err := validateStartupConfig(path, cfg); err != nil {
 		return err
 	}
+	// Write through a symlinked config, such as one kept in a dotfiles repo.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}

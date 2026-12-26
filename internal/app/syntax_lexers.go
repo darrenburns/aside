@@ -205,7 +205,34 @@ func prepareLexer(lexer chroma.Lexer, jsx bool) chroma.Lexer {
 	case "TypeScript", "JavaScript", "react":
 		lexer = scriptLexer{Lexer: lexer, jsx: jsx}
 	}
-	return chroma.Coalesce(lexer)
+	return chroma.Coalesce(boundedLexer{lexer})
+}
+
+// boundedLexer ends a token stream that stops making progress. Some of
+// chroma's lexers (Jungle, JSONata) can emit empty tokens forever, and
+// Coalesce skips those in its own loop, which would hang the app. Lines left
+// without tokens are drawn as plain text.
+type boundedLexer struct{ chroma.Lexer }
+
+func (l boundedLexer) Tokenise(options *chroma.TokeniseOptions, text string) (chroma.Iterator, error) {
+	iterator, err := l.Lexer.Tokenise(options, text)
+	if err != nil {
+		return nil, err
+	}
+	const maxEmptyTokens = 1000
+	empty := 0
+	return func() chroma.Token {
+		if empty > maxEmptyTokens {
+			return chroma.EOF
+		}
+		token := iterator()
+		if token.Value == "" {
+			empty++
+		} else {
+			empty = 0
+		}
+		return token
+	}, nil
 }
 
 // lexerName returns the language name before any script refinements.

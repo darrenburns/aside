@@ -44,6 +44,7 @@ var (
 
 // markdownBody renders one comment message.
 func markdownBody(body string, theme t.ThemeData) t.Widget {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
 	key := markdownBodyCacheKey{
 		body:       body,
 		themeName:  theme.Name,
@@ -121,7 +122,11 @@ func (r markdownRenderer) block(n ast.Node) t.Widget {
 		return r.table(node)
 	default:
 		// HTML blocks and anything unrecognised: show the source text.
-		return t.Text{Content: safeText(strings.TrimRight(r.lines(n), "\n")), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: r.theme.TextMuted}}
+		source := r.lines(n)
+		if html, ok := n.(*ast.HTMLBlock); ok && html.HasClosure() {
+			source += string(html.ClosureLine.Value(r.source))
+		}
+		return t.Text{Content: safeText(strings.TrimRight(source, "\n")), Wrap: t.WrapSoft, Style: t.Style{Width: t.Flex(1), ForegroundColor: r.theme.TextMuted}}
 	}
 }
 
@@ -244,10 +249,28 @@ func (r markdownRenderer) span(value string, style t.SpanStyle) t.Span {
 	return t.StyledSpan(safeText(value), style)
 }
 
+// unescapeMarkdown resolves entities and backslash escapes in one pass, so an
+// escaped "\&lt;" stays literal.
+func unescapeMarkdown(source []byte) string {
+	var b strings.Builder
+	flush := func(part []byte) { b.Write(util.ResolveEntityNames(util.ResolveNumericReferences(part))) }
+	start := 0
+	for i := 0; i+1 < len(source); i++ {
+		if source[i] == '\\' && util.IsPunct(source[i+1]) {
+			flush(source[start:i])
+			b.WriteByte(source[i+1])
+			i++
+			start = i + 1
+		}
+	}
+	flush(source[start:])
+	return b.String()
+}
+
 func (r markdownRenderer) inline(n ast.Node, style t.SpanStyle) []t.Span {
 	switch node := n.(type) {
 	case *ast.Text:
-		value := string(util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(node.Segment.Value(r.source)))))
+		value := unescapeMarkdown(node.Segment.Value(r.source))
 		spans := []t.Span{r.span(value, style)}
 		if node.HardLineBreak() || (node.SoftLineBreak() && r.summary) {
 			spans = append(spans, t.PlainSpan("\n"))
@@ -267,7 +290,7 @@ func (r markdownRenderer) inline(n ast.Node, style t.SpanStyle) []t.Span {
 				b.Write(segment.Segment.Value(r.source))
 			}
 		}
-		return []t.Span{r.span(b.String(), code)}
+		return []t.Span{r.span(strings.ReplaceAll(b.String(), "\n", " "), code)}
 	case *ast.Emphasis:
 		if node.Level >= 2 {
 			style.Bold = true
@@ -318,6 +341,7 @@ func plainText(spans []t.Span) string {
 // markdownSummary is a one-line preview: the first line of text with Markdown
 // syntax removed.
 func markdownSummary(body string) string {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
 	markdownCacheMu.RLock()
 	if cached, ok := markdownSummaryCache[body]; ok {
 		markdownCacheMu.RUnlock()

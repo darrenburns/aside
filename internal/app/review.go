@@ -527,13 +527,15 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
+		// One damaged or stray file must not hide every other review. Reading
+		// a review by its ID still reports the damage.
 		path, err := s.path(id)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		if repo != "" {
 			var header struct {
@@ -542,7 +544,7 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 				PR     *PRMeta `json:"pr"`
 			}
 			if err := json.Unmarshal(data, &header); err != nil {
-				return nil, fmt.Errorf("read review: %w", err)
+				continue
 			}
 			if !accessible(&Review{Repo: header.Repo, Source: header.Source, PR: header.PR}) {
 				continue
@@ -550,7 +552,7 @@ func (s ReviewStore) List(repo string) ([]*Review, error) {
 		}
 		r, err := parseReview(id, data)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		if repo == "" || accessible(r) {
 			reviews = append(reviews, r)
@@ -1080,6 +1082,10 @@ func (s ReviewStore) SetStatus(id, threadID, status, actor string) (*Review, err
 	return s.Update(id, nil, func(r *Review) error {
 		for i := range r.Threads {
 			if r.Threads[i].ID == threadID {
+				// The user may resolve a thread while an agent is still working on it.
+				if actor != localUser && r.Threads[i].Status == "resolved" {
+					return errors.New("the user already resolved this thread; its status was not changed")
+				}
 				r.Threads[i].Status = status
 				r.Threads[i].Revision = r.Revision + 1
 				r.Threads[i].UpdatedBy = actor

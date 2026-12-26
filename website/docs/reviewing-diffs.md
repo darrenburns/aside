@@ -56,7 +56,7 @@ Press `v` to toggle between unified and side-by-side split view. In split view, 
 On narrow terminals, split view gets out of the way automatically:
 
 - Below **104 columns**, entering split view hides the sidebar and brings it back when you return to unified view.
-- Below **80 columns** in the diff pane, Aside falls back to unified view so lines stay readable.
+- In terminals narrower than **80 columns**, Aside falls back to unified view so lines stay readable.
 
 ### Expanding context and whole files
 

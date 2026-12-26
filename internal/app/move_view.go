@@ -140,6 +140,7 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 	}
 	var link moveLink
 	var contentX, wrap int
+	var segments []RenderedSegment
 	endX := width
 	if d.LayoutMode == DiffLayoutSideBySide {
 		s := d.currentSideBySide()
@@ -154,8 +155,14 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 		wrap = wr
 		if x < p.DividerX {
 			link, contentX, endX = row.Left.moveLink(), p.LeftPaneX+p.LeftGutterWidth, p.DividerX
+			if row.Left != nil {
+				segments = row.Left.Segments
+			}
 		} else if x >= p.RightPaneX {
 			link, contentX = row.Right.moveLink(), p.RightPaneX+p.RightGutterWidth
+			if row.Right != nil {
+				segments = row.Right.Segments
+			}
 		}
 	} else {
 		u := d.currentRendered()
@@ -167,13 +174,14 @@ func (d DiffView) moveAt(event t.MouseEvent) (moveLink, bool) {
 			return moveLink{}, false
 		}
 		link, contentX, wrap = line.moveLink(), renderedGutterWidth(u, d.HideChangeSigns), wr
+		segments = line.Segments
 	}
 	if link.block == nil {
 		return link, false
 	}
 	scrollX := d.currentHorizontalScroll()
 	if d.HardWrap {
-		scrollX = wrap * (endX - contentX)
+		scrollX, _ = wrapRowSpan(segments, link.width, max(1, endX-contentX), wrap)
 		if wrap > 0 && scrollX >= link.width {
 			return link, false // Padding under the shorter split pane.
 		}

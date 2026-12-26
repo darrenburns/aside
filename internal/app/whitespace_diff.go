@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -50,7 +51,8 @@ func filterWhitespaceFile(file *DiffFile) (*DiffFile, bool) {
 			keptHunks = append(keptHunks, sub)
 		}
 	}
-	if len(keptHunks) == 0 {
+	// A permission change is still a change once its whitespace edits are hidden.
+	if len(keptHunks) == 0 && !fileModeChanged(file) {
 		return nil, false
 	}
 	cp := *file
@@ -86,7 +88,16 @@ func filterWhitespaceHunk(hunk DiffHunk) []DiffHunk {
 			continue
 		}
 		var removes, adds []DiffLine
-		for i < len(hunk.Lines) && (hunk.Lines[i].Kind == DiffLineRemove || hunk.Lines[i].Kind == DiffLineAdd) {
+		var note *DiffLine // The old side's "no newline" marker, between removes and adds.
+		for i < len(hunk.Lines) && hunk.Lines[i].Kind != DiffLineContext {
+			if hunk.Lines[i].Kind == DiffLineMeta {
+				if note != nil || len(adds) > 0 || i+1 == len(hunk.Lines) || hunk.Lines[i+1].Kind != DiffLineAdd {
+					break
+				}
+				note = &hunk.Lines[i]
+				i++
+				continue
+			}
 			if hunk.Lines[i].Kind == DiffLineRemove {
 				removes = append(removes, hunk.Lines[i])
 			} else {
@@ -94,7 +105,16 @@ func filterWhitespaceHunk(hunk DiffHunk) []DiffHunk {
 			}
 			i++
 		}
-		converted = append(converted, pairWhitespaceBlock(removes, adds)...)
+		paired := pairWhitespaceBlock(removes, adds)
+		if note != nil {
+			for k := len(paired) - 1; k >= 0; k-- {
+				if paired[k].Kind == DiffLineRemove {
+					paired = slices.Insert(paired, k+1, *note)
+					break
+				}
+			}
+		}
+		converted = append(converted, paired...)
 	}
 
 	return splitFilteredHunk(converted, hunkSection(hunk.Header))

@@ -186,7 +186,11 @@ func (a *Aside) paletteItems() []t.CommandPaletteItem {
 		a.palette.SetNextFocusIDOnClose(jumpLineID)
 		a.openJumpToLine()
 	})
-	add("Filter files", "/", a.openFilter)
+	add("Filter files", "/", func() {
+		a.palette.SetNextFocusIDOnClose(filterID)
+		a.keepFilterOnBlur = true
+		a.openFilter()
+	})
 	add("Next file", "n", func() { a.nextFile(1) })
 	add("Previous file", "p", func() { a.nextFile(-1) })
 	add("Next unseen file", "u", a.nextUnseenFile)

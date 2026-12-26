@@ -170,13 +170,19 @@ func (a *Aside) buildReviewOverviewCard(b *overviewBuild) t.Widget {
 	return a.overviewCardFrame(theme, leftTitle, rightTitle, children)
 }
 
+// whitespaceHidesChanges reports whether an empty list is due to -w: the
+// snapshot has changes, but only in whitespace.
+func (a *Aside) whitespaceHidesChanges() bool {
+	return a.ignoreWhitespace.Get() && a.parsedDoc != nil && len(a.parsedDoc.Files) > 0
+}
+
 func (a *Aside) emptyStateTag() string {
 	switch {
 	case a.filter.GetText() != "":
 		return "No matches"
 	case a.compareFrom != "":
 		return "No round changes"
-	case a.ignoreWhitespace.Get():
+	case a.whitespaceHidesChanges():
 		return "Whitespace only"
 	case !a.allFiles.Get() && isLiveSource(a.review.Source):
 		return "Clean tree"
@@ -534,12 +540,15 @@ func (a *Aside) buildEmptyReasonSection(b *overviewBuild) []t.Widget {
 		}
 		heading = "No changes since " + since
 		detail = "Both snapshots have identical file contents."
+		if a.ignoreWhitespace.Get() {
+			detail = "No changes between these snapshots while whitespace is ignored (W shows it)."
+		}
 		actions = append(actions, shortcutButton{
 			Button:   t.Button{ID: "empty-full-review", Label: "Show full review", Variant: t.ButtonPrimary, OnPress: a.toggleCompare},
 			Shortcut: "s",
 			Key:      "s",
 		})
-	case a.ignoreWhitespace.Get():
+	case a.whitespaceHidesChanges():
 		heading = "Only whitespace changes hidden"
 		detail = "All changed lines in this view are whitespace-only edits."
 		actions = append(actions, shortcutButton{
@@ -887,7 +896,7 @@ func pluralize(n int, singular, plural string) string {
 }
 
 func escapeMarkup(s string) string {
-	return strings.NewReplacer("[", "\\[", "]", "\\]").Replace(s)
+	return strings.NewReplacer("[", "[[", "]", "]]").Replace(s)
 }
 
 // --- Directory & overview data / navigation helpers ---
@@ -1033,7 +1042,7 @@ func (a *Aside) overviewPrimaryAction() {
 		a.clearFilter()
 	case a.compareFrom != "":
 		a.toggleCompare()
-	case a.ignoreWhitespace.Get():
+	case a.whitespaceHidesChanges():
 		a.toggleIgnoreWhitespace()
 	case !a.allFiles.Get():
 		a.toggleAllFiles()

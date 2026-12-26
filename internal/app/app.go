@@ -88,6 +88,8 @@ type Aside struct {
 	workspaces   map[string]*workspace // Loaded workspaces by review ID.
 	lexerMatches lexerMatchCache
 
+	keepFilterOnBlur bool // The closing palette passes focus through the new filter once.
+
 	// Syntax caches are shared by immutable content across workspaces.
 	syntaxCache      map[syntaxSource][][]RenderedSegment
 	syntaxCacheBytes int
@@ -897,7 +899,7 @@ func (a *Aside) apply(r *Review) {
 				break
 			}
 		}
-		if !missingPath {
+		if !missingPath && !a.hasOrphanedPlaceholder() {
 			if a.active == "" {
 				a.syncReviewNavigator()
 			} else if captureChanged && a.activeBinary != nil {
@@ -913,6 +915,25 @@ func (a *Aside) apply(r *Review) {
 	}
 	a.rebuildFiles()
 	a.bump()
+}
+
+// hasOrphanedPlaceholder reports whether the changed-file list still holds an
+// unchanged file that was only there to keep a now-removed comment reachable.
+func (a *Aside) hasOrphanedPlaceholder() bool {
+	if a.allFiles.Peek() {
+		return false
+	}
+	for path, file := range a.files {
+		if len(file.Hunks) > 0 || len(file.Headers) > 0 || file.IsBinary || file.Note != "" {
+			continue
+		}
+		if !slices.ContainsFunc(a.review.Threads, func(thread ReviewThread) bool {
+			return thread.Anchor.Path == path && a.isThreadVisibleInDiff(thread)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Aside) keptLinesSignature(path string) string {
@@ -1531,7 +1552,7 @@ func (a *Aside) contextualRootKeybinds() []t.Keybind {
 			}
 		case a.compareFrom != "":
 			binds = append(binds, t.Keybind{Key: "s", Name: "show full review", Action: a.toggleCompare})
-		case a.ignoreWhitespace.Get():
+		case a.whitespaceHidesChanges():
 			binds = append(binds, t.Keybind{Key: "W", Name: "show whitespace", Action: a.toggleIgnoreWhitespace})
 		case !a.allFiles.Get():
 			binds = append(binds, t.Keybind{Key: "a", Name: "browse all files", Action: a.toggleAllFiles})
@@ -2359,11 +2380,15 @@ func (a *Aside) finishRefresh(seq uint64, reviewID, previous string, live bool, 
 		return
 	}
 	if !live {
+		a.recordArrivingThreads(a.review, r)
+		a.recordUnreadSince(r, a.review.Revision)
 		a.apply(r)
 		a.notifyInfo("Review reloaded (pinned snapshot)")
 		return
 	}
 	a.captured = fingerprint
+	a.recordArrivingThreads(a.review, r)
+	a.recordUnreadSince(r, a.review.Revision)
 	a.apply(r)
 	if r.Current != previous && a.compareFrom == "" {
 		a.notifySuccess("Refreshed · s shows what changed since the previous snapshot")

@@ -713,7 +713,7 @@ func selectedLinesTextFromRendered(rendered *RenderedFile, start, end int) strin
 	var parts []string
 	for i := max(0, start); i <= end && i < len(rendered.Lines); i++ {
 		if line := rendered.Lines[i]; line.OldLine > 0 || line.NewLine > 0 {
-			parts = append(parts, lineText(line))
+			parts = append(parts, sourceOr(line.Source, lineText(line)))
 		}
 	}
 	return strings.Join(parts, "\n")
@@ -727,9 +727,9 @@ func selectedLinesTextFromSplit(split *SideBySideRenderedFile, start, end int) s
 	for i := max(0, start); i <= end && i < len(split.Rows); i++ {
 		row := split.Rows[i]
 		if row.Right != nil {
-			parts = append(parts, diffCellText(row.Right))
+			parts = append(parts, sourceOr(row.Right.Source, diffCellText(row.Right)))
 		} else if row.Left != nil {
-			parts = append(parts, diffCellText(row.Left))
+			parts = append(parts, sourceOr(row.Left.Source, diffCellText(row.Left)))
 		}
 	}
 	return strings.Join(parts, "\n")
@@ -815,7 +815,7 @@ func selectedUnifiedTextFromRendered(rendered *RenderedFile, start DiffSelection
 	var parts []string
 	lastIdx := min(end.Row, len(rendered.Lines)-1)
 	for idx := max(0, start.Row); idx <= lastIdx; idx++ {
-		text := lineText(rendered.Lines[idx])
+		text, source := lineText(rendered.Lines[idx]), rendered.Lines[idx].Source
 		partStart := 0
 		partEnd := graphemeCount(text)
 		if idx == start.Row {
@@ -827,7 +827,7 @@ func selectedUnifiedTextFromRendered(rendered *RenderedFile, start DiffSelection
 		if partEnd < partStart {
 			partEnd = partStart
 		}
-		parts = append(parts, sliceTextByGraphemeRange(text, partStart, partEnd))
+		parts = append(parts, selectedSource(text, source, partStart, partEnd))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -844,7 +844,7 @@ func selectedSideBySideTextFromSplit(sideBySide *SideBySideRenderedFile, track D
 	var parts []string
 	lastIdx := min(end.Row, len(sideBySide.Rows)-1)
 	for idx := max(0, start.Row); idx <= lastIdx; idx++ {
-		text := selectedSideRowText(sideBySide.Rows[idx], track)
+		text, source := selectedSideRowText(sideBySide.Rows[idx], track), selectedSideRowSource(sideBySide.Rows[idx], track)
 		partStart := 0
 		partEnd := graphemeCount(text)
 		if idx == start.Row {
@@ -856,7 +856,7 @@ func selectedSideBySideTextFromSplit(sideBySide *SideBySideRenderedFile, track D
 		if partEnd < partStart {
 			partEnd = partStart
 		}
-		parts = append(parts, sliceTextByGraphemeRange(text, partStart, partEnd))
+		parts = append(parts, selectedSource(text, source, partStart, partEnd))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -873,6 +873,55 @@ func selectedSideRowText(row SideBySideRenderedRow, track DiffSelectionTrack) st
 	default:
 		return ""
 	}
+}
+
+func selectedSideRowSource(row SideBySideRenderedRow, track DiffSelectionTrack) string {
+	switch {
+	case row.Shared != nil:
+		return row.Shared.Source
+	case track == DiffSelectionTrackLeft && row.Left != nil:
+		return row.Left.Source
+	case track == DiffSelectionTrackRight && row.Right != nil:
+		return row.Right.Source
+	}
+	return ""
+}
+
+func sourceOr(source, text string) string {
+	if source != "" {
+		return source
+	}
+	return text
+}
+
+// selectedSource returns the original text behind a range of drawn
+// characters. A tab is included when any of its cells are selected.
+func selectedSource(text, source string, start, end int) string {
+	if source == "" {
+		return sliceTextByGraphemeRange(text, start, end)
+	}
+	var b strings.Builder
+	column, drawn := 0, 0
+	for len(source) > 0 && drawn < end {
+		grapheme, width := ansi.FirstGraphemeCluster(source, ansi.GraphemeWidth)
+		if grapheme == "" {
+			break
+		}
+		cells := 1
+		if grapheme == "\t" {
+			cells = diffTabWidth - column%diffTabWidth
+			width = cells
+		} else if width <= 0 {
+			width = max(1, ansi.StringWidth(grapheme))
+		}
+		if start < end && drawn+cells > start {
+			b.WriteString(grapheme)
+		}
+		column += width
+		drawn += cells
+		source = source[len(grapheme):]
+	}
+	return b.String()
 }
 
 func lineSelectionRange(rowIdx int, start DiffSelectionPoint, end DiffSelectionPoint) (rangeStart, rangeEnd int) {

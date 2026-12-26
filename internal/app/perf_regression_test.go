@@ -99,7 +99,7 @@ func TestSynthesizedUntrackedDiffHandlesTextNoNewlineEmptyAndBinary(tt *testing.
 	for _, name := range []string{"normal.txt", "nonewline.txt", "empty.txt", "bin.dat"} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		require.NoError(tt, err)
-		appendUntrackedFileDiff(&b, name, data)
+		appendUntrackedFileDiff(&b, name, "100644", data)
 	}
 	doc, err := parseUnifiedDiff(b.String())
 	require.NoError(tt, err)

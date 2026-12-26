@@ -51,11 +51,7 @@ func (a *Aside) toggleLayout() {
 			a.sidebarVisible.Set(false)
 			a.sidebarAutoHidden = true
 		}
-		availW := termW
-		if availW > 0 && a.sidebarVisible.Peek() {
-			availW = int(float64(termW) * (1.0 - a.split.DividerPosition.Peek()))
-		}
-		if availW > 0 && availW < minSplitViewerWidth {
+		if termW > 0 && termW < minSplitViewerWidth {
 			a.narrowSplitFallback = true
 			a.notifyInfo("Split view needs 80+ cols · showing unified")
 		} else {
@@ -299,6 +295,12 @@ func (a *Aside) toggleIgnoreWhitespace() {
 		return
 	}
 	a.ignoreWhitespace.Update(func(v bool) bool { return !v })
+	// The setting is shared, so other open reviews rebuild when next shown.
+	for _, w := range a.workspaces {
+		if w != a.workspace {
+			w.files = nil
+		}
+	}
 	a.rebuildFiles()
 	if a.ignoreWhitespace.Peek() {
 		a.notifyInfo("Ignoring whitespace changes (-w)")
@@ -334,7 +336,7 @@ func (a *Aside) persistUIPrefs() {
 	a.enqueue(&a.preferences, func() { _ = a.store.SaveUIPrefs(prefs) })
 }
 func (a *Aside) saveCurrentDefaults() {
-	sidebar := a.sidebarVisible.Peek()
+	sidebar := a.sidebarVisible.Peek() || a.sidebarAutoHidden
 	symbols := !a.hideSigns.Peek()
 	wrap := a.hardWrap.Peek()
 	ignoreWS := a.ignoreWhitespace.Peek()

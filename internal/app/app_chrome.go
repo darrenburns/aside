@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	t "github.com/darrenburns/terma"
@@ -572,7 +573,7 @@ type fileTreeLabel struct {
 	t.Text
 	node       DiffTreeNodeData
 	focusedRow bool
-	spans      func(DiffTreeNodeData, bool) ([]t.Span, []t.Span)
+	spans      func(node DiffTreeNodeData, focusedRow bool) (name, badge, stats []t.Span)
 }
 
 func (l fileTreeLabel) Build(t.BuildContext) t.Widget { return l }
@@ -580,20 +581,48 @@ func (l fileTreeLabel) Render(ctx *t.RenderContext) {
 	if ctx.Width <= 0 {
 		return
 	}
-	name, stats := l.spans(l.node, l.focusedRow)
-	if len(stats) > 0 {
-		// Reserve the gap before the stats even when the name is fully clipped.
-		w := min(ctx.Width-1, spansWidth(stats))
-		if w > 0 {
-			t.Text{Spans: stats}.Render(ctx.SubContext(ctx.Width-w, 0, w, 1))
-		}
-		nameWidth := ctx.Width - w - 1
-		if nameWidth <= 0 {
-			return
-		}
-		ctx = ctx.SubContext(0, 0, nameWidth, 1)
+	name, badge, stats := l.spans(l.node, l.focusedRow)
+	renderLabelWithStats(ctx, min(spansWidth(name), minStatLabelWidth), name, badge, stats)
+}
+
+// minStatLabelWidth is how much of a label must stay readable beside its
+// change counts, enough for a status letter and the start of a file name.
+const minStatLabelWidth = 6
+
+// renderLabelWithStats paints a label with its trailing details right-aligned.
+// The label keeps at least need cells: in a tight row the change counts go
+// first and then the badge.
+func renderLabelWithStats(ctx *t.RenderContext, need int, label, badge, stats []t.Span) {
+	fits := func(trailing []t.Span) bool {
+		return len(trailing) > 0 && ctx.Width-spansWidth(trailing)-1 >= need
 	}
-	ellipsisText{Text: t.Text{Spans: name}}.Render(ctx)
+	trailing := slices.Clone(badge)
+	if len(badge) > 0 && len(stats) > 0 {
+		trailing = append(trailing, t.PlainSpan(" "))
+	}
+	trailing = append(trailing, stats...)
+	if !fits(trailing) {
+		trailing = badge
+	}
+	if fits(trailing) {
+		w := spansWidth(trailing)
+		t.Text{Spans: trailing}.Render(ctx.SubContext(ctx.Width-w, 0, w, 1))
+		ctx = ctx.SubContext(0, 0, ctx.Width-w-1, 1)
+	}
+	ellipsisText{Text: t.Text{Spans: label}}.Render(ctx)
+}
+
+// statsHeader is the file list's "Changes · N  +a −b" row.
+type statsHeader struct {
+	t.Text
+	label, stats []t.Span
+}
+
+func (h statsHeader) Build(t.BuildContext) t.Widget { return h }
+func (h statsHeader) Render(ctx *t.RenderContext) {
+	if ctx.Width > 0 {
+		renderLabelWithStats(ctx, spansWidth(h.label), h.label, nil, h.stats)
+	}
 }
 
 // fileTreeWidget wraps Terma's Tree so the footer shows the tree's real keys
@@ -601,6 +630,25 @@ func (l fileTreeLabel) Render(ctx *t.RenderContext) {
 type fileTreeWidget struct {
 	t.Tree[DiffTreeNodeData]
 	app *Aside
+}
+
+// OnMouseDown also opens the row under the cursor. From the overview the tree
+// cursor already rests on the first row, so clicking it moves nothing and the
+// tree alone would not report it.
+func (w fileTreeWidget) OnMouseDown(event t.MouseEvent) {
+	before := slices.Clone(w.State.CursorPath.Peek())
+	collapsed := w.State.IsCollapsed(before)
+	w.Tree.OnMouseDown(event)
+	if w.app.active != "" || w.app.activeDir != "" || event.ClickCount > 1 {
+		return
+	}
+	// A click on the fold marker only folds.
+	if !slices.Equal(before, w.State.CursorPath.Peek()) || collapsed != w.State.IsCollapsed(before) {
+		return
+	}
+	if node, ok := w.State.CursorNode(); ok {
+		w.OnCursorChange(node)
+	}
 }
 
 func (w fileTreeWidget) Keybinds() []t.Keybind {
@@ -644,6 +692,16 @@ func (w fileTreeWidget) Keybinds() []t.Keybind {
 	return binds
 }
 
+// filterBlurred closes the filter prompt when it loses focus. Opened from the
+// command palette, it is blurred once as the palette hands focus over.
+func (a *Aside) filterBlurred() {
+	if a.keepFilterOnBlur {
+		a.keepFilterOnBlur = false
+		return
+	}
+	a.filtering.Set(false)
+}
+
 func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	fileTree := t.Tree[DiffTreeNodeData]{ID: filesTreeID, State: a.tree, ScrollState: a.treeScroll, NodeID: func(n DiffTreeNodeData) string { return n.NodeKey }, HasChildren: func(n DiffTreeNodeData) bool { return n.IsDir },
 		OnCursorChange: func(n DiffTreeNodeData) {
@@ -657,7 +715,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 	focused := ctx.IsFocused(fileTree)
 	commentCounts := a.fileCommentCounts()
 	filter := a.filter.GetText()
-	spans := func(n DiffTreeNodeData, focusedRow bool) ([]t.Span, []t.Span) {
+	spans := func(n DiffTreeNodeData, focusedRow bool) (name, badge, stats []t.Span) {
 		fg := theme.Text
 		if n.IsDir {
 			fg = theme.TextMuted
@@ -666,13 +724,12 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 			fg = theme.SelectionText
 		}
 		seen := !n.IsDir && a.isSeen(n.Path)
-		name := singleLine(n.Name)
+		title := singleLine(n.Name)
 		if n.IsDir {
-			name += "/"
+			title += "/"
 		}
-		var nameSpans []t.Span
 		if !n.IsDir {
-			if badge, kind := diffFileStatus(n.File); badge != "" {
+			if letter, kind := diffFileStatus(n.File); letter != "" {
 				badgeColor := theme.Warning
 				switch kind {
 				case diffFileStatusAdded:
@@ -685,11 +742,11 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				if focusedRow {
 					badgeColor = theme.SelectionText
 				}
-				nameSpans = append(nameSpans, t.StyledSpan(badge, t.SpanStyle{Foreground: badgeColor, Bold: true}), t.PlainSpan(" "))
+				name = append(name, t.StyledSpan(letter, t.SpanStyle{Foreground: badgeColor, Bold: true}), t.PlainSpan(" "))
 			}
 		}
-		if match := t.MatchString(name, filter, t.FilterOptions{Mode: t.FilterFuzzy}); filter != "" && match.Matched {
-			hl := t.HighlightSpans(name, match.Ranges, t.MatchHighlightStyle(theme))
+		if match := t.MatchString(title, filter, t.FilterOptions{Mode: t.FilterFuzzy}); filter != "" && match.Matched {
+			hl := t.HighlightSpans(title, match.Ranges, t.MatchHighlightStyle(theme))
 			for i := range hl {
 				if !hl[i].Style.Foreground.IsSet() {
 					hl[i].Style.Foreground = fg
@@ -698,12 +755,11 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 					hl[i].Style.Strikethrough = true
 				}
 			}
-			nameSpans = append(nameSpans, hl...)
+			name = append(name, hl...)
 		} else {
-			nameSpans = append(nameSpans, t.StyledSpan(name, t.SpanStyle{Foreground: fg, Strikethrough: seen}))
+			name = append(name, t.StyledSpan(title, t.SpanStyle{Foreground: fg, Strikethrough: seen}))
 		}
 
-		var trailing []t.Span
 		if !n.IsDir {
 			cc := commentCounts[n.Path]
 			activeComments := cc.open + cc.draft
@@ -718,16 +774,16 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				if focusedRow {
 					badgeColor = theme.SelectionText
 				}
-				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
+				badge = append(badge, t.ColorSpan(fmt.Sprintf("●%d", activeComments), badgeColor))
 			} else if cc.resolved > 0 {
 				badgeColor := theme.TextMuted
 				if focusedRow {
 					badgeColor = theme.SelectionText
 				}
-				trailing = append(trailing, t.ColorSpan(fmt.Sprintf("○%d", cc.resolved), badgeColor))
+				badge = append(badge, t.ColorSpan(fmt.Sprintf("○%d", cc.resolved), badgeColor))
 			}
 		}
-		stats := changeStatSpans(n.Additions, n.Deletions, theme)
+		stats = changeStatSpans(n.Additions, n.Deletions, theme)
 		if n.IsDir {
 			for i := range stats {
 				stats[i].Style.Foreground = theme.TextMuted
@@ -738,11 +794,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 				stats[i].Style.Foreground = theme.SelectionText
 			}
 		}
-		if len(trailing) > 0 && len(stats) > 0 {
-			trailing = append(trailing, t.PlainSpan(" "))
-		}
-		trailing = append(trailing, stats...)
-		return nameSpans, trailing
+		return name, badge, stats
 	}
 	fileTree.RenderNode = func(n DiffTreeNodeData, c t.TreeNodeContext) t.Widget {
 		rowStyle := t.Style{Width: t.Flex(1), Height: t.Cells(1), Padding: t.EdgeInsets{Right: 1}}
@@ -783,9 +835,11 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		if a.ignoreWhitespace.Get() {
 			mode += " (-w)"
 		}
-		top = append(top, t.Row{Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0)}, Children: []t.Widget{
-			ellipsisText{Text: t.Text{Spans: []t.Span{t.ColorSpan(fmt.Sprintf("%s · %d", mode, len(a.paths)), theme.TextMuted)}, Style: t.Style{Width: t.Flex(1)}}}, t.Spacer{Width: t.Cells(1)}, t.Text{Spans: changeStatSpans(add, del, theme)},
-		}})
+		top = append(top, statsHeader{
+			Text:  t.Text{Style: t.Style{Width: t.Flex(1), Height: t.Cells(1), Padding: t.EdgeInsetsXY(1, 0)}},
+			label: []t.Span{t.ColorSpan(fmt.Sprintf("%s · %d", mode, len(a.paths)), theme.TextMuted)},
+			stats: changeStatSpans(add, del, theme),
+		})
 	}
 	if seen, total := a.seenProgress(); seen > 0 {
 		top = append(top, t.Text{Content: fmt.Sprintf(" %d/%d seen · %d%%", seen, total, 100*seen/max(1, total)), Style: t.Style{ForegroundColor: theme.Success}})
@@ -799,7 +853,7 @@ func (a *Aside) buildSidebar(ctx t.BuildContext, theme t.ThemeData) t.Widget {
 		// An explicitly transparent background keeps the sidebar gradient behind
 		// both text and padding; an unset background defaults to Surface.
 		top = append(top, t.TextInput{ID: filterID, State: a.filter, Placeholder: "Filter files…", Style: t.Style{Width: t.Flex(1), Padding: t.EdgeInsetsXY(1, 0), ForegroundColor: theme.Text, BackgroundColor: theme.Background.WithAlpha(0)},
-			OnChange: func(string) { a.onFilterChange() }, Blur: a.promptBlurred(func() { a.filtering.Set(false) }), ExtraKeybinds: []t.Keybind{
+			OnChange: func(string) { a.onFilterChange() }, Blur: a.promptBlurred(a.filterBlurred), ExtraKeybinds: []t.Keybind{
 				{Key: "enter", Name: "browse", Action: func() { a.filtering.Set(false); t.RequestFocus(filesTreeID) }},
 				{Key: "up", Name: "files", Hidden: !multiFile, Action: func() { a.nextFile(-1) }},
 				{Key: "down", Name: "files", Hidden: !multiFile, Action: func() { a.nextFile(1) }},

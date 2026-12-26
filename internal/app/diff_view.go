@@ -401,13 +401,11 @@ func (d DiffView) unifiedSelectionPoint(event t.MouseEvent, strict bool) (DiffSe
 
 	visibleWidth := max(1, viewportWidth-gutterWidth)
 	text := lineText(line)
-	contentOffset := d.currentHorizontalScroll()
+	column := horizontalScrollXForLine(line.Kind, d.currentHorizontalScroll()) + contentX
 	if d.HardWrap {
-		contentOffset = wrapRow * visibleWidth
-	} else {
-		contentOffset = horizontalScrollXForLine(line.Kind, contentOffset)
+		column = wrappedContentColumn(line.Segments, line.ContentWidth, visibleWidth, wrapRow, contentX)
 	}
-	grapheme := graphemeIndexForDisplayColumn(text, contentOffset+contentX)
+	grapheme := graphemeIndexForDisplayColumn(text, column)
 	return DiffSelectionTrackUnified, DiffSelectionPoint{
 		Row:      rowIdx,
 		Grapheme: grapheme,
@@ -613,15 +611,13 @@ func (d DiffView) sharedSelectionPoint(rowIdx int, line RenderedDiffLine, wrapRo
 	if contentX < 0 {
 		contentX = 0
 	}
-	contentOffset := d.currentHorizontalScroll()
+	column := horizontalScrollXForLine(line.Kind, d.currentHorizontalScroll()) + contentX
 	if d.HardWrap {
-		contentOffset = wrapRow * visibleWidth
-	} else {
-		contentOffset = horizontalScrollXForLine(line.Kind, contentOffset)
+		column = wrappedContentColumn(line.Segments, line.ContentWidth, visibleWidth, wrapRow, contentX)
 	}
 	return DiffSelectionPoint{
 		Row:      rowIdx,
-		Grapheme: graphemeIndexForDisplayColumn(lineText(line), contentOffset+contentX),
+		Grapheme: graphemeIndexForDisplayColumn(lineText(line), column),
 		Lane:     DiffSelectionLaneShared,
 	}
 }
@@ -631,13 +627,13 @@ func (d DiffView) sideCellSelectionPoint(rowIdx int, cell *RenderedSideCell, wra
 	if contentX < 0 {
 		contentX = 0
 	}
-	contentOffset := d.currentHorizontalScroll()
-	if d.HardWrap {
-		contentOffset = wrapRow * max(1, visibleWidth)
+	column := d.currentHorizontalScroll() + contentX
+	if d.HardWrap && cell != nil {
+		column = wrappedContentColumn(cell.Segments, cell.ContentWidth, max(1, visibleWidth), wrapRow, contentX)
 	}
 	return DiffSelectionPoint{
 		Row:      rowIdx,
-		Grapheme: graphemeIndexForDisplayColumn(diffCellText(cell), contentOffset+contentX),
+		Grapheme: graphemeIndexForDisplayColumn(diffCellText(cell), column),
 		Lane:     lane,
 	}
 }
@@ -1299,14 +1295,10 @@ func wrappedSideRowCount(row SideBySideRenderedRow, panes sidePaneLayout, fullWi
 }
 
 func wrappedSideCellRowCount(cell *RenderedSideCell, wrapWidth int) int {
-	if cell == nil || wrapWidth <= 0 || cell.ContentWidth <= 0 {
+	if cell == nil {
 		return 1
 	}
-	rows := (cell.ContentWidth + wrapWidth - 1) / wrapWidth
-	if rows <= 0 {
-		return 1
-	}
-	return rows
+	return wrapRowCount(cell.Segments, cell.ContentWidth, wrapWidth)
 }
 
 func (s *DiffViewState) unifiedWrapPrefixSums(rendered *RenderedFile, wrapWidth int) []int {
@@ -1525,7 +1517,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 
 		var line RenderedDiffLine
 		lineIdx := contentRow
-		contentScrollX := scrollX
+		contentScrollX, contentColumns := scrollX, max(0, ctx.Width-gutterWidth)
 		continuation := false
 		if d.HardWrap {
 			if !wrapOK || wrapLineIdx >= len(rendered.Lines) {
@@ -1534,7 +1526,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 			}
 			lineIdx = wrapLineIdx
 			line = rendered.Lines[lineIdx]
-			contentScrollX = wrapRowOffset * wrapWidth
+			contentScrollX, contentColumns = wrapRowSpan(line.Segments, line.ContentWidth, wrapWidth, wrapRowOffset)
 			continuation = wrapRowOffset > 0
 			wrapRowOffset++
 			if wrapRowOffset >= wrapOffsets[wrapLineIdx+1]-wrapOffsets[wrapLineIdx] {
@@ -1653,7 +1645,7 @@ func (d DiffView) Render(ctx *t.RenderContext) {
 		if !continuation && gutterHovered {
 			d.drawCommentAffordance(ctx, row, 0, 1, rendered.OldNumWidth+1+rendered.NewNumWidth, gutterCols, gutterBg, hasGutterBg)
 		}
-		d.renderContentLine(ctx, row, lineIdx, gutterWidth, line, contentScrollX, d.rowSelectionTint(selected, gutterHovered))
+		d.renderContentLine(ctx, row, lineIdx, gutterWidth, contentColumns, line, contentScrollX, d.rowSelectionTint(selected, gutterHovered))
 		if line.Move != nil {
 			d.drawMoveLabel(ctx, row, gutterWidth, ctx.Width, line.moveLink(), contentScrollX)
 		}
@@ -1896,14 +1888,14 @@ func (d DiffView) renderSideSharedRow(ctx *t.RenderContext, row int, rowIdx int,
 		ctx.DrawText(0, row, blankLine)
 	}
 
-	contentScrollX := scrollX
+	contentScrollX, contentColumns := scrollX, ctx.Width
 	if d.HardWrap {
-		contentScrollX = wrapRow * max(1, ctx.Width)
+		contentScrollX, contentColumns = wrapRowSpan(line.Segments, line.ContentWidth, max(1, ctx.Width), wrapRow)
 	} else {
 		contentScrollX = horizontalScrollXForLine(line.Kind, contentScrollX)
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, DiffSelectionLaneShared)
-	d.renderSegmentsWithSearch(ctx, row, 0, ctx.Width, line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, false), d.searchSpansFor(rowIdx, "shared"))
+	d.renderSegmentsWithSearch(ctx, row, 0, min(ctx.Width, contentColumns), line.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, false), d.searchSpansFor(rowIdx, "shared"))
 }
 
 func (d DiffView) renderSidePairedRow(ctx *t.RenderContext, row int, rowIdx int, panes sidePaneLayout, sideBySide *SideBySideRenderedFile, line SideBySideRenderedRow, hover diffHover, wrapRow int, scrollX int, blankLine string) bool {
@@ -2192,12 +2184,12 @@ func (d DiffView) renderSideCell(ctx *t.RenderContext, row int, rowIdx int, pane
 		}
 		d.drawCommentAffordance(ctx, row, paneX, lead, numWidth, gutterCols, gutterBg, hasGutterBg)
 	}
-	contentScrollX := scrollX
+	contentScrollX, contentColumns := scrollX, paneWidth-gutterWidth
 	if d.HardWrap {
-		contentScrollX = wrapRow * visibleWidth
+		contentScrollX, contentColumns = wrapRowSpan(cell.Segments, cell.ContentWidth, visibleWidth, wrapRow)
 	}
 	selectionStart, selectionEnd, hasSelection := d.State.SelectionRangeForSideRow(rowIdx, laneForSideCell(isLeft))
-	d.renderSegmentsWithSearch(ctx, row, paneX+gutterWidth, paneWidth-gutterWidth, cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, rowHovered), d.searchSpansFor(rowIdx, sideName(isLeft)))
+	d.renderSegmentsWithSearch(ctx, row, paneX+gutterWidth, min(paneWidth-gutterWidth, contentColumns), cell.Segments, contentScrollX, selectionStart, selectionEnd, hasSelection, d.rowSelectionTint(selected, rowHovered), d.searchSpansFor(rowIdx, sideName(isLeft)))
 	if cell.Move != nil {
 		d.drawMoveLabel(ctx, row, paneX+gutterWidth, paneX+paneWidth, cell.moveLink(), contentScrollX)
 	}
@@ -2415,12 +2407,12 @@ func displayLinePrefix(line RenderedDiffLine, hideChangeSigns bool) string {
 	return prefix
 }
 
-func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, gutterWidth int, line RenderedDiffLine, scrollX int, rowTint float64) {
+func (d DiffView) renderContentLine(ctx *t.RenderContext, row int, lineIdx int, gutterWidth int, columns int, line RenderedDiffLine, scrollX int, rowTint float64) {
 	if gutterWidth >= ctx.Width {
 		return
 	}
 
-	visibleWidth := ctx.Width - gutterWidth
+	visibleWidth := min(ctx.Width-gutterWidth, columns)
 	if visibleWidth <= 0 {
 		return
 	}
@@ -2884,17 +2876,7 @@ func wrappedLineAtRowWithIndex(lines []RenderedDiffLine, wrapWidth int, rowIdx i
 }
 
 func wrappedLineRowCount(line RenderedDiffLine, wrapWidth int) int {
-	if wrapWidth <= 0 {
-		return 1
-	}
-	if line.ContentWidth <= 0 {
-		return 1
-	}
-	rows := (line.ContentWidth + wrapWidth - 1) / wrapWidth
-	if rows <= 0 {
-		return 1
-	}
-	return rows
+	return wrapRowCount(line.Segments, line.ContentWidth, wrapWidth)
 }
 
 func toLayoutInsets(in t.EdgeInsets) layout.EdgeInsets {

@@ -87,7 +87,7 @@ func splitLines(text string) []string {
 	if text == "" {
 		return []string{}
 	}
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(stripEscapes(text), "\n"), "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimSuffix(line, "\r")
 	}
@@ -170,7 +170,7 @@ func captureContents(ctx context.Context, repo string, doc *DiffDocument, oldSid
 			newLines = splitLines(string(newData))
 		}
 		if _, ok := alignFileRows(file, oldLines, newLines, file.OldPath != "", file.NewPath != ""); !ok {
-			record("file changed while it was being captured; press r to capture again")
+			record("file changed while it was being captured; press Ctrl+R to capture again")
 			continue
 		}
 		if file.OldPath != "" {

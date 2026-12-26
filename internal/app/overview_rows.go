@@ -217,7 +217,7 @@ func (a *Aside) notableFileRows() []overviewRow {
 		rows = append(rows, e.row)
 	}
 	if remaining := len(entries) - shown; remaining > 0 {
-		rows = append(rows, overviewRow{kind: overviewMoreFilesRow, label: fmt.Sprintf("… and %d more files in sidebar (n / p or / to filter)", remaining)})
+		rows = append(rows, overviewRow{kind: overviewMoreFilesRow, label: fmt.Sprintf("… and %d more %s in sidebar (n / p or / to filter)", remaining, pluralize(remaining, "file", "files"))})
 	}
 	return rows
 }
@@ -272,7 +272,7 @@ func (a *Aside) dirContentRows(dirPath string) []overviewRow {
 		rows = append(rows, overviewRow{kind: overviewDirRow, dir: child, comments: cc, maxChurn: maxChurn})
 	}
 	if remaining := len(kids) - shown; remaining > 0 {
-		rows = append(rows, overviewRow{kind: overviewMoreFilesRow, label: fmt.Sprintf("… and %d more items in tree", remaining)})
+		rows = append(rows, overviewRow{kind: overviewMoreFilesRow, label: fmt.Sprintf("… and %d more %s in tree", remaining, pluralize(remaining, "item", "items"))})
 	}
 	return rows
 }
@@ -361,6 +361,7 @@ func (a *Aside) activateOverviewRow(row overviewRow) {
 	case overviewWorktreeRow:
 		a.switchWorktree(row.worktree)
 	case overviewMoreCommentsRow:
+		a.setNavTab(navTabComments)
 		a.focusReviewNavigator()
 	case overviewMoreFilesRow:
 		a.sidebarVisible.Set(true)

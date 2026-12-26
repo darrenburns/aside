@@ -197,8 +197,22 @@ func (a *Aside) keptLines(path string) func(DiffLine) bool {
 
 func unchangedView(file *DiffFile, lines []string, comparing bool) *DiffFile {
 	header := fmt.Sprintf("No changes in this snapshot · %s", lineCount(len(lines)))
-	if comparing {
+	switch {
+	case comparing:
 		header = fmt.Sprintf("No changes since the earlier snapshot · %s", lineCount(len(lines)))
+	default:
+		// A rename or mode change has no hunks, but it is still a change.
+		var changes []string
+		if _, kind := diffFileStatus(file); kind == diffFileStatusRenamed {
+			changes = append(changes, "Renamed from "+singleLine(file.OldPath))
+		}
+		if fileModeChanged(file) {
+			oldMode, newMode := fileModes(file)
+			changes = append(changes, fmt.Sprintf("Mode changed %s → %s", oldMode, newMode))
+		}
+		if len(changes) > 0 {
+			header = fmt.Sprintf("%s · no content changes · %s", strings.Join(changes, " · "), lineCount(len(lines)))
+		}
 	}
 	hunk := DiffHunk{Header: header, OldStart: 1, OldCount: len(lines), NewStart: 1, NewCount: len(lines)}
 	for i, line := range lines {

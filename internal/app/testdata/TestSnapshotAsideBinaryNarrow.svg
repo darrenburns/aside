@@ -167,11 +167,8 @@
   <text x="58.4" y="37.4" fill="#9D97B9">g</text>
   <text x="66.8" y="37.4" fill="#9D97B9">e</text>
   <text x="75.2" y="37.4" fill="#9D97B9">s</text>
-  <text x="83.6" y="37.4" fill="#9D97B9">…</text>
-  <text x="100.4" y="37.4" fill="#B3D68A">+</text>
-  <text x="108.8" y="37.4" fill="#B3D68A">2</text>
-  <text x="125.6" y="37.4" fill="#F07A82">−</text>
-  <text x="134.0" y="37.4" fill="#F07A82">1</text>
+  <text x="92.0" y="37.4" fill="#9D97B9">·</text>
+  <text x="108.8" y="37.4" fill="#9D97B9">5</text>
   <rect x="159.20" y="27.60" width="1.05" height="19.60" fill="#745C6B"/>
   <text x="176.0" y="37.4" class="bold" fill="#D8D3E8">pkg/runtime/engine.wasm</text>
   <text x="528.8" y="37.4" fill="#9D97B9">binary</text>

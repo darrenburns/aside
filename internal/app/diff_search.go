@@ -130,6 +130,9 @@ func (a *Aside) updateSearchMatches(jumpToFirst bool) {
 			}
 			for rowIdx, row := range split.Rows {
 				if row.Shared != nil {
+					if row.Shared.Kind == RenderedLineHunkHeader {
+						continue // As in the unified view.
+					}
 					a.appendSegmentMatches(secIdx, rowIdx, section.Start+rowIdx, "shared", row.Shared.Segments, needle)
 					continue
 				}
@@ -256,6 +259,35 @@ func (a *Aside) stepSearchMatch(delta int) {
 	a.bump()
 }
 
+// searchMatchWrapRow is the wrapped row of its line that a match starts on.
+func (a *Aside) searchMatchWrapRow(section reviewSection, m diffSearchMatch, width int) int {
+	if a.displayMode() != DiffLayoutSideBySide {
+		rendered := section.Code.Rendered.Peek()
+		if rendered == nil || m.Row >= len(rendered.Lines) {
+			return 0
+		}
+		line := rendered.Lines[m.Row]
+		return wrapRowForColumn(line.Segments, line.ContentWidth, max(1, width-renderedGutterWidth(rendered, a.hideSigns.Peek())), m.StartCol)
+	}
+	split := section.Code.SideBySide.Peek()
+	if split == nil || m.Row >= len(split.Rows) {
+		return 0
+	}
+	row := split.Rows[m.Row]
+	if row.Shared != nil {
+		return wrapRowForColumn(row.Shared.Segments, row.Shared.ContentWidth, max(1, width), m.StartCol)
+	}
+	panes := sideBySidePaneLayout(width, split, a.hideSigns.Peek(), a.diffRatio.Peek())
+	cell, cellWidth := row.Right, panes.RightContentWidth
+	if m.Side == "old" {
+		cell, cellWidth = row.Left, panes.LeftContentWidth
+	}
+	if cell == nil {
+		return 0
+	}
+	return wrapRowForColumn(cell.Segments, cell.ContentWidth, max(1, cellWidth), m.StartCol)
+}
+
 func (a *Aside) revealSearchMatch() {
 	if len(a.searchMatches) == 0 || a.searchIndex < 0 || a.searchIndex >= len(a.searchMatches) {
 		return
@@ -274,8 +306,8 @@ func (a *Aside) revealSearchMatch() {
 	}
 	y, rowH := bounds.Y+m.Row, 1
 	if offsets := a.sectionWrapOffsets(section, bounds.Width); offsets != nil && m.Row+1 < len(offsets) {
-		y = bounds.Y + offsets[m.Row]
-		rowH = offsets[m.Row+1] - offsets[m.Row]
+		// A long line may wrap past the viewport; show the row with the match.
+		y = bounds.Y + offsets[m.Row] + min(a.searchMatchWrapRow(section, m, bounds.Width), offsets[m.Row+1]-offsets[m.Row]-1)
 	}
 	offset := a.scroll.Offset.Peek()
 	margin := min(3, a.reviewViewportHeight/4)
