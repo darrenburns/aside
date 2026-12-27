@@ -2,6 +2,7 @@
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;700&amp;display=swap');
     text { font-family: Fira Code, Menlo, Monaco, Consolas, monospace; font-size: 14px; dominant-baseline: central; }
+    tspan { text-decoration: inherit; }
     rect { shape-rendering: crispEdges; }
     .bold { font-weight: bold; }
     .italic { font-style: italic; }
@@ -127,9 +128,9 @@
   <rect x="974.0" y="8.0" width="8.4" height="19.6" fill="#24364A"/>
   <rect x="982.4" y="8.0" width="8.4" height="19.6" fill="#24364A"/>
   <rect x="990.8" y="8.0" width="8.4" height="19.6" fill="#24364A"/>
-  <text x="16.4" y="17.8" class="bold" fill="#A9DFFB">Aside</text>
-  <text x="75.2" y="17.8" class="bold" fill="#F5F5F6">Asset</text>
-  <text x="125.6" y="17.8" class="bold" fill="#F5F5F6">refresh</text>
+  <text x="16.4" y="17.8" class="bold" fill="#A9DFFB">A<tspan x="24.8">s</tspan><tspan x="33.2">i</tspan><tspan x="41.6">d</tspan><tspan x="50.0">e</tspan></text>
+  <text x="75.2" y="17.8" class="bold" fill="#F5F5F6">A<tspan x="83.6">s</tspan><tspan x="92.0">s</tspan><tspan x="100.4">e</tspan><tspan x="108.8">t</tspan></text>
+  <text x="125.6" y="17.8" class="bold" fill="#F5F5F6">r<tspan x="134.0">e</tspan><tspan x="142.4">f</tspan><tspan x="150.8">r</tspan><tspan x="159.2">e</tspan><tspan x="167.6">s</tspan><tspan x="176.0">h</tspan></text>
   <rect x="8.0" y="27.6" width="8.4" height="19.6" fill="#1B3648"/>
   <rect x="16.4" y="27.6" width="8.4" height="19.6" fill="#1B3648"/>
   <rect x="24.8" y="27.6" width="8.4" height="19.6" fill="#1B3547"/>
@@ -248,9 +249,9 @@
   <rect x="974.0" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="982.4" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
   <rect x="990.8" y="27.6" width="8.4" height="19.6" fill="#131C2A"/>
-  <text x="24.8" y="37.4" fill="#8EA2BA">Ch</text>
-  <text x="41.6" y="37.4" fill="#8EA2BA">an</text>
-  <text x="58.4" y="37.4" fill="#8EA2BA">ge</text>
+  <text x="24.8" y="37.4" fill="#8EA2BA">C<tspan x="33.2">h</tspan></text>
+  <text x="41.6" y="37.4" fill="#8EA2BA">a<tspan x="50.0">n</tspan></text>
+  <text x="58.4" y="37.4" fill="#8EA2BA">g<tspan x="66.8">e</tspan></text>
   <text x="75.2" y="37.4" fill="#8EA2BA">s</text>
   <text x="92.0" y="37.4" fill="#8EA2BA">·</text>
   <text x="108.8" y="37.4" fill="#8EA2BA">5</text>
@@ -259,9 +260,9 @@
   <text x="218.0" y="37.4" fill="#FF647C">−</text>
   <text x="226.4" y="37.4" fill="#FF647C">1</text>
   <rect x="251.60" y="27.60" width="1.05" height="19.60" fill="#3A6585"/>
-  <text x="268.4" y="37.4" class="bold" fill="#F5F5F6">pkg/runtime/engine.wasm</text>
-  <text x="898.4" y="37.4" fill="#8EA2BA">binary</text>
-  <text x="965.6" y="37.4" fill="#8EA2BA">4/5</text>
+  <text x="268.4" y="37.4" class="bold" fill="#F5F5F6">p<tspan x="276.8">k</tspan><tspan x="285.2">g</tspan><tspan x="293.6">/</tspan><tspan x="302.0">r</tspan><tspan x="310.4">u</tspan><tspan x="318.8">n</tspan><tspan x="327.2">t</tspan><tspan x="335.6">i</tspan><tspan x="344.0">m</tspan><tspan x="352.4">e</tspan><tspan x="360.8">/</tspan><tspan x="369.2">e</tspan><tspan x="377.6">n</tspan><tspan x="386.0">g</tspan><tspan x="394.4">i</tspan><tspan x="402.8">n</tspan><tspan x="411.2">e</tspan><tspan x="419.6">.</tspan><tspan x="428.0">w</tspan><tspan x="436.4">a</tspan><tspan x="444.8">s</tspan><tspan x="453.2">m</tspan></text>
+  <text x="898.4" y="37.4" fill="#8EA2BA">b<tspan x="906.8">i</tspan><tspan x="915.2">n</tspan><tspan x="923.6">a</tspan><tspan x="932.0">r</tspan><tspan x="940.4">y</tspan></text>
+  <text x="965.6" y="37.4" fill="#8EA2BA">4<tspan x="974.0">/</tspan><tspan x="982.4">5</tspan></text>
   <rect x="8.0" y="47.2" width="8.4" height="19.6" fill="#1B3547"/>
   <rect x="16.4" y="47.2" width="8.4" height="19.6" fill="#1B3546"/>
   <rect x="24.8" y="47.2" width="8.4" height="19.6" fill="#1B3446"/>
@@ -382,9 +383,9 @@
   <rect x="990.8" y="47.2" width="8.4" height="19.6" fill="#0B111A"/>
   <text x="16.4" y="57.0" fill="#F5F5F6">▼</text>
   <text x="33.2" y="57.0" fill="#8EA2BA">a</text>
-  <text x="41.6" y="57.0" fill="#8EA2BA">ss</text>
-  <text x="58.4" y="57.0" fill="#8EA2BA">et</text>
-  <text x="75.2" y="57.0" fill="#8EA2BA">s/</text>
+  <text x="41.6" y="57.0" fill="#8EA2BA">s<tspan x="50.0">s</tspan></text>
+  <text x="58.4" y="57.0" fill="#8EA2BA">e<tspan x="66.8">t</tspan></text>
+  <text x="75.2" y="57.0" fill="#8EA2BA">s<tspan x="83.6">/</tspan></text>
   <rect x="251.60" y="47.20" width="1.05" height="19.60" fill="#3A6383"/>
   <rect x="8.0" y="66.8" width="8.4" height="19.6" fill="#1B3446"/>
   <rect x="16.4" y="66.8" width="8.4" height="19.6" fill="#1B3445"/>
@@ -508,10 +509,10 @@
   <path d="M 24.8000 76.6000 L 33.2000 76.6000" fill="none" stroke="#395063" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <text x="50.0" y="76.6" class="bold" fill="#FFD166">M</text>
   <text x="66.8" y="76.6" fill="#F5F5F6">b</text>
-  <text x="75.2" y="76.6" fill="#F5F5F6">ad</text>
-  <text x="92.0" y="76.6" fill="#F5F5F6">ge</text>
-  <text x="108.8" y="76.6" fill="#F5F5F6">.p</text>
-  <text x="125.6" y="76.6" fill="#F5F5F6">ng</text>
+  <text x="75.2" y="76.6" fill="#F5F5F6">a<tspan x="83.6">d</tspan></text>
+  <text x="92.0" y="76.6" fill="#F5F5F6">g<tspan x="100.4">e</tspan></text>
+  <text x="108.8" y="76.6" fill="#F5F5F6">.<tspan x="117.2">p</tspan></text>
+  <text x="125.6" y="76.6" fill="#F5F5F6">n<tspan x="134.0">g</tspan></text>
   <rect x="251.60" y="66.80" width="1.05" height="19.60" fill="#396281"/>
   <rect x="8.0" y="86.4" width="8.4" height="19.6" fill="#1B3345"/>
   <rect x="16.4" y="86.4" width="8.4" height="19.6" fill="#1B3344"/>
@@ -637,9 +638,9 @@
   <text x="66.8" y="96.2" fill="#F5F5F6">l</text>
   <text x="75.2" y="96.2" fill="#F5F5F6">e</text>
   <text x="83.6" y="96.2" fill="#F5F5F6">g</text>
-  <text x="92.0" y="96.2" fill="#F5F5F6">ac</text>
-  <text x="108.8" y="96.2" fill="#F5F5F6">y.</text>
-  <text x="125.6" y="96.2" fill="#F5F5F6">zi</text>
+  <text x="92.0" y="96.2" fill="#F5F5F6">a<tspan x="100.4">c</tspan></text>
+  <text x="108.8" y="96.2" fill="#F5F5F6">y<tspan x="117.2">.</tspan></text>
+  <text x="125.6" y="96.2" fill="#F5F5F6">z<tspan x="134.0">i</tspan></text>
   <text x="142.4" y="96.2" fill="#F5F5F6">p</text>
   <rect x="251.60" y="86.40" width="1.05" height="19.60" fill="#396080"/>
   <rect x="8.0" y="106.0" width="8.4" height="19.6" fill="#1A3244"/>
@@ -1025,20 +1026,20 @@
   <path d="M 24.8000 155.0000 L 33.2000 155.0000" fill="none" stroke="#384D60" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <text x="50.0" y="155.0" class="bold" fill="#FFD166">M</text>
   <text x="66.8" y="155.0" fill="#F5F5F6">e</text>
-  <text x="75.2" y="155.0" fill="#F5F5F6">ng</text>
+  <text x="75.2" y="155.0" fill="#F5F5F6">n<tspan x="83.6">g</tspan></text>
   <text x="92.0" y="155.0" fill="#F5F5F6">i</text>
-  <text x="100.4" y="155.0" fill="#F5F5F6">ne</text>
+  <text x="100.4" y="155.0" fill="#F5F5F6">n<tspan x="108.8">e</tspan></text>
   <text x="117.2" y="155.0" fill="#F5F5F6">.</text>
   <text x="125.6" y="155.0" fill="#F5F5F6">w</text>
-  <text x="134.0" y="155.0" fill="#F5F5F6">as</text>
+  <text x="134.0" y="155.0" fill="#F5F5F6">a<tspan x="142.4">s</tspan></text>
   <text x="150.8" y="155.0" fill="#F5F5F6">m</text>
   <rect x="251.60" y="145.20" width="1.05" height="19.60" fill="#385B7A"/>
   <rect x="276.80" y="145.20" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="145.20" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="293.6" y="155.0" class="bold" fill="#F5F5F6">Binary</text>
-  <text x="352.4" y="155.0" class="bold" fill="#F5F5F6">file</text>
+  <text x="293.6" y="155.0" class="bold" fill="#F5F5F6">B<tspan x="302.0">i</tspan><tspan x="310.4">n</tspan><tspan x="318.8">a</tspan><tspan x="327.2">r</tspan><tspan x="335.6">y</tspan></text>
+  <text x="352.4" y="155.0" class="bold" fill="#F5F5F6">f<tspan x="360.8">i</tspan><tspan x="369.2">l</tspan><tspan x="377.6">e</tspan></text>
   <text x="394.4" y="155.0" fill="#8EA2BA">·</text>
-  <text x="411.2" y="155.0" fill="#8EA2BA">WebAssembly</text>
+  <text x="411.2" y="155.0" fill="#8EA2BA">W<tspan x="419.6">e</tspan><tspan x="428.0">b</tspan><tspan x="436.4">A</tspan><tspan x="444.8">s</tspan><tspan x="453.2">s</tspan><tspan x="461.6">e</tspan><tspan x="470.0">m</tspan><tspan x="478.4">b</tspan><tspan x="486.8">l</tspan><tspan x="495.2">y</tspan></text>
   <rect x="512.00" y="145.20" width="8.40" height="2.45" fill="#7D7A60"/>
   <rect x="520.40" y="145.20" width="8.40" height="2.45" fill="#7D7A60"/>
   <rect x="528.80" y="145.20" width="8.40" height="2.45" fill="#7D7A60"/>
@@ -1084,7 +1085,7 @@
   <rect x="864.80" y="145.20" width="8.40" height="2.45" fill="#7D7A60"/>
   <rect x="873.20" y="145.20" width="8.40" height="2.45" fill="#7D7A60"/>
   <rect x="881.60" y="145.20" width="8.40" height="2.45" fill="#7D7A60"/>
-  <text x="898.4" y="155.0" fill="#FFD166">Modified</text>
+  <text x="898.4" y="155.0" fill="#FFD166">M<tspan x="906.8">o</tspan><tspan x="915.2">d</tspan><tspan x="923.6">i</tspan><tspan x="932.0">f</tspan><tspan x="940.4">i</tspan><tspan x="948.8">e</tspan><tspan x="957.2">d</tspan></text>
   <rect x="974.00" y="145.20" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="164.8" width="8.4" height="19.6" fill="#1A2F41"/>
   <rect x="16.4" y="164.8" width="8.4" height="19.6" fill="#1A2F40"/>
@@ -1347,8 +1348,8 @@
   <rect x="352.40" y="194.20" width="8.40" height="9.80" fill="#2D4C65"/>
   <rect x="360.80" y="194.20" width="8.40" height="9.80" fill="#2D4C65"/>
   <rect x="369.20" y="194.20" width="8.40" height="9.80" fill="#2D4C65"/>
-  <text x="402.8" y="194.2" fill="#8EA2BA">pkg/runtime/</text>
-  <text x="503.6" y="194.2" class="bold" fill="#F5F5F6">engine.wasm</text>
+  <text x="402.8" y="194.2" fill="#8EA2BA">p<tspan x="411.2">k</tspan><tspan x="419.6">g</tspan><tspan x="428.0">/</tspan><tspan x="436.4">r</tspan><tspan x="444.8">u</tspan><tspan x="453.2">n</tspan><tspan x="461.6">t</tspan><tspan x="470.0">i</tspan><tspan x="478.4">m</tspan><tspan x="486.8">e</tspan><tspan x="495.2">/</tspan></text>
+  <text x="503.6" y="194.2" class="bold" fill="#F5F5F6">e<tspan x="512.0">n</tspan><tspan x="520.4">g</tspan><tspan x="528.8">i</tspan><tspan x="537.2">n</tspan><tspan x="545.6">e</tspan><tspan x="554.0">.</tspan><tspan x="562.4">w</tspan><tspan x="570.8">a</tspan><tspan x="579.2">s</tspan><tspan x="587.6">m</tspan></text>
   <rect x="974.00" y="184.40" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="204.0" width="8.4" height="19.6" fill="#1A2D3F"/>
   <rect x="16.4" y="204.0" width="8.4" height="19.6" fill="#1A2D3E"/>
@@ -1477,12 +1478,12 @@
   <rect x="344.00" y="213.80" width="8.40" height="9.80" fill="#31536E"/>
   <rect x="369.20" y="213.80" width="8.40" height="9.80" fill="#31536E"/>
   <rect x="377.60" y="213.80" width="8.40" height="9.80" fill="#131C2A"/>
-  <text x="402.8" y="213.8" fill="#5CC8FF">WebAssembly</text>
+  <text x="402.8" y="213.8" fill="#5CC8FF">W<tspan x="411.2">e</tspan><tspan x="419.6">b</tspan><tspan x="428.0">A</tspan><tspan x="436.4">s</tspan><tspan x="444.8">s</tspan><tspan x="453.2">e</tspan><tspan x="461.6">m</tspan><tspan x="470.0">b</tspan><tspan x="478.4">l</tspan><tspan x="486.8">y</tspan></text>
   <text x="503.6" y="213.8" fill="#5D738C">·</text>
-  <text x="520.4" y="213.8" fill="#8EA2BA">WebAssembly</text>
-  <text x="621.2" y="213.8" fill="#8EA2BA">module</text>
+  <text x="520.4" y="213.8" fill="#8EA2BA">W<tspan x="528.8">e</tspan><tspan x="537.2">b</tspan><tspan x="545.6">A</tspan><tspan x="554.0">s</tspan><tspan x="562.4">s</tspan><tspan x="570.8">e</tspan><tspan x="579.2">m</tspan><tspan x="587.6">b</tspan><tspan x="596.0">l</tspan><tspan x="604.4">y</tspan></text>
+  <text x="621.2" y="213.8" fill="#8EA2BA">m<tspan x="629.6">o</tspan><tspan x="638.0">d</tspan><tspan x="646.4">u</tspan><tspan x="654.8">l</tspan><tspan x="663.2">e</tspan></text>
   <text x="680.0" y="213.8" fill="#8EA2BA">·</text>
-  <text x="696.8" y="213.8" fill="#8EA2BA">v1</text>
+  <text x="696.8" y="213.8" fill="#8EA2BA">v<tspan x="705.2">1</tspan></text>
   <rect x="974.00" y="204.00" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="223.6" width="8.4" height="19.6" fill="#1A2C3E"/>
   <rect x="16.4" y="223.6" width="8.4" height="19.6" fill="#1A2C3D"/>
@@ -1610,9 +1611,9 @@
   <rect x="344.00" y="233.40" width="8.40" height="9.80" fill="#5CC8FF"/>
   <rect x="369.20" y="233.40" width="8.40" height="9.80" fill="#345A77"/>
   <rect x="377.60" y="233.40" width="8.40" height="9.80" fill="#8FA7FF"/>
-  <text x="402.8" y="233.4" fill="#FFD166">Binary</text>
-  <text x="461.6" y="233.4" fill="#FFD166">contents</text>
-  <text x="537.2" y="233.4" fill="#FFD166">changed</text>
+  <text x="402.8" y="233.4" fill="#FFD166">B<tspan x="411.2">i</tspan><tspan x="419.6">n</tspan><tspan x="428.0">a</tspan><tspan x="436.4">r</tspan><tspan x="444.8">y</tspan></text>
+  <text x="461.6" y="233.4" fill="#FFD166">c<tspan x="470.0">o</tspan><tspan x="478.4">n</tspan><tspan x="486.8">t</tspan><tspan x="495.2">e</tspan><tspan x="503.6">n</tspan><tspan x="512.0">t</tspan><tspan x="520.4">s</tspan></text>
+  <text x="537.2" y="233.4" fill="#FFD166">c<tspan x="545.6">h</tspan><tspan x="554.0">a</tspan><tspan x="562.4">n</tspan><tspan x="570.8">g</tspan><tspan x="579.2">e</tspan><tspan x="587.6">d</tspan></text>
   <rect x="974.00" y="223.60" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="243.2" width="8.4" height="19.6" fill="#1A2B3D"/>
   <rect x="16.4" y="243.2" width="8.4" height="19.6" fill="#192B3C"/>
@@ -1742,16 +1743,16 @@
   <rect x="352.40" y="253.00" width="8.40" height="9.80" fill="#8FA7FF"/>
   <rect x="360.80" y="253.00" width="8.40" height="9.80" fill="#131C2A"/>
   <rect x="369.20" y="253.00" width="8.40" height="9.80" fill="#131C2A"/>
-  <text x="402.8" y="253.0" fill="#8EA2BA">Line</text>
-  <text x="444.8" y="253.0" fill="#8EA2BA">diffs</text>
-  <text x="495.2" y="253.0" fill="#8EA2BA">unavailable.</text>
-  <text x="604.4" y="253.0" fill="#8EA2BA">Press</text>
+  <text x="402.8" y="253.0" fill="#8EA2BA">L<tspan x="411.2">i</tspan><tspan x="419.6">n</tspan><tspan x="428.0">e</tspan></text>
+  <text x="444.8" y="253.0" fill="#8EA2BA">d<tspan x="453.2">i</tspan><tspan x="461.6">f</tspan><tspan x="470.0">f</tspan><tspan x="478.4">s</tspan></text>
+  <text x="495.2" y="253.0" fill="#8EA2BA">u<tspan x="503.6">n</tspan><tspan x="512.0">a</tspan><tspan x="520.4">v</tspan><tspan x="528.8">a</tspan><tspan x="537.2">i</tspan><tspan x="545.6">l</tspan><tspan x="554.0">a</tspan><tspan x="562.4">b</tspan><tspan x="570.8">l</tspan><tspan x="579.2">e</tspan><tspan x="587.6">.</tspan></text>
+  <text x="604.4" y="253.0" fill="#8EA2BA">P<tspan x="612.8">r</tspan><tspan x="621.2">e</tspan><tspan x="629.6">s</tspan><tspan x="638.0">s</tspan></text>
   <text x="654.8" y="253.0" fill="#8EA2BA">C</text>
-  <text x="671.6" y="253.0" fill="#8EA2BA">to</text>
-  <text x="696.8" y="253.0" fill="#8EA2BA">comment</text>
-  <text x="764.0" y="253.0" fill="#8EA2BA">on</text>
-  <text x="789.2" y="253.0" fill="#8EA2BA">this</text>
-  <text x="831.2" y="253.0" fill="#8EA2BA">file.</text>
+  <text x="671.6" y="253.0" fill="#8EA2BA">t<tspan x="680.0">o</tspan></text>
+  <text x="696.8" y="253.0" fill="#8EA2BA">c<tspan x="705.2">o</tspan><tspan x="713.6">m</tspan><tspan x="722.0">m</tspan><tspan x="730.4">e</tspan><tspan x="738.8">n</tspan><tspan x="747.2">t</tspan></text>
+  <text x="764.0" y="253.0" fill="#8EA2BA">o<tspan x="772.4">n</tspan></text>
+  <text x="789.2" y="253.0" fill="#8EA2BA">t<tspan x="797.6">h</tspan><tspan x="806.0">i</tspan><tspan x="814.4">s</tspan></text>
+  <text x="831.2" y="253.0" fill="#8EA2BA">f<tspan x="839.6">i</tspan><tspan x="848.0">l</tspan><tspan x="856.4">e</tspan><tspan x="864.8">.</tspan></text>
   <rect x="974.00" y="243.20" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="262.8" width="8.4" height="19.6" fill="#192A3B"/>
   <rect x="16.4" y="262.8" width="8.4" height="19.6" fill="#192A3B"/>
@@ -2072,15 +2073,15 @@
   <rect x="251.60" y="282.40" width="1.05" height="19.60" fill="#37506E"/>
   <rect x="276.80" y="282.40" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="282.40" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="292.2" fill="#8EA2BA">Size</text>
-  <text x="369.2" y="292.2" fill="#8EA2BA">2.5</text>
-  <text x="402.8" y="292.2" fill="#8EA2BA">KiB</text>
+  <text x="302.0" y="292.2" fill="#8EA2BA">S<tspan x="310.4">i</tspan><tspan x="318.8">z</tspan><tspan x="327.2">e</tspan></text>
+  <text x="369.2" y="292.2" fill="#8EA2BA">2<tspan x="377.6">.</tspan><tspan x="386.0">5</tspan></text>
+  <text x="402.8" y="292.2" fill="#8EA2BA">K<tspan x="411.2">i</tspan><tspan x="419.6">B</tspan></text>
   <text x="436.4" y="292.2" fill="#5D738C">→</text>
-  <text x="453.2" y="292.2" class="bold" fill="#F5F5F6">1.6</text>
-  <text x="486.8" y="292.2" class="bold" fill="#F5F5F6">KiB</text>
-  <text x="528.8" y="292.2" fill="#FF647C">−960</text>
+  <text x="453.2" y="292.2" class="bold" fill="#F5F5F6">1<tspan x="461.6">.</tspan><tspan x="470.0">6</tspan></text>
+  <text x="486.8" y="292.2" class="bold" fill="#F5F5F6">K<tspan x="495.2">i</tspan><tspan x="503.6">B</tspan></text>
+  <text x="528.8" y="292.2" fill="#FF647C">−<tspan x="537.2">9</tspan><tspan x="545.6">6</tspan><tspan x="554.0">0</tspan></text>
   <text x="570.8" y="292.2" fill="#FF647C">B</text>
-  <text x="587.6" y="292.2" fill="#FF647C">(−38%)</text>
+  <text x="587.6" y="292.2" fill="#FF647C">(<tspan x="596.0">−</tspan><tspan x="604.4">3</tspan><tspan x="612.8">8</tspan><tspan x="621.2">%</tspan><tspan x="629.6">)</tspan></text>
   <rect x="974.00" y="282.40" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="302.0" width="8.4" height="19.6" fill="#192839"/>
   <rect x="16.4" y="302.0" width="8.4" height="19.6" fill="#192839"/>
@@ -2202,7 +2203,7 @@
   <rect x="251.60" y="302.00" width="1.05" height="19.60" fill="#364E6C"/>
   <rect x="276.80" y="302.00" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="302.00" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="311.8" fill="#5D738C">Before</text>
+  <text x="302.0" y="311.8" fill="#5D738C">B<tspan x="310.4">e</tspan><tspan x="318.8">f</tspan><tspan x="327.2">o</tspan><tspan x="335.6">r</tspan><tspan x="344.0">e</tspan></text>
   <path d="M 369.2000 311.8000 L 377.6000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 377.6000 311.8000 L 386.0000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 386.0000 311.8000 L 394.4000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
@@ -2225,8 +2226,8 @@
   <path d="M 528.8000 311.8000 L 537.2000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 537.2000 311.8000 L 545.6000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 545.6000 311.8000 L 554.0000 311.8000" fill="none" stroke="#FF647C" stroke-width="2.1000" shape-rendering="crispEdges"/>
-  <text x="570.8" y="311.8" fill="#8EA2BA">2.5</text>
-  <text x="604.4" y="311.8" fill="#8EA2BA">KiB</text>
+  <text x="570.8" y="311.8" fill="#8EA2BA">2<tspan x="579.2">.</tspan><tspan x="587.6">5</tspan></text>
+  <text x="604.4" y="311.8" fill="#8EA2BA">K<tspan x="612.8">i</tspan><tspan x="621.2">B</tspan></text>
   <rect x="974.00" y="302.00" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="321.6" width="8.4" height="19.6" fill="#192738"/>
   <rect x="16.4" y="321.6" width="8.4" height="19.6" fill="#192738"/>
@@ -2348,7 +2349,7 @@
   <rect x="251.60" y="321.60" width="1.05" height="19.60" fill="#364D6A"/>
   <rect x="276.80" y="321.60" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="321.60" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="331.4" fill="#5D738C">After</text>
+  <text x="302.0" y="331.4" fill="#5D738C">A<tspan x="310.4">f</tspan><tspan x="318.8">t</tspan><tspan x="327.2">e</tspan><tspan x="335.6">r</tspan></text>
   <path d="M 369.2000 331.4000 L 377.6000 331.4000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 377.6000 331.4000 L 386.0000 331.4000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
   <path d="M 386.0000 331.4000 L 394.4000 331.4000" fill="none" stroke="#43E6B0" stroke-width="2.1000" shape-rendering="crispEdges"/>
@@ -2371,8 +2372,8 @@
   <path d="M 528.8000 331.4000 L 537.2000 331.4000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 537.2000 331.4000 L 545.6000 331.4000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <path d="M 545.6000 331.4000 L 554.0000 331.4000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
-  <text x="570.8" y="331.4" fill="#8EA2BA">1.6</text>
-  <text x="604.4" y="331.4" fill="#8EA2BA">KiB</text>
+  <text x="570.8" y="331.4" fill="#8EA2BA">1<tspan x="579.2">.</tspan><tspan x="587.6">6</tspan></text>
+  <text x="604.4" y="331.4" fill="#8EA2BA">K<tspan x="612.8">i</tspan><tspan x="621.2">B</tspan></text>
   <rect x="974.00" y="321.60" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="341.2" width="8.4" height="19.6" fill="#192637"/>
   <rect x="16.4" y="341.2" width="8.4" height="19.6" fill="#192637"/>
@@ -2494,14 +2495,14 @@
   <rect x="251.60" y="341.20" width="1.05" height="19.60" fill="#354B67"/>
   <rect x="276.80" y="341.20" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="341.20" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="351.0" fill="#8EA2BA">Diff</text>
-  <text x="369.2" y="351.0" fill="#8EA2BA">First</text>
-  <text x="419.6" y="351.0" fill="#8EA2BA">byte</text>
-  <text x="461.6" y="351.0" fill="#8EA2BA">difference</text>
-  <text x="554.0" y="351.0" fill="#8EA2BA">at</text>
-  <text x="579.2" y="351.0" class="bold" fill="#FFD166">0x000c</text>
-  <text x="638.0" y="351.0" fill="#8EA2BA">(byte</text>
-  <text x="688.4" y="351.0" fill="#8EA2BA">12)</text>
+  <text x="302.0" y="351.0" fill="#8EA2BA">D<tspan x="310.4">i</tspan><tspan x="318.8">f</tspan><tspan x="327.2">f</tspan></text>
+  <text x="369.2" y="351.0" fill="#8EA2BA">F<tspan x="377.6">i</tspan><tspan x="386.0">r</tspan><tspan x="394.4">s</tspan><tspan x="402.8">t</tspan></text>
+  <text x="419.6" y="351.0" fill="#8EA2BA">b<tspan x="428.0">y</tspan><tspan x="436.4">t</tspan><tspan x="444.8">e</tspan></text>
+  <text x="461.6" y="351.0" fill="#8EA2BA">d<tspan x="470.0">i</tspan><tspan x="478.4">f</tspan><tspan x="486.8">f</tspan><tspan x="495.2">e</tspan><tspan x="503.6">r</tspan><tspan x="512.0">e</tspan><tspan x="520.4">n</tspan><tspan x="528.8">c</tspan><tspan x="537.2">e</tspan></text>
+  <text x="554.0" y="351.0" fill="#8EA2BA">a<tspan x="562.4">t</tspan></text>
+  <text x="579.2" y="351.0" class="bold" fill="#FFD166">0<tspan x="587.6">x</tspan><tspan x="596.0">0</tspan><tspan x="604.4">0</tspan><tspan x="612.8">0</tspan><tspan x="621.2">c</tspan></text>
+  <text x="638.0" y="351.0" fill="#8EA2BA">(<tspan x="646.4">b</tspan><tspan x="654.8">y</tspan><tspan x="663.2">t</tspan><tspan x="671.6">e</tspan></text>
+  <text x="688.4" y="351.0" fill="#8EA2BA">1<tspan x="696.8">2</tspan><tspan x="705.2">)</tspan></text>
   <rect x="974.00" y="341.20" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="360.8" width="8.4" height="19.6" fill="#192536"/>
   <rect x="16.4" y="360.8" width="8.4" height="19.6" fill="#192536"/>
@@ -2623,13 +2624,13 @@
   <rect x="251.60" y="360.80" width="1.05" height="19.60" fill="#334863"/>
   <rect x="276.80" y="360.80" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="360.80" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="370.6" fill="#8EA2BA">Object</text>
-  <text x="369.2" y="370.6" fill="#8EA2BA">3681068</text>
+  <text x="302.0" y="370.6" fill="#8EA2BA">O<tspan x="310.4">b</tspan><tspan x="318.8">j</tspan><tspan x="327.2">e</tspan><tspan x="335.6">c</tspan><tspan x="344.0">t</tspan></text>
+  <text x="369.2" y="370.6" fill="#8EA2BA">3<tspan x="377.6">6</tspan><tspan x="386.0">8</tspan><tspan x="394.4">1</tspan><tspan x="402.8">0</tspan><tspan x="411.2">6</tspan><tspan x="419.6">8</tspan></text>
   <text x="436.4" y="370.6" fill="#5D738C">→</text>
-  <text x="453.2" y="370.6" fill="#F5F5F6">5077a21</text>
+  <text x="453.2" y="370.6" fill="#F5F5F6">5<tspan x="461.6">0</tspan><tspan x="470.0">7</tspan><tspan x="478.4">7</tspan><tspan x="486.8">a</tspan><tspan x="495.2">2</tspan><tspan x="503.6">1</tspan></text>
   <text x="520.4" y="370.6" fill="#8EA2BA">·</text>
-  <text x="537.2" y="370.6" fill="#8EA2BA">mode</text>
-  <text x="579.2" y="370.6" fill="#8EA2BA">100644</text>
+  <text x="537.2" y="370.6" fill="#8EA2BA">m<tspan x="545.6">o</tspan><tspan x="554.0">d</tspan><tspan x="562.4">e</tspan></text>
+  <text x="579.2" y="370.6" fill="#8EA2BA">1<tspan x="587.6">0</tspan><tspan x="596.0">0</tspan><tspan x="604.4">6</tspan><tspan x="612.8">4</tspan><tspan x="621.2">4</tspan></text>
   <rect x="974.00" y="360.80" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="380.4" width="8.4" height="19.6" fill="#192435"/>
   <rect x="16.4" y="380.4" width="8.4" height="19.6" fill="#182435"/>
@@ -2950,15 +2951,15 @@
   <rect x="251.60" y="400.00" width="1.05" height="19.60" fill="#2F435C"/>
   <rect x="276.80" y="400.00" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="400.00" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="302.0" y="409.8" class="bold" fill="#8EA2BA">Header</text>
-  <text x="360.8" y="409.8" class="bold" fill="#8EA2BA">bytes</text>
+  <text x="302.0" y="409.8" class="bold" fill="#8EA2BA">H<tspan x="310.4">e</tspan><tspan x="318.8">a</tspan><tspan x="327.2">d</tspan><tspan x="335.6">e</tspan><tspan x="344.0">r</tspan></text>
+  <text x="360.8" y="409.8" class="bold" fill="#8EA2BA">b<tspan x="369.2">y</tspan><tspan x="377.6">t</tspan><tspan x="386.0">e</tspan><tspan x="394.4">s</tspan></text>
   <text x="411.2" y="409.8" fill="#5D738C">·</text>
-  <text x="428.0" y="409.8" fill="#5D738C">first</text>
-  <text x="478.4" y="409.8" fill="#5D738C">32</text>
+  <text x="428.0" y="409.8" fill="#5D738C">f<tspan x="436.4">i</tspan><tspan x="444.8">r</tspan><tspan x="453.2">s</tspan><tspan x="461.6">t</tspan></text>
+  <text x="478.4" y="409.8" fill="#5D738C">3<tspan x="486.8">2</tspan></text>
   <text x="503.6" y="409.8" fill="#5D738C">B</text>
   <text x="520.4" y="409.8" fill="#FFD166">·</text>
-  <text x="537.2" y="409.8" fill="#FFD166">changed</text>
-  <text x="604.4" y="409.8" fill="#FFD166">highlighted</text>
+  <text x="537.2" y="409.8" fill="#FFD166">c<tspan x="545.6">h</tspan><tspan x="554.0">a</tspan><tspan x="562.4">n</tspan><tspan x="570.8">g</tspan><tspan x="579.2">e</tspan><tspan x="587.6">d</tspan></text>
+  <text x="604.4" y="409.8" fill="#FFD166">h<tspan x="612.8">i</tspan><tspan x="621.2">g</tspan><tspan x="629.6">h</tspan><tspan x="638.0">l</tspan><tspan x="646.4">i</tspan><tspan x="654.8">g</tspan><tspan x="663.2">h</tspan><tspan x="671.6">t</tspan><tspan x="680.0">e</tspan><tspan x="688.4">d</tspan></text>
   <rect x="974.00" y="400.00" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="419.6" width="8.4" height="19.6" fill="#182233"/>
   <rect x="16.4" y="419.6" width="8.4" height="19.6" fill="#182233"/>
@@ -3080,30 +3081,30 @@
   <rect x="251.60" y="419.60" width="1.05" height="19.60" fill="#2C4158"/>
   <rect x="276.80" y="419.60" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="419.60" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="310.4" y="429.4" fill="#5D738C">0000</text>
-  <text x="360.8" y="429.4" fill="#5D738C">00</text>
-  <text x="386.0" y="429.4" fill="#8FA7FF">61</text>
-  <text x="411.2" y="429.4" fill="#8FA7FF">73</text>
-  <text x="436.4" y="429.4" fill="#8FA7FF">6d</text>
-  <text x="461.6" y="429.4" fill="#BFCAD7">01</text>
-  <text x="486.8" y="429.4" fill="#5D738C">00</text>
-  <text x="512.0" y="429.4" fill="#5D738C">00</text>
-  <text x="537.2" y="429.4" fill="#5D738C">00</text>
-  <text x="570.8" y="429.4" fill="#BFCAD7">01</text>
-  <text x="596.0" y="429.4" fill="#BFCAD7">07</text>
-  <text x="621.2" y="429.4" fill="#BFCAD7">01</text>
-  <text x="646.4" y="429.4" fill="#8FA7FF">60</text>
-  <text x="671.6" y="429.4" class="bold" fill="#FFD166">03</text>
-  <text x="696.8" y="429.4" class="bold" fill="#FFD166">7e</text>
-  <text x="722.0" y="429.4" class="bold" fill="#FFD166">7e</text>
-  <text x="747.2" y="429.4" fill="#BFCAD7">01</text>
+  <text x="310.4" y="429.4" fill="#5D738C">0<tspan x="318.8">0</tspan><tspan x="327.2">0</tspan><tspan x="335.6">0</tspan></text>
+  <text x="360.8" y="429.4" fill="#5D738C">0<tspan x="369.2">0</tspan></text>
+  <text x="386.0" y="429.4" fill="#8FA7FF">6<tspan x="394.4">1</tspan></text>
+  <text x="411.2" y="429.4" fill="#8FA7FF">7<tspan x="419.6">3</tspan></text>
+  <text x="436.4" y="429.4" fill="#8FA7FF">6<tspan x="444.8">d</tspan></text>
+  <text x="461.6" y="429.4" fill="#BFCAD7">0<tspan x="470.0">1</tspan></text>
+  <text x="486.8" y="429.4" fill="#5D738C">0<tspan x="495.2">0</tspan></text>
+  <text x="512.0" y="429.4" fill="#5D738C">0<tspan x="520.4">0</tspan></text>
+  <text x="537.2" y="429.4" fill="#5D738C">0<tspan x="545.6">0</tspan></text>
+  <text x="570.8" y="429.4" fill="#BFCAD7">0<tspan x="579.2">1</tspan></text>
+  <text x="596.0" y="429.4" fill="#BFCAD7">0<tspan x="604.4">7</tspan></text>
+  <text x="621.2" y="429.4" fill="#BFCAD7">0<tspan x="629.6">1</tspan></text>
+  <text x="646.4" y="429.4" fill="#8FA7FF">6<tspan x="654.8">0</tspan></text>
+  <text x="671.6" y="429.4" class="bold" fill="#FFD166">0<tspan x="680.0">3</tspan></text>
+  <text x="696.8" y="429.4" class="bold" fill="#FFD166">7<tspan x="705.2">e</tspan></text>
+  <text x="722.0" y="429.4" class="bold" fill="#FFD166">7<tspan x="730.4">e</tspan></text>
+  <text x="747.2" y="429.4" fill="#BFCAD7">0<tspan x="755.6">1</tspan></text>
   <path d="M 776.6000 419.6000 L 776.6000 439.2000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <text x="789.2" y="429.4" fill="#5D738C">.</text>
-  <text x="797.6" y="429.4" fill="#F5F5F6">asm</text>
-  <text x="822.8" y="429.4" fill="#5D738C">.......</text>
+  <text x="797.6" y="429.4" fill="#F5F5F6">a<tspan x="806.0">s</tspan><tspan x="814.4">m</tspan></text>
+  <text x="822.8" y="429.4" fill="#5D738C">.<tspan x="831.2">.</tspan><tspan x="839.6">.</tspan><tspan x="848.0">.</tspan><tspan x="856.4">.</tspan><tspan x="864.8">.</tspan><tspan x="873.2">.</tspan></text>
   <text x="881.6" y="429.4" fill="#F5F5F6">`</text>
   <text x="890.0" y="429.4" fill="#FFD166">.</text>
-  <text x="898.4" y="429.4" class="bold" fill="#FFD166">~~</text>
+  <text x="898.4" y="429.4" class="bold" fill="#FFD166">~<tspan x="906.8">~</tspan></text>
   <text x="915.2" y="429.4" fill="#5D738C">.</text>
   <rect x="974.00" y="419.60" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="439.2" width="8.4" height="19.6" fill="#182132"/>
@@ -3226,28 +3227,28 @@
   <rect x="251.60" y="439.20" width="1.05" height="19.60" fill="#2A3E55"/>
   <rect x="276.80" y="439.20" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="439.20" width="6.30" height="19.60" fill="#0B111A"/>
-  <text x="310.4" y="449.0" fill="#5D738C">0010</text>
-  <text x="360.8" y="449.0" class="bold" fill="#FFD166">7e</text>
-  <text x="386.0" y="449.0" fill="#BFCAD7">03</text>
-  <text x="411.2" y="449.0" fill="#BFCAD7">02</text>
-  <text x="436.4" y="449.0" fill="#BFCAD7">01</text>
-  <text x="461.6" y="449.0" fill="#5D738C">00</text>
-  <text x="486.8" y="449.0" fill="#BFCAD7">07</text>
-  <text x="512.0" y="449.0" fill="#BFCAD7">07</text>
-  <text x="537.2" y="449.0" fill="#BFCAD7">01</text>
-  <text x="570.8" y="449.0" fill="#BFCAD7">03</text>
-  <text x="596.0" y="449.0" class="bold" fill="#FFD166">6d</text>
-  <text x="621.2" y="449.0" class="bold" fill="#FFD166">75</text>
-  <text x="646.4" y="449.0" class="bold" fill="#FFD166">6c</text>
-  <text x="671.6" y="449.0" fill="#5D738C">00</text>
-  <text x="696.8" y="449.0" fill="#5D738C">00</text>
-  <text x="722.0" y="449.0" fill="#BFCAD7">0a</text>
-  <text x="747.2" y="449.0" fill="#BFCAD7">09</text>
+  <text x="310.4" y="449.0" fill="#5D738C">0<tspan x="318.8">0</tspan><tspan x="327.2">1</tspan><tspan x="335.6">0</tspan></text>
+  <text x="360.8" y="449.0" class="bold" fill="#FFD166">7<tspan x="369.2">e</tspan></text>
+  <text x="386.0" y="449.0" fill="#BFCAD7">0<tspan x="394.4">3</tspan></text>
+  <text x="411.2" y="449.0" fill="#BFCAD7">0<tspan x="419.6">2</tspan></text>
+  <text x="436.4" y="449.0" fill="#BFCAD7">0<tspan x="444.8">1</tspan></text>
+  <text x="461.6" y="449.0" fill="#5D738C">0<tspan x="470.0">0</tspan></text>
+  <text x="486.8" y="449.0" fill="#BFCAD7">0<tspan x="495.2">7</tspan></text>
+  <text x="512.0" y="449.0" fill="#BFCAD7">0<tspan x="520.4">7</tspan></text>
+  <text x="537.2" y="449.0" fill="#BFCAD7">0<tspan x="545.6">1</tspan></text>
+  <text x="570.8" y="449.0" fill="#BFCAD7">0<tspan x="579.2">3</tspan></text>
+  <text x="596.0" y="449.0" class="bold" fill="#FFD166">6<tspan x="604.4">d</tspan></text>
+  <text x="621.2" y="449.0" class="bold" fill="#FFD166">7<tspan x="629.6">5</tspan></text>
+  <text x="646.4" y="449.0" class="bold" fill="#FFD166">6<tspan x="654.8">c</tspan></text>
+  <text x="671.6" y="449.0" fill="#5D738C">0<tspan x="680.0">0</tspan></text>
+  <text x="696.8" y="449.0" fill="#5D738C">0<tspan x="705.2">0</tspan></text>
+  <text x="722.0" y="449.0" fill="#BFCAD7">0<tspan x="730.4">a</tspan></text>
+  <text x="747.2" y="449.0" fill="#BFCAD7">0<tspan x="755.6">9</tspan></text>
   <path d="M 776.6000 439.2000 L 776.6000 458.8000" fill="none" stroke="#5D738C" stroke-width="1.0500" shape-rendering="crispEdges"/>
   <text x="789.2" y="449.0" class="bold" fill="#FFD166">~</text>
-  <text x="797.6" y="449.0" fill="#5D738C">........</text>
-  <text x="864.8" y="449.0" class="bold" fill="#FFD166">mul</text>
-  <text x="890.0" y="449.0" fill="#5D738C">....</text>
+  <text x="797.6" y="449.0" fill="#5D738C">.<tspan x="806.0">.</tspan><tspan x="814.4">.</tspan><tspan x="822.8">.</tspan><tspan x="831.2">.</tspan><tspan x="839.6">.</tspan><tspan x="848.0">.</tspan><tspan x="856.4">.</tspan></text>
+  <text x="864.8" y="449.0" class="bold" fill="#FFD166">m<tspan x="873.2">u</tspan><tspan x="881.6">l</tspan></text>
+  <text x="890.0" y="449.0" fill="#5D738C">.<tspan x="898.4">.</tspan><tspan x="906.8">.</tspan><tspan x="915.2">.</tspan></text>
   <rect x="974.00" y="439.20" width="2.10" height="19.60" fill="#7D7A60"/>
   <rect x="8.0" y="458.8" width="8.4" height="19.6" fill="#182031"/>
   <rect x="16.4" y="458.8" width="8.4" height="19.6" fill="#182031"/>
@@ -3569,24 +3570,24 @@
   <rect x="276.80" y="478.40" width="8.40" height="19.60" fill="#7D7A60"/>
   <rect x="276.80" y="478.40" width="6.30" height="19.60" fill="#0B111A"/>
   <text x="302.0" y="488.2" fill="#50ADDD">[</text>
-  <text x="310.4" y="488.2" fill="#0B111A">Comment</text>
-  <text x="377.6" y="488.2" fill="#0B111A">on</text>
-  <text x="402.8" y="488.2" fill="#0B111A">file</text>
+  <text x="310.4" y="488.2" fill="#0B111A">C<tspan x="318.8">o</tspan><tspan x="327.2">m</tspan><tspan x="335.6">m</tspan><tspan x="344.0">e</tspan><tspan x="352.4">n</tspan><tspan x="360.8">t</tspan></text>
+  <text x="377.6" y="488.2" fill="#0B111A">o<tspan x="386.0">n</tspan></text>
+  <text x="402.8" y="488.2" fill="#0B111A">f<tspan x="411.2">i</tspan><tspan x="419.6">l</tspan><tspan x="428.0">e</tspan></text>
   <text x="453.2" y="488.2" fill="#0B111A">C</text>
   <text x="461.6" y="488.2" fill="#50ADDD">]</text>
   <text x="486.8" y="488.2" fill="#353D49">[</text>
-  <text x="495.2" y="488.2" fill="#F5F5F6">Mark</text>
-  <text x="537.2" y="488.2" fill="#F5F5F6">seen</text>
+  <text x="495.2" y="488.2" fill="#F5F5F6">M<tspan x="503.6">a</tspan><tspan x="512.0">r</tspan><tspan x="520.4">k</tspan></text>
+  <text x="537.2" y="488.2" fill="#F5F5F6">s<tspan x="545.6">e</tspan><tspan x="554.0">e</tspan><tspan x="562.4">n</tspan></text>
   <text x="587.6" y="488.2" fill="#8EA2BA">m</text>
   <text x="596.0" y="488.2" fill="#353D49">]</text>
   <text x="621.2" y="488.2" fill="#353D49">[</text>
-  <text x="629.6" y="488.2" fill="#F5F5F6">Next</text>
-  <text x="671.6" y="488.2" fill="#F5F5F6">unseen</text>
+  <text x="629.6" y="488.2" fill="#F5F5F6">N<tspan x="638.0">e</tspan><tspan x="646.4">x</tspan><tspan x="654.8">t</tspan></text>
+  <text x="671.6" y="488.2" fill="#F5F5F6">u<tspan x="680.0">n</tspan><tspan x="688.4">s</tspan><tspan x="696.8">e</tspan><tspan x="705.2">e</tspan><tspan x="713.6">n</tspan></text>
   <text x="738.8" y="488.2" fill="#8EA2BA">u</text>
   <text x="747.2" y="488.2" fill="#353D49">]</text>
   <text x="772.4" y="488.2" fill="#353D49">[</text>
-  <text x="780.8" y="488.2" fill="#F5F5F6">Copy</text>
-  <text x="822.8" y="488.2" fill="#F5F5F6">path</text>
+  <text x="780.8" y="488.2" fill="#F5F5F6">C<tspan x="789.2">o</tspan><tspan x="797.6">p</tspan><tspan x="806.0">y</tspan></text>
+  <text x="822.8" y="488.2" fill="#F5F5F6">p<tspan x="831.2">a</tspan><tspan x="839.6">t</tspan><tspan x="848.0">h</tspan></text>
   <text x="873.2" y="488.2" fill="#8EA2BA">y</text>
   <text x="881.6" y="488.2" fill="#353D49">]</text>
   <rect x="974.00" y="478.40" width="2.10" height="19.60" fill="#7D7A60"/>
@@ -4747,18 +4748,18 @@
   <rect x="982.4" y="654.8" width="8.4" height="19.6" fill="#2E445C"/>
   <rect x="990.8" y="654.8" width="8.4" height="19.6" fill="#2E445C"/>
   <text x="16.4" y="664.6" class="bold" fill="#5CC8FF">C</text>
-  <text x="33.2" y="664.6" fill="#8EA2BA">comment</text>
-  <text x="100.4" y="664.6" fill="#8EA2BA">on</text>
-  <text x="125.6" y="664.6" fill="#8EA2BA">file</text>
+  <text x="33.2" y="664.6" fill="#8EA2BA">c<tspan x="41.6">o</tspan><tspan x="50.0">m</tspan><tspan x="58.4">m</tspan><tspan x="66.8">e</tspan><tspan x="75.2">n</tspan><tspan x="83.6">t</tspan></text>
+  <text x="100.4" y="664.6" fill="#8EA2BA">o<tspan x="108.8">n</tspan></text>
+  <text x="125.6" y="664.6" fill="#8EA2BA">f<tspan x="134.0">i</tspan><tspan x="142.4">l</tspan><tspan x="150.8">e</tspan></text>
   <text x="176.0" y="664.6" class="bold" fill="#5CC8FF">m</text>
-  <text x="192.8" y="664.6" fill="#8EA2BA">seen</text>
-  <text x="243.2" y="664.6" class="bold" fill="#5CC8FF">n/p</text>
-  <text x="276.8" y="664.6" fill="#8EA2BA">files</text>
+  <text x="192.8" y="664.6" fill="#8EA2BA">s<tspan x="201.2">e</tspan><tspan x="209.6">e</tspan><tspan x="218.0">n</tspan></text>
+  <text x="243.2" y="664.6" class="bold" fill="#5CC8FF">n<tspan x="251.6">/</tspan><tspan x="260.0">p</tspan></text>
+  <text x="276.8" y="664.6" fill="#8EA2BA">f<tspan x="285.2">i</tspan><tspan x="293.6">l</tspan><tspan x="302.0">e</tspan><tspan x="310.4">s</tspan></text>
   <text x="335.6" y="664.6" class="bold" fill="#5CC8FF">y</text>
-  <text x="352.4" y="664.6" fill="#8EA2BA">copy</text>
-  <text x="394.4" y="664.6" fill="#8EA2BA">path</text>
+  <text x="352.4" y="664.6" fill="#8EA2BA">c<tspan x="360.8">o</tspan><tspan x="369.2">p</tspan><tspan x="377.6">y</tspan></text>
+  <text x="394.4" y="664.6" fill="#8EA2BA">p<tspan x="402.8">a</tspan><tspan x="411.2">t</tspan><tspan x="419.6">h</tspan></text>
   <text x="444.8" y="664.6" class="bold" fill="#5CC8FF">/</text>
-  <text x="461.6" y="664.6" fill="#8EA2BA">filter</text>
-  <text x="898.4" y="664.6" class="bold" fill="#5CC8FF">^p</text>
-  <text x="923.6" y="664.6" fill="#F5F5F6">Commands</text>
+  <text x="461.6" y="664.6" fill="#8EA2BA">f<tspan x="470.0">i</tspan><tspan x="478.4">l</tspan><tspan x="486.8">t</tspan><tspan x="495.2">e</tspan><tspan x="503.6">r</tspan></text>
+  <text x="898.4" y="664.6" class="bold" fill="#5CC8FF">^<tspan x="906.8">p</tspan></text>
+  <text x="923.6" y="664.6" fill="#F5F5F6">C<tspan x="932.0">o</tspan><tspan x="940.4">m</tspan><tspan x="948.8">m</tspan><tspan x="957.2">a</tspan><tspan x="965.6">n</tspan><tspan x="974.0">d</tspan><tspan x="982.4">s</tspan></text>
 </svg>

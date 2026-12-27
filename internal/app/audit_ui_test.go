@@ -227,3 +227,23 @@ func TestAuditPaletteFilterThenBlur(tt *testing.T) {
 		})
 	}
 }
+
+func TestAuditClickFirstFileFromOverview(tt *testing.T) {
+	store := ReviewStore{Dir: tt.TempDir()}
+	r, err := store.Open("/two", "Two files", "worktree", ReviewSnapshot{Diff: twoFileFixture, Base: "base", Head: "working-tree"})
+	require.NoError(tt, err)
+	a := NewAside(store, r, DefaultAsideInitialState())
+	a.showOverview()
+	p := t.NewPilot(tt, a, 120, 30)
+	require.Empty(tt, a.active, "drawing the overview must not open a file")
+	x, y, ok := findScreenText(p, "alpha.go", 0, 30)
+	require.True(tt, ok, p.ScreenText())
+	p.ClickAt(x, y)
+	require.Equal(tt, "alpha.go", a.active)
+
+	// Going back to the overview and clicking the same file works again.
+	a.showOverview()
+	p.Advance(50 * time.Millisecond)
+	p.ClickAt(x, y)
+	require.Equal(tt, "alpha.go", a.active)
+}

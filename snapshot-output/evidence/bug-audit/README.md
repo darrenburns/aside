@@ -6,6 +6,8 @@ Automated checks: `go vet ./...`, `go test ./...`, and `go test -race ./internal
 
 The suite also passes on arm64 Linux. Snapshots must be generated with the Go version in `go.mod`; newer releases compress the PNG fixture differently.
 
+Terma v0.30.2 positions each letter separately in SVG snapshots, so 58 goldens were regenerated. Their text, colours and shapes were compared by script and are identical; the rendered pixels differ by at most 0.6%.
+
 Remaining uncertainty: not run on macOS.
 
 ## Changes that were missing from the review
@@ -81,6 +83,20 @@ Before: query.jsonata was clicked 2.5 seconds ago. Aside is stuck on a.txt.
 After: The file opens straight away.
 
 ![After](freeze-after.png)
+
+### Clicking the first file did nothing
+
+From the overview, the first row in the sidebar lit up but the file stayed closed.
+
+Terma's Tree placed its cursor on the first row while drawing and did not report the first click there. Fixed in Terma v0.30.2, which Aside now uses.
+
+Before: b.txt is highlighted, but the overview is still showing.
+
+![Before](firstclick-before.png)
+
+After: b.txt opens.
+
+![After](firstclick-after.png)
 
 ### Find did not reach matches in long lines
 
@@ -227,4 +243,3 @@ After: Return rows[0], not the list
 - The command palette has no Reply or Resolve.
 - A very long step title pushes out its line number.
 - Files that use Git clean or smudge filters always say they changed during capture.
-- Clicking the first file from the overview does not open it. Terma's Tree moves its cursor to the first row while drawing, without reporting it, so the fix belongs in Terma.

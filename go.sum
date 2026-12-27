@@ -27,8 +27,8 @@ github.com/clipperhouse/uax29/v2 v2.3.0/go.mod h1:Wn1g7MK6OoeDT0vL+Q0SQLDz/KpfsV
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
-github.com/darrenburns/terma v0.30.0 h1:iKl1iAn3/DVIGu5zMl+GUVGXutJjmWI0B0/lVfDodho=
-github.com/darrenburns/terma v0.30.0/go.mod h1:89SWupwR1F4DYeUMf6IUz6y5HaRxz9QTaPnrA8y679Y=
+github.com/darrenburns/terma v0.30.2 h1:oc8Pv46XOOFB6Lb3JCX4H0+Ctkb7AUhBeoDBEenykHM=
+github.com/darrenburns/terma v0.30.2/go.mod h1:89SWupwR1F4DYeUMf6IUz6y5HaRxz9QTaPnrA8y679Y=
 github.com/darrenburns/ultraviolet v0.0.0-20261209235208-81f961b15692 h1:2POiuEntsk77rFsiZTtWJduCYqcOeOsiiXzXIc/fsMU=
 github.com/darrenburns/ultraviolet v0.0.0-20261209235208-81f961b15692/go.mod h1:anw4JEkamdQ5TbARwHimj4Zm4fHfK+cSt0qMos+cWfo=
 github.com/dlclark/regexp2 v1.11.5 h1:Q/sSnsKerHeCkc/jSTNq1oCm7KiVgUMZRDUoRu0JQZQ=
